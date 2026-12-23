@@ -65,8 +65,6 @@ async function start(): Promise<void> {
   /** True from the moment the pointer leaves the scene until it comes back. A late answer must not bring the ring back. */
   let away = false;
   let simulation = await build();
-  // The WebGL2 fallback cannot pour yet, so it starts with a tool that does something.
-  if (!simulation.capabilities.tools.has('pour')) state.update({ tool: 'grab' });
   let stage = await openStage();
   watchDevice();
 

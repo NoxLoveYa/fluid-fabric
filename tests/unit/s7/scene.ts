@@ -28,6 +28,8 @@ const add = (a: Vec3, b: Vec3, s = 1): Vec3 => [a[0] + b[0] * s, a[1] + b[1] * s
 export class Scene {
   readonly settings: Settings;
   last!: WorldResult;
+  /** The particle budget, when a check lowers it. */
+  budget: number | undefined;
   private forward: Vec3 = [0, 0, -1];
 
   private constructor(readonly world: CpuWorld, private readonly state: RestState, settings: Settings) {
@@ -45,10 +47,33 @@ export class Scene {
     for (let i = 0; i < frames; i++) {
       this.last = this.world.frame({
         ticks: 2, seconds: 1 / 60, timeScale: 1, gravity: [0, -this.settings['world.gravity'], 0],
-        cameraForward: this.forward, pointers: i === 0 ? pointers : [], iterations: 1,
+        cameraForward: this.forward, pointers: i === 0 ? pointers : [], iterations: 1, maxParticles: this.budget,
       });
     }
     return this.last;
+  }
+
+  /** Holds the pour tool on the place, seen from the front, and runs one frame. */
+  pour(at: Vec3): void {
+    this.run(1, [this.sample('pour', 'down', at, [0, 0, -1])]);
+  }
+
+  stopPour(): void {
+    this.run(1, [this.sample('pour', 'up', [0, 0, 0], [0, 0, -1])]);
+  }
+
+  /** vec4 per live particle: centre, radius. */
+  particles(): Float32Array {
+    const { output } = this.world.fluid;
+    return output.arrays.particlePosition.subarray(0, output.count * 4);
+  }
+
+  /** The smallest distance of a particle to the object. */
+  deepestParticle(): number {
+    const p = this.particles();
+    let least = Infinity;
+    for (let i = 0; i < p.length; i += 4) least = Math.min(least, sampleField(this.state.field, p[i]!, p[i + 1]!, p[i + 2]!));
+    return least;
   }
 
   vertex(v: number): Vec3 {

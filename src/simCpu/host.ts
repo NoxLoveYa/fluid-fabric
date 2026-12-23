@@ -1,5 +1,7 @@
 // The worker side of the protocol, apart from the worker itself so that the unit tests can run it.
 
+import { TIER_SPECS } from '../contracts/quality';
+import { createFluidArrays } from './fluid/output';
 import { transferablesOf, type FrameBuffers, type FromWorker, type ToWorker } from './protocol';
 import { CpuWorld } from './world';
 
@@ -9,7 +11,7 @@ export function createHost(post: (message: FromWorker, transfer: ArrayBuffer[]) 
     try {
       if (message.type === 'load') {
         world = new CpuWorld(message.state, message.settings, message.tier, message.seed);
-        const buffers = createBuffers(message.state.grid.cells);
+        const buffers = createBuffers(message.state.grid.cells, TIER_SPECS[message.tier].maxParticles);
         world.write(buffers);
         post({ type: 'loaded', buffers }, transferablesOf(buffers));
       } else if (message.type === 'command') {
@@ -27,7 +29,10 @@ export function createHost(post: (message: FromWorker, transfer: ArrayBuffer[]) 
   };
 }
 
-function createBuffers([cu, cv]: readonly [number, number]): FrameBuffers {
+function createBuffers([cu, cv]: readonly [number, number], particles: number): FrameBuffers {
   const vectors = () => new Float32Array((cu + 1) * (cv + 1) * 4);
-  return { position: vectors(), normal: vectors(), tangent: vectors(), strain: vectors(), cellMap: new Uint8Array(cu * cv * 4) };
+  return {
+    position: vectors(), normal: vectors(), tangent: vectors(), strain: vectors(), cellMap: new Uint8Array(cu * cv * 4),
+    ...createFluidArrays(particles),
+  };
 }
