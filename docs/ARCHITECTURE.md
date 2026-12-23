@@ -273,38 +273,7 @@ The G1 limit is 4.0 ms although the budget is 4.5 ms, because the maps are missi
 
 ## Data layouts inside the simulation
 
-N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cells[1]` for a tube and `cells[0] * (cells[1] + 1)` for a sleeve. Outputs for the renderer are listed in [CONTRACTS.md](CONTRACTS.md#simulation).
-
-| Buffer | Element | Count | Content |
-|---|---|---|---|
-| `particlePosition` | `vec4f` | N | position, mass share (0 is dead) |
-| `particleFlags` | `u32` | N, by slot | fluid index 2 (bits 0-1), side 2 (2-3), contact and alive flags (4-12), generation 8 (16-23), neighbour count (24-31) |
-| `particlePredicted` | `vec4f` | N | in cell order: predicted position and a copy of the flags |
-| `particleVelocity` | `vec4f` | N | velocity |
-| `particleLambda` | `f32` | N | density multiplier, in cell order |
-| `particleContact` | `vec4f` | N | cell index (bits), position in the cell, signed distance |
-| `particleSpring` | `vec2u` | 8 N, by slot | partner slot (bits 0-15), its generation (16-23), used (31); rest length (bits). The lower slot of a pair owns the spring |
-| `sortedPosition`, `sortedVelocity` | `vec4f` | N each | copies in cell order |
-| `sortedSlot`, `slotSorted` | `u32` | N each | slot of each sorted entry, and sorted entry of each slot |
-| `particleNeighbours` | `u32` | 65 N | count and up to 64 indices, row by row (all first entries, then all second). A fluid at rest density has about 44 |
-| `particleAxis` | `vec4f` | N, by slot | ellipsoid axis and stretch for drawing |
-| `particleCellStart` | `u32` | 131,072 | counting sort table: the end of each cell |
-| `particleDelta` | `atomic<i32>` | 4 N | fixed-point position correction; springs add to both ends |
-| `fabricPosition`, `fabricPrevious` | `vec4f` | V each | position, inverse mass; previous position, wet mass |
-| `fabricAnchor` | `vec4f` | V | place on the object, anchor stiffness |
-| `fabricRest` | `f32` | 6 V | rest lengths of the six constraints |
-| `fabricState` | `u32` | V | bits 0–5 edges, bit 6 cell, bits 8–15 damage, bits 16–23 curl |
-| `fabricImpulse` | `atomic<i32>` | 4 V | fixed-point impulse and contact count |
-| `fabricCellStart`, `fabricSorted` | `u32` | 65,537 and V | vertex hash |
-| `tearSnapshot` | `u32` | 8 V | undo ring |
-| `looseThread` | `vec4f` | 2 × 8 per thread | position and previous position |
-
-On High, the particle buffers take about 30 MB, more than half of it the neighbour lists, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB. Rules for all kernels:
-
-- At most eight storage buffers per shader stage, which is the default device limit.
-- No `shader-f16` and no subgroups, so that there is one code path.
-- Every random number comes from a hash of the seed, the tick and the index, so runs repeat.
-- Every kernel guards against NaN: a bad particle dies, and a bad vertex returns to its anchor. More than 100 in one second raises the `unstable` event.
+They are in [DATA-LAYOUTS.md](DATA-LAYOUTS.md).
 
 ## Module map
 

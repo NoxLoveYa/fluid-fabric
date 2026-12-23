@@ -40,7 +40,8 @@ function quads(outputs: InstancedOutputs, buffers: Record<string, BufferAttribut
   geometry.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
   geometry.setIndex([0, 1, 2, 0, 2, 3]);
   for (const [name, buffer] of Object.entries(buffers)) geometry.setAttribute(name, buffer);
-  geometry.instanceCount = outputs.count;
+  // With drawArgs the GPU decides how many are drawn, but three.js skips a mesh whose own count is 0.
+  geometry.instanceCount = outputs.drawArgs ? outputs.maxCount : outputs.count;
   if (outputs.drawArgs) geometry.setIndirect(outputs.drawArgs);
   return geometry;
 }

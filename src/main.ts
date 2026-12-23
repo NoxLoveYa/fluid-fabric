@@ -80,8 +80,7 @@ async function start(): Promise<void> {
       if (built === simulation) handleError(error);
     });
     built.on('pointerHit', (hit) => (pointed = hit.target === 'none' ? null : hit));
-    built.on('undoDepth', (undoDepth) => state.update({ undoDepth }));
-    state.update({ undoDepth: 0 });
+    built.on('undoDepth', (undoDepth) => built === simulation && state.update({ undoDepth }));
     return built;
   }
 
@@ -134,6 +133,7 @@ async function start(): Promise<void> {
     tier = wantedTier();
     quality = new QualityController(levelsOf(tier));
     simulation = await build();
+    state.update({ undoDepth: 0 });
     touched = false;
     stage = await openStage();
     watchDevice();
@@ -217,13 +217,22 @@ async function start(): Promise<void> {
         if (settings[key] === needs && file && !pictures.has(slot)) await showPicture(slot, file);
       });
     }
-    if (changed.has('quality.tier') && !stopped) load(changeTier);
+    if (changed.has('quality.tier') && !stopped) load(() => changeTier());
   });
-  async function changeTier(): Promise<void> {
-    tier = wantedTier();
-    quality = new QualityController(levelsOf(tier));
+  async function changeTier(automatic = false): Promise<void> {
     const old = simulation;
-    simulation = await build();
+    const oldTier = tier;
+    tier = wantedTier();
+    const built = await build();
+    // The user began to pour while the new simulation was made, and it would clear that.
+    if (automatic && touched) {
+      tier = oldTier;
+      built.dispose();
+      return;
+    }
+    simulation = built;
+    quality = new QualityController(levelsOf(tier));
+    state.update({ undoDepth: 0 });
     touched = false;
     stage.bind(simulation, object);
     old.dispose();
@@ -294,7 +303,7 @@ async function start(): Promise<void> {
       fitting ??= probe.frame(seconds, gpuMs);
       if (!fitting) return;
       // A new tier clears the scene, so it waits until there is nothing to lose. Until then the levels help.
-      if (fitting !== tier && !touched) return load(changeTier);
+      if (fitting !== tier && !touched) return load(() => changeTier(true));
     }
     if (quality.frame(seconds, gpuMs)) resize();
   }

@@ -89,9 +89,11 @@ export class SceneInput {
   }
 
   private down(event: PointerEvent): void {
-    this.scene.focus({ preventScroll: true });
+    // The browser itself moves the focus here on a click. A call to focus() would show the frame meant for the keyboard.
     this.capture(event.pointerId);
     if (event.pointerType === 'touch') {
+      // A drag moves no focus, and the on-screen keyboard of a text field would stay.
+      if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
       this.fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (this.fingers.size > 1) {
         if (!this.pinching) for (const id of this.fingers.keys()) this.send(event, 'cancel', id);

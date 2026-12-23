@@ -67,7 +67,7 @@ P1 -> P2 -> gate decision -> C0 -+-> S1 -> S2 -> S3 -> S4 -> S5 -> S6 -> S7 -> S
 
 **Builds.** The repository scaffold with all packages and commands. Then the page `proto/index.html` with raw WGSL: the knot SDF, the tube fabric with the 12-colour solver and anchors, PBF without springs, the vertex hash, side memory, the fishnet opening function and the two-way impulse. Particles are drawn as plain dots and the fabric as lines. A scripted pointer pours and drags.
 
-**Read.** ARCHITECTURE.md sections 1, 2, 3 and 6, and "Data layouts inside the simulation".
+**Read.** ARCHITECTURE.md sections 1, 2, 3 and 6, and [DATA-LAYOUTS.md](DATA-LAYOUTS.md).
 
 **Check.** `npm run perf -- p1` measures gates G2, G3, G4 and G7 from ARCHITECTURE.md section 6, plus a first timing for G1 without springs. It writes the numbers to `proto/results.json`.
 
