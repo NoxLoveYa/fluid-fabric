@@ -106,20 +106,27 @@ test('the wet fabric can be pulled', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+/**
+ * Share of the band that tells a hole from a whole net. A mended net measures under 0.003 of it once it lies still; how
+ * far this drag rips depends on the frame timing, from about 0.005 of the band to 0.1.
+ */
+const SEEN = 0.003;
+
 test('the net rips under the mouse, and one click on Undo mends it', async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto(`${server.url}?tier=high`);
   await expect.poll(() => violet(page), { timeout: 20_000 }).toBeLessThan(50);
   await page.waitForTimeout(3000);
-  // Where the pulled net will have been: a whole net looks the same there after it is let go and mended.
-  const middle = { x: 650, y: 150, width: 300, height: 300 };
+  // The band that this drag rips in: a whole net looks the same there after it is let go and mended.
+  const middle = { x: 650, y: 240, width: 300, height: 120 };
   const whole = await page.screenshot({ clip: middle });
   const undo = page.getByRole('button', { name: /Undo/ });
   await expect(undo).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('2');
   await page.mouse.move(690, 265);
   await page.mouse.down();
-  // The pointer is paced like a hand: all at once it would be a flick before the pinch is found.
+  // The pinch is found a few frames later, and the pointer is paced like a hand after that: a flick rips otherwise.
+  await page.waitForTimeout(500);
   for (const [x, y] of [[800, 215], [900, 170], [1000, 125], [1100, 80], [1220, 40]] as const) {
     await page.mouse.move(x, y, { steps: 10 });
     await page.waitForTimeout(250);
@@ -130,10 +137,10 @@ test('the net rips under the mouse, and one click on Undo mends it', async ({ pa
   await page.screenshot({ path: `${TEAR_SHOTS}app-tear.png` });
   await page.mouse.up();
   await page.waitForTimeout(2500);
-  expect(await changed(page, whole, await page.screenshot({ clip: middle })), 'the hole stays').toBeGreaterThan(0.01);
+  expect(await changed(page, whole, await page.screenshot({ clip: middle })), 'the hole stays').toBeGreaterThan(SEEN);
   await undo.click();
   await expect(undo).toHaveAttribute('aria-disabled', 'true');
   await expect.poll(async () => changed(page, whole, await page.screenshot({ clip: middle })), { message: 'the net is whole', timeout: 10_000 })
-    .toBeLessThan(0.01);
+    .toBeLessThan(SEEN);
   expect(errors).toEqual([]);
 });
