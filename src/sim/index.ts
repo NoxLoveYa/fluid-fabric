@@ -12,6 +12,7 @@ import { HALF_EXTENT } from '../geometry/distanceField';
 import { GpuPool, KernelFactory } from '../gpu/kernel';
 import { readBuffer, readTexture } from '../gpu/readback';
 import { PassTimer, type FrameTime } from '../gpu/timing';
+import { watchLoss } from './deviceLoss';
 import { compileCoupling, createCoupling, type Coupling, type CouplingModules } from './coupling/contact';
 import { compileMaps, createMaps, type Maps, type MapsModules } from './coupling/maps/maps';
 import { createFieldTexture, type FieldTexture } from './fieldTexture';
@@ -62,6 +63,7 @@ class GpuSimulation implements Simulation {
   private readonly badInIntervals: number[] = [];
   private badSeen = 0;
   private disposed = false;
+  private readonly unwatch: () => void;
   private loading: Promise<void> = Promise.resolve();
   private pendingHits: SimEvents['pointerHit'][] = [];
   private readonly listeners = new Map<keyof SimEvents, Set<(payload: never) => void>>();
@@ -112,9 +114,7 @@ class GpuSimulation implements Simulation {
     this.iterations = spec.fabricIterations;
     this.previousInner = innerStep(1, spec.substepsPerTick, spec.fabricIterations);
     this.timer = new PassTimer(device);
-    void device.lost.then(({ reason, message }) => {
-      if (!this.disposed && reason !== 'destroyed') this.emit('error', { code: 'device-lost', message, fatal: true });
-    });
+    this.unwatch = watchLoss(device, (message) => this.emit('error', { code: 'device-lost', message, fatal: true }));
   }
 
   /** Buffers on the GPU that the simulation holds now. */
@@ -271,6 +271,7 @@ class GpuSimulation implements Simulation {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.unwatch();
     this.listeners.clear();
     this.tools.clear();
     this.pointers.clear();
