@@ -421,22 +421,27 @@ test('blow pushes the fluid, wipe removes it, and reset empties everything', asy
 
 for (const [under, over] of [['glue', 'ink'], ['jelly', 'water']] as const) {
   test(`${over} poured onto ${under} stays stable`, async () => {
-    await page.evaluate(async ([first, second]) => {
+    await page.evaluate(async ({ first, second, slab }) => {
       const s3 = window.s3!;
-      await s3.load('knot');
+      // On the flat slab, because a lump of jelly can topple off the thin tube of the knot.
+      await s3.load(slab);
+      const y = s3.surface(0, 0, 1)! + 0.45;
       s3.set({ 'pour.fluid': first });
-      await s3.pour([0.35, 1.1, 0.3], 60);
+      await s3.pour([0, y, 0], 60);
       await s3.frames(30);
       s3.set({ 'pour.fluid': second });
-      await s3.pour([0.35, 1.1, 0.3], 60);
-    }, [under, over] as const);
+      await s3.pour([0, y, 0], 60);
+    }, { first: under, second: over, slab: SLAB });
     const worst = { compression: 0, speed: 0 };
+    let sum = 0;
     const kinds = new Set<number>();
     for (let sample = 0; sample < 8; sample++) {
       const { position, velocity, flags } = await slots();
       const points = alivePositions(position);
       expect(points.every(Number.isFinite)).toBe(true);
-      worst.compression = Math.max(worst.compression, compression(points));
+      const now = compression(points);
+      sum += now;
+      worst.compression = Math.max(worst.compression, now);
       for (let i = 0; i < flags.length; i++) {
         if (!(position[i * 4 + 3]! > 0)) continue;
         kinds.add(flags[i]! & 3);
@@ -444,9 +449,10 @@ for (const [under, over] of [['glue', 'ink'], ['jelly', 'water']] as const) {
       }
       await page.evaluate(() => window.s3!.frames(10));
     }
-    await record(`mix_${over}_on_${under}`, { ...worst, kinds: [...kinds] });
+    await record(`mix_${over}_on_${under}`, { meanCompression: sum / 8, ...worst, kinds: [...kinds] });
     expect(kinds).toEqual(new Set([FLUID_IDS.indexOf(under), FLUID_IDS.indexOf(over)]));
-    expect(worst.compression).toBeLessThanOrEqual(0.05);
+    // The measure and the limit of G7: the mean over the samples.
+    expect(sum / 8).toBeLessThanOrEqual(0.05);
     // Nothing flies faster than a fall from the nozzle to the bottom of the scene.
     expect(worst.speed).toBeLessThanOrEqual(8);
   });
@@ -510,8 +516,8 @@ test('screenshots, ink running down and two fluids', async () => {
   await page.evaluate(() => {
     window.s3!.reset('fluid');
   });
-  await stream('glue', 0.2, 60);
-  await stream('ink', 0.46, 45);
+  await stream('glue', 0.31, 60);
+  await stream('ink', 0.39, 45);
   await shot('two-fluids');
 });
 

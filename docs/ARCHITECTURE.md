@@ -68,7 +68,7 @@ Slots are a ring: a new particle overwrites the oldest slot, so no free list is 
 
 ### Springs
 
-Each particle owns up to eight springs, stored as partner slot, generation and rest length. A spring forms when two particles of the same fluid come close, its rest length drifts toward the current length (plastic flow), and it breaks when it is stretched too far. A spring pushes and pulls with the stiffness from `elasticity`; a stretched one also pulls with a stiffness from `stringiness`, so `stringiness` alone gives longer strings. The method follows [Clavet et al. 2005](https://diglib.eg.org/items/7cad7994-b781-40ce-ad04-0bf61dc94279/full). It gives glue its strings and jelly its bounce.
+Each particle owns up to eight springs, stored as partner slot, generation and rest length. A spring forms when two particles of the same fluid come close, its rest length drifts toward the current length (plastic flow), and it breaks when it is stretched too far. A rest length is never shorter than the spacing, or springs made in an impact hold a lump of jelly compressed (G7 then read 4.8 to 5.0 % against its 5 %). A spring pushes and pulls with the stiffness from `elasticity`; a stretched one also pulls with a stiffness from `stringiness`, so `stringiness` alone gives longer strings. The method follows [Clavet et al. 2005](https://diglib.eg.org/items/7cad7994-b781-40ce-ad04-0bf61dc94279/full). It gives glue its strings and jelly its bounce.
 
 ### One solver, four fluids
 

@@ -45,8 +45,9 @@ fn updateSprings(@builtin(global_invocation_id) id: vec3u) {
       let r = distance(p.pos, predicted[j].pos);
       var rest = bitcast<f32>(spring.y);
       if (r > fluid.spring.w * rest) { continue; }
-      // The rest length has a limit, so that a spring breaks by stretch in the end.
-      rest = min(rest + (r - rest) * fluid.spring.z, fluid.extra.z);
+      // Never shorter than the spacing, or springs made in an impact hold the lump compressed. The upper limit lets a
+      // spring break by stretch in the end.
+      rest = clamp(rest + (r - rest) * fluid.spring.z, params.size.x, fluid.extra.z);
       kept[count] = vec2u(spring.x, bitcast<u32>(rest));
       count++;
     }
@@ -62,7 +63,7 @@ fn updateSprings(@builtin(global_invocation_id) id: vec3u) {
       var known = false;
       for (var k = 0u; k < count; k++) { known = known || kept[k].x == name; }
       if (known) { continue; }
-      kept[count] = vec2u(name, bitcast<u32>(r));
+      kept[count] = vec2u(name, bitcast<u32>(max(r, spacing)));
       count++;
     }
   }
