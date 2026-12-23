@@ -69,7 +69,18 @@ export function createDepthOfField(source: Texture, distance: (pixel: Node<'ivec
   const halved = Fn(() => {
     const taps = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => {
       const at = pixel.mul(2).add(ivec2(x!, y!));
-      return vec4(load(source, at, size).rgb, load(targets.circle.texture, at, size).r).toVar();
+      const radius = load(targets.circle.texture, at, size).r.toVar();
+      // The outline of something near is blended with what is behind it. Its discs would spread that, so they take the colour
+      // of the next pixel inwards.
+      const inwards = vec2(0).toVar();
+      for (const [dx, dy] of [[x! * 2 - 1, 0], [0, y! * 2 - 1]] as const) {
+        for (const side of [1, -1]) {
+          const beside = load(targets.circle.texture, at.add(ivec2(dx * side, dy * side)), size).r;
+          inwards.subAssign(vec2(dx * side, dy * side).mul(select(beside.greaterThan(radius.add(NEAR[1])), 1, 0)));
+        }
+      }
+      const from = at.add(ivec2(select(radius.lessThan(-0.75), inwards, vec2(0))));
+      return vec4(load(source, from, size).rgb, radius).toVar();
     });
     const nearest = taps.map((tap) => tap.a as Node<'float'>).reduce((a, b) => min(a, b)).toVar();
     const near = nearest.lessThan(-0.75);
@@ -123,7 +134,10 @@ export function createDepthOfField(source: Texture, distance: (pixel: Node<'ivec
       const area = radius.mul(radius).div(SAMPLES).toVar();
       Loop(SAMPLES, ({ i }) => {
         const offset = vogelDiskSample(int(i), int(SAMPLES), float(0.4)).mul(radius).toVar();
-        const tap = texture(targets.half.texture, screenUV.add(offset.div(size))).level(float(0)).toVar();
+        const at = screenUV.add(offset.div(size)).toVar();
+        // Between something near and something sharp, a blended sample would be a small disc in the colour of the sharp one.
+        const whole = at.mul(half).floor().add(0.5).div(half);
+        const tap = texture(targets.half.texture, select(nearby.greaterThan(0.75), whole, at)).level(float(0)).toVar();
         const from = offset.length().toVar();
         // A disc covers this pixel when it is larger than the way to it. Behind a sharp thing nothing may take its colour.
         // Through something near, whatever is clearly farther shows, also when that is a little in front of the focus.
@@ -143,9 +157,9 @@ export function createDepthOfField(source: Texture, distance: (pixel: Node<'ivec
   const filled = Fn(() => {
     const own = load(targets.half.texture, pixel, half).a.toVar();
     const nearby = texture(targets.spread.texture, screenUV).r;
-    /** Half the way between two samples of the gathering. */
-    const step = (radius: Node<'float'>) => radius.mul(1.1 / Math.sqrt(SAMPLES)).div(size);
-    const [farStep, nearStep] = [step(own.abs()).toVar(), step(max(own.abs(), nearby)).toVar()];
+    /** Half the way between two samples of the gathering. The near layer gets more, because few samples make up its thin edge. */
+    const step = (radius: Node<'float'>, wide = 1.1) => radius.mul(wide / Math.sqrt(SAMPLES)).div(size);
+    const [farStep, nearStep] = [step(own.abs()).toVar(), step(max(own.abs(), nearby), 1.5).toVar()];
     const behind = vec4(0).toVar();
     nearLayer.assign(vec4(0));
     for (const [x, y] of [[0, 0], [1, 0], [0.707, 0.707], [0, 1], [-0.707, 0.707], [-1, 0], [-0.707, -0.707], [0, -1], [0.707, -0.707]] as const) {
@@ -159,15 +173,27 @@ export function createDepthOfField(source: Texture, distance: (pixel: Node<'ivec
 
   const [behindFilled, nearFilled] = targets.fill.textures as [Texture, Texture];
   const result = Fn(() => {
-    const sharp = load(source, pixel, size).rgb;
+    const own = load(targets.circle.texture, pixel, size).r.toVar();
+    const beside = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const).map(([x, y]) => ({ x, y, radius: load(targets.circle.texture, pixel.add(ivec2(x, y)), size).r.toVar() }));
     // The outline of a sharp thing is blended with what is behind it, so its last pixel stays sharp as a whole.
-    const least = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]
-      .map(([x, y]) => load(targets.circle.texture, pixel.add(ivec2(x!, y!)), size).r.abs() as Node<'float'>).reduce((a, b) => min(a, b));
+    const least = beside.reduce<Node<'float'>>((all, { radius }) => min(all, radius.abs()), own.abs());
+    // The outline of a blurred thing is blended with the sharp one behind it, and would stay as a line. The next pixel of
+    // the sharp one has a colour of its own.
+    const near = (radius: Node<'float'>) => radius.lessThan(own.min(0).sub(NEAR[1])).select(1, 0);
+    const [away, around] = [vec2(0).toVar(), float(0).toVar()];
+    for (const { x, y, radius } of beside) {
+      away.subAssign(vec2(x, y).mul(near(radius)));
+      around.addAssign(near(radius));
+    }
+    const sharp = load(source, pixel.add(ivec2(away.mul(2))), size).rgb;
     const behind = texture(behindFilled, screenUV).level(float(0)).rgb;
-    const near = texture(nearFilled, screenUV).level(float(0)).toVar();
-    const own = load(targets.circle.texture, pixel, size).r;
-    const blurred = select(own.lessThan(0), smoothstep(...NEAR, least), smoothstep(0.6, 1.8, least));
-    return vec4(mix(sharp, behind, blurred).mul(near.a.oneMinus()).add(near.rgb), 1);
+    const layer = texture(nearFilled, screenUV).level(float(0)).toVar();
+    // What is in front of the focus has nothing sharp in front of it, and a pixel among such ones belongs to them.
+    const blurred = select(around.greaterThan(2.5), 1, select(own.lessThan(0), smoothstep(...NEAR, own.negate()), smoothstep(0.6, 1.8, least)));
+    // Discs cover half of the light at an outline. Nobody knows what lies behind it, so whatever is sharp there would end at
+    // the outline as if it were cut. Closed up to its outline, the near layer fades over the sharp picture alone.
+    const opacity = smoothstep(0, 0.5, layer.a);
+    return vec4(mix(mix(sharp, behind, blurred), layer.rgb.div(max(layer.a, 1e-4)), opacity), 1);
   })();
 
   const passes = [
