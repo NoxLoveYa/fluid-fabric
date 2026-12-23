@@ -1,6 +1,6 @@
 // Ballistic particles that stick to the first surface point, slide down and drop off, and the strings between them.
 
-import { Color, DynamicDrawUsage, InstancedBufferAttribute, Vector3 } from 'three/webgpu';
+import { Color, InstancedBufferAttribute, Vector3 } from 'three/webgpu';
 import { TIER_SPECS } from '../contracts/quality';
 import { FLUID_IDS, type FluidId, type Settings } from '../contracts/settings';
 import type { ParticleOutputs, SegmentOutputs, Vec3 } from '../contracts/simulation';
@@ -278,7 +278,7 @@ const bucket = (x: number) => Math.floor(x / BUCKET);
 const bucketKey = (x: number, y: number, z: number) => (x + 512) + 1024 * ((y + 512) + 1024 * (z + 512));
 
 export function instanced(count: number): InstancedBufferAttribute {
-  return new InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(DynamicDrawUsage) as InstancedBufferAttribute;
+  return new InstancedBufferAttribute(new Float32Array(count * 4), 4);
 }
 
 export function linearColor(hex: string): LinearColor {

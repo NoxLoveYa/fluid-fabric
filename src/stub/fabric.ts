@@ -1,7 +1,7 @@
 // The stub fabric: every vertex is a damped spring toward its rest place plus the pull of the active tools.
 
 import {
-  BufferAttribute, ClampToEdgeWrapping, DataTexture, DynamicDrawUsage, LinearFilter, RepeatWrapping, RGBAFormat,
+  BufferAttribute, ClampToEdgeWrapping, DataTexture, LinearFilter, RepeatWrapping, RGBAFormat,
   UnsignedByteType, Vector3,
 } from 'three/webgpu';
 import type { ObjectMeshData } from '../contracts/geometry';
@@ -66,7 +66,7 @@ export class StubFabric {
   constructor(object: ObjectMeshData) {
     this.grid = buildGrid(object);
     const { cells: [cu, cv], closedV, vertexCount } = this.grid;
-    const dynamic = () => new BufferAttribute(new Float32Array(vertexCount * 4), 4).setUsage(DynamicDrawUsage);
+    const dynamic = () => new BufferAttribute(new Float32Array(vertexCount * 4), 4);
     this.position = dynamic();
     this.normal = dynamic();
     this.tangent = dynamic();
