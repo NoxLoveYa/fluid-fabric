@@ -47,6 +47,9 @@ export type FluidLook = ReturnType<typeof createFluidLook>;
 /** How dark the shadow of a fluid is that scatters this much. */
 export const shadeOf = (scatter: Node<'float'>) => scatter.div(-90).exp().oneMinus().mul(0.8).add(0.2);
 
+/** How much a strand of this fluid hides of what is behind it. */
+export const hidesOf = (look: FluidLook, fluid: Node<'int'>) => look.body.element(fluid).w.mul(look.spacing).mul(-2).exp().oneMinus();
+
 export function setFluidLook(look: FluidLook, settings: Readonly<Settings>): void {
   look.hard.value = settings['style.mode'] === 'toon' ? 1 : 0;
   FLUID_IDS.forEach((id, i) => {

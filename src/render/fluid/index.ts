@@ -31,6 +31,8 @@ export interface FluidLayer {
   readonly look: FluidLook;
   /** Normal x and y in the space of the camera, outline (the fluid is where it is above 0.5), distance minus `look.middle`. */
   readonly surface: Texture;
+  /** Distance of the nearest particle or string, and its tag. See `tagOf` in shapes.ts. */
+  readonly raw: Texture;
   /** Way of the light through ink, water, glue and jelly. Half the size of `surface`, with mipmaps. */
   readonly thickness: Texture;
   /** Sums of distance, radius, thickness of the body and weight, blurred. See `surroundings` in filter.ts. */
@@ -135,6 +137,7 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
 
   return {
     look, release, shadow, coarse: maps.coarse,
+    raw: raw.texture,
     surface: targets.surface.texture,
     thickness: targets.thickness.texture,
     // The count of the simulation lags behind when it draws indirectly, so only a scene without a buffer is surely empty.

@@ -3,9 +3,9 @@
 import { HalfFloatType, NodeMaterial, QuadMesh, RenderTarget, type Euler, type Material, type Node, type Texture, type WebGPURenderer } from 'three/webgpu';
 import { exp, float, Fn, fwidth, If, ivec2, max, min, mix, normalize, screenCoordinate, screenUV, smoothstep, texture, vec2, vec3, vec4 } from 'three/tsl';
 import type { FluidLayer } from './fluid';
-import { shadeOf } from './fluid/look';
+import { hidesOf, shadeOf } from './fluid/look';
 import { shadeFluid } from './fluid/shading';
-import { distanceAt, within } from './fluid/shapes';
+import { distanceAt, fluidOf, within } from './fluid/shapes';
 import type { Openness } from './scene/object';
 import { drawFluid } from './toon/fluid';
 import { around as ringOf, objectLines } from './toon/lines';
@@ -16,6 +16,14 @@ const WAY_TAPS: readonly (readonly [number, number])[] = [[0, 0], ...[0, 1, 2, 3
   const [away, angle] = [k % 2 ? 1.3 : 0.65, (k * Math.PI) / 4 + 0.3];
   return [Math.cos(angle) * away, Math.sin(angle) * away];
 })];
+
+/** Where to read which fluid lies in front: a spiral, dense enough that the border between two fluids has no steps. */
+const FRONT_TAPS: readonly (readonly [x: number, y: number, weight: number])[] = Array.from({ length: 24 }, (_, k) => {
+  const [away, angle] = [Math.sqrt((k + 0.3) / 24) * 1.7, k * 2.39996];
+  return [Math.cos(angle) * away, Math.sin(angle) * away, Math.exp(-away * away)];
+});
+
+const FRONT_WEIGHT = FRONT_TAPS.reduce((sum, tap) => sum + tap[2], 0);
 
 /** Surfaces this far apart hardly share their colour. */
 const SAME_STRAND = 0.035;
@@ -240,6 +248,24 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
         const most = max(max(around.x, around.y), max(around.z, around.w)).max(1e-6);
         const parted = around.mul(around.div(most).pow(vec4(3))).toVar();
         const way = parted.mul(whole.div(max(parted.dot(vec4(1)), 1e-6))).toVar();
+        // Where a drop lies in front of a body, the thickness holds both. There the fluid in front, on the same strand, has
+        // the colour, as far as it is opaque. Something far behind the surface close by tells that it is a drop.
+        If(raw.sub(most).greaterThan(raw.mul(0.02)), () => {
+          const front = vec4(0).toVar();
+          const seen = float(1e-4).toVar();
+          const beyond = float(0).toVar();
+          for (const [x, y, weight] of FRONT_TAPS) {
+            const there = texture(fluid.raw).load(within(ivec2(screenUV.add(reachOut.mul(vec2(x, y))).mul(look.size)), last)).toVar();
+            const step = there.x.sub(distance).div(min(look.spacing.mul(2.5), SAME_STRAND)).toVar();
+            beyond.addAssign(there.y.greaterThan(0.5).and(step.greaterThan(1)).select(weight / FRONT_WEIGHT, 0));
+            const alike = exp(step.mul(step).negate()).mul(there.y.greaterThan(0.5).select(weight, 0)).toVar();
+            const index = fluidOf(max(there.y, 1)).toVar();
+            front.addAssign(vec4(index.equal(0).select(1, 0), index.equal(1).select(1, 0), index.equal(2).select(1, 0), index.equal(3).select(1, 0)).mul(alike).mul(hidesOf(look, index)));
+            seen.addAssign(alike);
+          }
+          front.mulAssign(smoothstep(0.04, 0.2, beyond).div(seen));
+          way.assign(way.mul(front.dot(vec4(1)).oneMinus()).add(front.mul(whole)));
+        });
 
         const { light, passes } = drawn
           ? drawFluid(look, toon, {

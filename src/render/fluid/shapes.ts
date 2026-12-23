@@ -9,7 +9,7 @@ import {
   normalize, positionGeometry, positionWorld, screenCoordinate, screenUV, select, smoothstep, sqrt, texture, varying, vec2, vec3, vec4, viewZToPerspectiveDepth,
 } from 'three/tsl';
 import type { InstancedOutputs, ParticleOutputs, SegmentOutputs } from '../../contracts/simulation';
-import { shadeOf, type FluidLook } from './look';
+import { hidesOf, shadeOf, type FluidLook } from './look';
 
 type Float = Node<'float'>;
 type Vec2 = Node<'vec2'>;
@@ -210,7 +210,7 @@ export function thicknessMaterial(shape: Shape, raw: Texture, look: FluidLook): 
     const front = texture(raw).load(ivec2(screenUV.mul(look.size))).rg.toVar();
     // Without fluid, the picture of the depth holds the object. A thin thread may lie between two of its pixels.
     Discard(hit.x.greaterThan(hit.y).or(front.y.lessThan(0.5).and(z.sub(look.spacing).greaterThan(front.x))));
-    const opaque = look.body.element(fluidOf(front.y)).w.mul(look.spacing).mul(-2).exp().oneMinus();
+    const opaque = hidesOf(look, fluidOf(front.y));
     const hidden = front.y.lessThan(0.5).select(0, smoothstep(...ANOTHER, z.sub(front.x)).mul(opaque));
     return which.mul(hit.y.sub(hit.x).mul(shape.share)).mul(hidden.oneMinus());
   })();
