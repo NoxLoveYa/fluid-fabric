@@ -64,8 +64,8 @@ async function fabric(page: Page): Promise<Float32Array> {
   return new Float32Array(await page.evaluate(async () => Array.from(await window.__proto!.fabric())));
 }
 
-/** All used slots: flags of each, and the positions of the living ones. */
-async function particles(page: Page): Promise<{ flags: number[]; alive: Float32Array }> {
+/** All used slots: flags and last position of each, and the positions of the living ones. */
+async function particles(page: Page): Promise<{ flags: number[]; position: number[]; alive: Float32Array }> {
   const raw = await page.evaluate(async () => {
     const state = await window.__proto!.particles();
     return { flags: Array.from(state.flags), position: Array.from(state.position) };
@@ -74,7 +74,7 @@ async function particles(page: Page): Promise<{ flags: number[]; alive: Float32A
   raw.flags.forEach((flags, i) => {
     if (flags & ALIVE) alive.push(...raw.position.slice(i * 4, i * 4 + 4));
   });
-  return { flags: raw.flags, alive: new Float32Array(alive) };
+  return { ...raw, alive: new Float32Array(alive) };
 }
 
 const share = (flags: number[], bit: number, total: number) => flags.filter((f) => f & bit).length / total;
@@ -317,8 +317,12 @@ for (const kind of ['fishnet', 'latex'] as const) {
     }
     const guards = await page.evaluate(() => window.__proto!.guards());
     const emitted = await page.evaluate(() => window.__proto!.emitted());
+    // The solver removes fluid at the sides of the scene, so count it: an unstable run would throw out far more.
+    const end = await particles(page);
+    const thrownOut = end.flags.filter((f, i) => !(f & ALIVE)
+      && Math.max(Math.abs(end.position[i * 4]!), Math.abs(end.position[i * 4 + 2]!)) > SCENE_BOUNDS.side).length;
     const result = {
-      adapter, seconds: compression.length, emitted, mostAlive, guards, notFinite, outside, fabricFarthest,
+      adapter, seconds: compression.length, emitted, mostAlive, guards, notFinite, outside, thrownOut, fabricFarthest,
       meanCompression: compression.reduce((a, b) => a + b, 0) / compression.length,
       worstCompression: Math.max(...compression),
       // Slots are a ring, but this run does not fill it, so the latched bit counts every particle.
@@ -334,6 +338,7 @@ for (const kind of ['fishnet', 'latex'] as const) {
     expect(guards).toEqual({ particles: 0, vertices: 0 });
     expect(notFinite).toBe(0);
     expect(outside).toBe(0);
+    expect(thrownOut, 'drops thrown out of the scene').toBeLessThanOrEqual(0.02 * emitted);
     expect(fabricFarthest).toBeLessThanOrEqual(SCENE_BOUNDS.side);
     // The stricter reading of the gate: no sampled second is above the limit.
     expect(result.worstCompression).toBeLessThanOrEqual(0.05);

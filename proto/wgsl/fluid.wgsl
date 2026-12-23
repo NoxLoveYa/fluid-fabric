@@ -211,7 +211,9 @@ fn finalize(@builtin(global_invocation_id) id: vec3u) {
   v += blend * (sim.material.x / density) + clampLength(pull * sim.material.y, 2.0 * sim.material.y) * sim.time.x;
   let slot = sortedSlot[i];
   var moved = particle;
-  if (moved.pos.y < sim.trayMax.w) { moved.flags &= ~ALIVE; }  // no live particle below the scene
+  // Fluid that leaves the scene is gone: below it, or beyond the sides of the distance field cube. A fast
+  // drag throws drops that far; they keep their last position, so that a test can count them.
+  if (moved.pos.y < sim.trayMax.w || any(abs(moved.pos.xz) > vec2f(-sim.sdf.x))) { moved.flags &= ~ALIVE; }
   slotPosition[slot] = moved;
   slotVelocity[slot] = Velocity(v, density / sim.solve.x);
   slotNearest[slot] = sortedVelocity[i].flags;
