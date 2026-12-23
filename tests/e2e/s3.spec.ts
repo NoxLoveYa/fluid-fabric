@@ -481,3 +481,47 @@ test('every built-in object stays stable', async () => {
   }
   await record('objects', result);
 });
+
+/** Saves a picture from a camera above the pouring spot on the knot, or from the given one. */
+async function shot(name: string, eye: [number, number, number] = [0.75, 1.25, 1.75], at: [number, number, number] = [0.3, 0.55, 0.2]) {
+  const png = await page.evaluate(([e, a]) => window.s3!.view(e!, a!), [eye, at]);
+  await writeFile(`${SHOTS}${name}.png`, Buffer.from(png.split(',')[1]!, 'base64'));
+}
+
+/** Pours one fluid with a ray through (x, y) for a number of frames, and leaves the button down. */
+const stream = (fluid: string, x: number, frames: number) => page.evaluate(([id, at, count]) => {
+  const s3 = window.s3!;
+  s3.set({ 'pour.fluid': id as 'ink' });
+  const pointer = { tool: 'pour' as const, origin: [at as number, 1.1, 4] as const, direction: [0, 0, -1] as const };
+  s3.step({ ...pointer, phase: 'down' });
+  for (let i = 1; i < (count as number); i++) s3.step({ ...pointer, phase: 'move' });
+  return s3.settle();
+}, [fluid, x, frames] as const);
+
+for (const fluid of FLUID_IDS) {
+  test(`screenshots, ${fluid}`, async () => {
+    await page.evaluate(() => window.s3!.load('knot'));
+    await stream(fluid, 0.35, 45);
+    await shot(`rope-${fluid}`);
+    await page.evaluate(() => window.s3!.frames(45));
+    await shot(`landed-${fluid}`, [0.8, 1.15, 1.35], [0.33, 0.5, 0.2]);
+  });
+}
+
+test('screenshots, ink running down and two fluids', async () => {
+  await page.evaluate(() => window.s3!.load('knot'));
+  await stream('ink', 0.35, 100);
+  await page.evaluate(() => window.s3!.frames(140));
+  await shot('fingers-ink', [0.9, 0.75, 2], [0.3, 0.3, 0.2]);
+  await page.evaluate(() => {
+    window.s3!.reset('fluid');
+  });
+  await stream('glue', 0.2, 60);
+  await stream('ink', 0.46, 45);
+  await shot('two-fluids');
+});
+
+test('screenshots, strings of glue', async () => {
+  await drip({}, 3);
+  await shot('strings-glue', [0, -0.35, 1.3], [0, -0.35, 0]);
+});
