@@ -10,7 +10,7 @@ import type { FieldTexture } from '../fieldTexture';
 import { createFabricResources, type FabricResources } from './outputs';
 import { PARAMS_BYTES, writeParams, type Step, type ToolUniform } from './params';
 import { createPicker, type Picker } from './picking';
-import { COUNT_BYTES } from './tearing/tearing';
+import { COUNT_BYTES, LADDER_ARGS_OFFSET } from './tearing/tearing';
 import outputCode from './shaders/output.wgsl?raw';
 import paramsCode from './shaders/params.wgsl?raw';
 import pickCode from './shaders/pick.wgsl?raw';
@@ -99,7 +99,10 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
     rest: pool.buffer('fabricRest', rest),
     bad: pool.buffer('fabricBad', 4),
     impulse: pool.buffer('fabricImpulse', vertices * 16),
-    tearCounts: pool.buffer('tearCounts', COUNT_BYTES),
+    tearCounts: pool.buffer(
+      'tearCounts', COUNT_BYTES,
+      GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+    ),
   };
   const resources = createFabricResources(renderer, pool, grid, tier.texelsPerCell);
 
@@ -111,7 +114,8 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
 
   const impulse = { buffer: state.impulse };
   const torn = { buffer: state.torn };
-  const [integrate, solve, collide, rescale, adopt, restore, output, picker] = await Promise.all([
+  const [holdLadder, integrate, solve, collide, rescale, adopt, restore, output, picker] = await Promise.all([
+    solver('holdLadder', { 0: p, 1: position, 2: previous, 10: torn }),
     solver('integrate', {
       0: p, 1: position, 2: previous, 3: anchor, 5: { buffer: state.bad }, 9: impulse, 10: torn,
       11: { buffer: state.tearCounts },
@@ -148,6 +152,9 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
     writeStep: (step, tools) => writeParams(device, params, grid, step, tools),
     substep(pass, iterations) {
       for (let i = 0; i < iterations; i++) {
+        pass.setPipeline(holdLadder.pipeline);
+        pass.setBindGroup(0, holdLadder.group);
+        pass.dispatchWorkgroupsIndirect(state.tearCounts, LADDER_ARGS_OFFSET);
         all(pass, integrate);
         for (const kernel of solve) all(pass, kernel);
         all(pass, collide);

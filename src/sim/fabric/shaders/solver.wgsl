@@ -95,6 +95,29 @@ fn age(word: u32) -> f32 {
 /** Least that a pinched vertex moves towards its place in a substep. */
 const PINCH_STEP = 0.001;
 
+/** Between two dropped rows of a ladder a vertex has no thread left and is not drawn. */
+fn betweenRungs(word: u32) -> bool {
+  return (word & (FREE | RUN)) == RUN && (word & 3u) == 3u;
+}
+
+// Such a vertex keeps its place between the rungs, or the gone cells around it would be drawn as long streaks. A pass of
+// its own, before `integrate`, which runs only while there is a ladder: it reads `previous`, which nothing writes
+// meanwhile, so the ladder comes out the same every time.
+@compute @workgroup_size(64)
+fn holdLadder(@builtin(global_invocation_id) id: vec3u) {
+  let v = id.x;
+  if (v >= vertexCount() || !betweenRungs(fabricState[v])) { return; }
+  let count = vertexCount();
+  var below = (v + count - params.grid.x) % count;
+  var above = (v + params.grid.x) % count;
+  if (params.grid.z != 1u) {
+    below = select(v, v - params.grid.x, v >= params.grid.x);
+    above = select(v, v + params.grid.x, v + params.grid.x < count);
+  }
+  let between = mix(position[v].xyz, 0.5 * (previous[below].xyz + previous[above].xyz), 0.5);
+  position[v] = vec4f(between, position[v].w);
+}
+
 // Verlet step with the anchor spring and the tools. A grabbed vertex loses its mass, so the constraints cannot move it.
 @compute @workgroup_size(64)
 fn integrate(@builtin(global_invocation_id) id: vec3u) {
@@ -118,19 +141,9 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
   var mass = select(0.0, 1.0, home.w != 0.0);
   let word = fabricState[v];
   let free = (word & FREE) != 0u;
-  // Between two dropped rows of a ladder a vertex has no thread left and is not drawn. It keeps its place between the
-  // rungs, or the gone cells around it would be drawn as long streaks.
-  if (!free && (word & RUN) != 0u && (word & 3u) == 3u) {
-    let count = vertexCount();
-    var below = (v + count - params.grid.x) % count;
-    var above = (v + params.grid.x) % count;
-    if (params.grid.z != 1u) {
-      below = select(v, v - params.grid.x, v >= params.grid.x);
-      above = select(v, v + params.grid.x, v + params.grid.x < count);
-    }
-    let between = mix(x, 0.5 * (position[below].xyz + position[above].xyz), 0.5);
-    previous[v] = vec4f(between, old.w);
-    position[v] = vec4f(between, mass);
+  if (betweenRungs(word)) {
+    previous[v] = vec4f(x, old.w);
+    position[v] = vec4f(x, mass);
     return;
   }
   var loose = f32(word >> 25u) / 127.0 * age(word);

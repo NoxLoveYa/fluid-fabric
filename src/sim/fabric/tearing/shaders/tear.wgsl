@@ -234,6 +234,10 @@ fn ladder(v: u32, at: vec2i, start: u32) {
   let row = d.y + 3000;
   let jitter = select(0, 1, hash(start, u32(row / RUNG_EVERY)) < 0.3);
   atomicOr(&state[v], RUN);
+  // From the next inner step on, the solver runs its pass for ladders (solver.wgsl `holdLadder`).
+  atomicStore(&counts[LADDER], (vertexCount() + 63u) / 64u);
+  atomicStore(&counts[LADDER + 1u], 1u);
+  atomicStore(&counts[LADDER + 2u], 1u);
   if (abs(d.y) > 2 && row % RUNG_EVERY == jitter) { return; }
   if ((atomicOr(&state[v], DEAD) & DEAD) != 0u) { return; }
   atomicAdd(&counts[BROKEN], 1u);

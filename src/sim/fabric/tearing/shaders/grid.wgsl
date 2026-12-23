@@ -43,6 +43,7 @@ const LOSS = 12u;    // share of the guide of a pull that the broken threads hav
 const MATURED = 13u; // cells of a cut whose threads have finished giving way
 const THREADS = 14u; // loose threads ever hung; the newest `maxThreads` of them are kept
 const PACE = 15u;    // STROKE as it was before this tick
+const LADDER = 16u;  // three places: the workgroups of the solver pass that holds a ladder, zero without one
 const PLACE_SCALE = 256.0;
 
 fn hash(a: u32, b: u32) -> f32 {
