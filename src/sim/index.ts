@@ -1,7 +1,7 @@
 // The WebGPU simulation.
 
 import type { ObjectMeshData } from '../contracts/geometry';
-import { TIER_SPECS, type TierSpec } from '../contracts/quality';
+import { TIER_SPECS, type TierSpec, TICK_RATE } from '../contracts/quality';
 import type { SettingKey, Settings, TierId } from '../contracts/settings';
 import type {
   FrameInput, ReadbackSource, SimBudget, SimCapabilities, SimCommand, SimEvents, SimGpuMs, SimOutputs, SimStats,
@@ -177,7 +177,7 @@ class GpuSimulation implements Simulation {
       inner, iterations: this.iterations, particleSpacing: this.spec.particleSpacing, gravity: input.gravity,
       stretch: this.settings['fabric.stretch'], velocityRatio: inner / this.previousInner,
       released: this.tools.freeFor(ticks * substeps * this.iterations * inner), tear: tearing.solver(),
-    }, this.tools.uniforms(this.settings));
+    }, this.tools.uniforms(this.settings, (ticks * input.timeScale) / TICK_RATE, ticks * substeps));
     this.previousInner = inner;
     const pour = this.pourStream(input.gravity, input.deltaSeconds);
     this.nozzle = pour && { position: pour.position, fluid: pour.fluid };

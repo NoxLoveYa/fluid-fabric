@@ -24,9 +24,11 @@ const add = (a: Vec3, b: Vec3, s = 1) => a.map((v, k) => v + b[k]! * s) as unkno
 const unit = (a: Vec3) => a.map((v) => v / Math.hypot(...a)) as unknown as Vec3;
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
-function step(tool: SimTool, phase: PointerPhase, origin: Vec3, direction: Vec3, facing: Vec3 = direction): void {
+function step(
+  tool: SimTool, phase: PointerPhase, origin: Vec3, direction: Vec3, facing: Vec3 = direction, seconds = 1 / 60,
+): void {
   sim().step({
-    deltaSeconds: 1 / 60, timeScale: base.settings['world.timeScale'], gravity: gravityOf(base.settings),
+    deltaSeconds: seconds, timeScale: base.settings['world.timeScale'], gravity: gravityOf(base.settings),
     cameraForward: facing, pointers: [{ pointerId: 9, tool, phase, origin, direction, pressure: 1 }],
   });
 }
@@ -100,6 +102,23 @@ async function pull(options: Pull, releaseFrames = 60): Promise<number[]> {
   const torn = await pullFrames(options.ramp + options.hold);
   await release(releaseFrames);
   return torn;
+}
+
+/**
+ * The same drag in simulated time, whatever the frames: `seconds` are their lengths, used in turn. The pointer is where
+ * a hand would be at that time. Returns the torn cells after it is let go.
+ */
+async function pullAt(options: Pull, seconds: readonly number[]): Promise<number> {
+  await grab(options);
+  for (let time = 0, i = 0; time * 60 < options.ramp + options.hold; i++) {
+    const length = seconds[i % seconds.length]!;
+    time += length;
+    held!.frame = time * 60;
+    step('grab', 'move', ...pullRay(held!.frame), undefined, length);
+    await base.settle();
+  }
+  await release(90);
+  return (await damage()).dead.length;
 }
 
 /** Drags the cut tool along the points of a plane facing +z, from one (x, y) to another. */
@@ -309,7 +328,7 @@ async function aimAtRung(distance: number, turn = 0): Promise<[Vec3, Vec3]> {
 
 const api = {
   ...base,
-  threads, aim, aimAtRung, opening, deadFacing, pourDown, cutDown, rampage, finite,
+  threads, aim, aimAtRung, opening, pullAt, deadFacing, pourDown, cutDown, rampage, finite,
   load, grab, pullFrames, release, pull, cut, damage, words, outermost, events,
   cellMap: async () => Array.from(await sim().readback('fabric.cellMap')),
   undo: async () => {

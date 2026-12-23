@@ -180,6 +180,7 @@ export async function createTearing(
   let epoch = 0;
   /** The time scale of the last frame that moved. */
   let speed = 1;
+  let paused = false;
   let disposed = false;
 
   const tickPasses = (pass: GPUComputePassEncoder) => {
@@ -267,6 +268,7 @@ export async function createTearing(
       const step = timeScale / TICK_RATE;
       floats.set([...gravity.map((g) => g * step * step), timeScale > 0 ? timeScale / speed : 1], 16);
       if (timeScale > 0) speed = timeScale;
+      paused = timeScale === 0;
       // The one fabric whose threads are far enough apart to see where each of them ends.
       if (type === 'fishnet') {
         const [u, v] = weaveCells(grid.uvWorldSize, netSize);
@@ -302,8 +304,12 @@ export async function createTearing(
       }
       if (releasing) over(compute, release);
       releasing = false;
-      dispatch(compute, begin, 1);
-      tickPasses(compute);
+      // Paused, no tick will show what was cut or let go. Otherwise the next tick does: an extra step here would come
+      // at whatever frame the answer arrives in, and the rip would grow differently at every frame rate.
+      if (paused) {
+        dispatch(compute, begin, 1);
+        tickPasses(compute);
+      }
       compute.end();
       return true;
     },

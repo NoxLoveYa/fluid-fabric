@@ -92,6 +92,9 @@ fn age(word: u32) -> f32 {
   return select(1.0, f32((word & CURL) >> 16u) / 63.0, (word & YOUNG) != 0u);
 }
 
+/** Least that a pinched vertex moves towards its place in a substep. */
+const PINCH_STEP = 0.001;
+
 // Verlet step with the anchor spring and the tools. A grabbed vertex loses its mass, so the constraints cannot move it.
 @compute @workgroup_size(64)
 fn integrate(@builtin(global_invocation_id) id: vec3u) {
@@ -157,7 +160,8 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
       let tool = params.tools[t];
       if (tool.info.x == GRAB) {
         if (v == tool.info.y) {
-          next = tool.centre.xyz;
+          // vector.x is its share of the way of this frame; the second number catches up with a pick that was late.
+          next = x + clampLength(tool.centre.xyz - x, max(tool.vector.x, PINCH_STEP));
           mass = 0.0;
         } else {
           let pinched = anchor[tool.info.y].xyz;

@@ -106,11 +106,8 @@ test('the wet fabric can be pulled', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-/**
- * Share of the band that tells a hole from a whole net. A mended net measures under 0.003 of it once it lies still; how
- * far this drag rips depends on the frame timing, from about 0.005 of the band to 0.1.
- */
-const SEEN = 0.003;
+/** Share of the band that tells a hole from a whole net. A mended net measures under 0.003 of it once it lies still. */
+const SEEN = 0.01;
 
 test('the net rips under the mouse, and one click on Undo mends it', async ({ page }) => {
   const errors = collectErrors(page);
