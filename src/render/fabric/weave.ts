@@ -13,7 +13,7 @@ type Float = Node<'float'>;
 /** `threadHalfWidth` of src/contracts/weave.ts. */
 export function threadHalfWidth(threadThickness: Float, strainU: Float, strainV: Float): Float {
   const stretch = max(0.25, sqrt(max(0, strainU.mul(strainV))));
-  return min(1, threadThickness.div(sqrt(stretch)));
+  return min(1, threadThickness.div(stretch.mul(sqrt(stretch))));
 }
 
 /** `openingClearance` of src/contracts/weave.ts. */

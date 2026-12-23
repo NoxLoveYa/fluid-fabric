@@ -424,10 +424,13 @@ export function weaveCells(uvWorldSize: readonly [number, number], netSize: numb
   ];
 }
 
-/** Half width of a thread in the unit of tile channel R. Threads thin out as the fabric stretches. */
+/**
+ * Half width of a thread in the unit of tile channel R. That unit grows with the stretch, so the exponent 1.5 makes a
+ * thread thinner in world units by the square root of the stretch, which keeps its volume.
+ */
 export function threadHalfWidth(threadThickness: number, strainU: number, strainV: number): number {
   const stretch = Math.max(0.25, Math.sqrt(Math.max(0, strainU * strainV)));
-  return Math.min(1, threadThickness / Math.sqrt(stretch));
+  return Math.min(1, threadThickness / stretch ** 1.5);
 }
 
 /**
