@@ -1,5 +1,6 @@
-// Exclusive prefix sum of a power-of-two table in three levels of 256. One thread sums one block,
-// which needs no workgroup memory. The block sums run 32 to a group, so that they fill the lanes of a GPU.
+// Exclusive prefix sum of a table whose size is a multiple of 256, in two levels of 256 and a few super
+// blocks on top. Each block is summed in workgroup memory: one thread walking it in the storage buffer
+// waits for every access and costs more than any solver kernel.
 
 @group(0) @binding(0) var<storage, read_write> data: array<u32>;
 // Block sums first, then from SUPER on the sums of 256 block sums.
@@ -7,46 +8,55 @@
 
 const SUPER = 512u;
 
-@compute @workgroup_size(32)
-fn scanBlocks(@builtin(global_invocation_id) block: vec3u) {
-  if (block.x >= arrayLength(&data) / 256u) { return; }
-  let first = block.x * 256u;
-  var total = 0u;
-  for (var i = first; i < first + 256u; i++) {
-    let value = data[i];
-    data[i] = total;
-    total += value;
-  }
-  sums[block.x] = total;
-}
+var<workgroup> values: array<u32, 256>;
 
-@compute @workgroup_size(1)
-fn scanSums(@builtin(workgroup_id) group: vec3u) {
-  let blocks = arrayLength(&data) / 256u;
-  let first = group.x * 256u;
-  var total = 0u;
-  for (var i = first; i < min(first + 256u, blocks); i++) {
-    let value = sums[i];
-    sums[i] = total;
-    total += value;
+// Turns `values` into its exclusive prefix sum (Blelloch). Only the last lane gets the total.
+fn scanValues(lane: u32) -> u32 {
+  for (var step = 1u; step < 256u; step *= 2u) {
+    if ((lane + 1u) % (2u * step) == 0u) { values[lane] += values[lane - step]; }
+    workgroupBarrier();
   }
-  sums[SUPER + group.x] = total;
-}
-
-// Turns the super sums into offsets and adds them to the block sums.
-@compute @workgroup_size(1)
-fn spreadSums() {
-  let blocks = arrayLength(&data) / 256u;
   var total = 0u;
-  for (var g = 0u; g * 256u < blocks; g++) {
-    for (var i = g * 256u; i < min((g + 1u) * 256u, blocks); i++) {
-      sums[i] += total;
+  if (lane == 255u) {
+    total = values[255];
+    values[255] = 0u;
+  }
+  workgroupBarrier();
+  for (var step = 128u; step > 0u; step /= 2u) {
+    if ((lane + 1u) % (2u * step) == 0u) {
+      let left = values[lane - step];
+      values[lane - step] = values[lane];
+      values[lane] += left;
     }
-    total += sums[SUPER + g];
+    workgroupBarrier();
   }
+  return total;
 }
 
 @compute @workgroup_size(256)
+fn scanBlocks(@builtin(workgroup_id) block: vec3u, @builtin(local_invocation_index) lane: u32) {
+  let at = block.x * 256u + lane;
+  values[lane] = data[at];
+  workgroupBarrier();
+  let total = scanValues(lane);
+  data[at] = values[lane];
+  if (lane == 255u) { sums[block.x] = total; }
+}
+
+@compute @workgroup_size(256)
+fn scanSums(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+  let at = group.x * 256u + lane;
+  values[lane] = sums[at];
+  workgroupBarrier();
+  let total = scanValues(lane);
+  sums[at] = values[lane];
+  if (lane == 255u) { sums[SUPER + group.x] = total; }
+}
+
+// The tables here have at most two super blocks, so their offsets are summed on the spot.
+@compute @workgroup_size(256)
 fn addSums(@builtin(global_invocation_id) id: vec3u) {
-  data[id.x] += sums[id.x / 256u];
+  var offset = sums[id.x / 256u];
+  for (var g = 0u; g < id.x / 65536u; g++) { offset += sums[SUPER + g]; }
+  data[id.x] += offset;
 }

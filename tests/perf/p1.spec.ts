@@ -92,6 +92,54 @@ function farthest(a: Float32Array, b: Float32Array): number {
   return most;
 }
 
+test('the prefix sum of both hash tables matches a sum on the CPU', async ({ page }) => {
+  const { noErrors } = await open(page);
+  const code = await readFile(new URL('../../proto/wgsl/scan.wgsl', import.meta.url), 'utf8');
+  const wrong = await page.evaluate(async (source) => {
+    const adapter = (await navigator.gpu.requestAdapter())!;
+    const device = await adapter.requestDevice();
+    const module = device.createShaderModule({ code: source });
+    const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+    const results: number[] = [];
+    // The sizes of the particle table and the fabric table.
+    for (const cells of [131072, 65536]) {
+      const input = new Uint32Array(cells).map((_, i) => (Math.imul(i, 2654435761) >>> 29));
+      const data = device.createBuffer({ size: cells * 4, usage });
+      const sums = device.createBuffer({ size: 514 * 4, usage });
+      const staging = device.createBuffer({ size: cells * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(data, 0, input);
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      for (const [entryPoint, groups] of [['scanBlocks', cells / 256], ['scanSums', Math.ceil(cells / 65536)], ['addSums', cells / 256]] as const) {
+        const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint } });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          // scanSums reads only the block sums.
+          entries: [data, sums].map((buffer, binding) => ({ binding, resource: { buffer } })).slice(entryPoint === 'scanSums' ? 1 : 0),
+        }));
+        pass.dispatchWorkgroups(groups);
+      }
+      pass.end();
+      encoder.copyBufferToBuffer(data, 0, staging, 0, cells * 4);
+      device.queue.submit([encoder.finish()]);
+      await staging.mapAsync(GPUMapMode.READ);
+      const output = new Uint32Array(staging.getMappedRange());
+      let sum = 0;
+      let differences = 0;
+      for (let i = 0; i < cells; i++) {
+        if (output[i] !== sum) differences++;
+        sum += input[i]!;
+      }
+      results.push(differences);
+    }
+    device.destroy();
+    return results;
+  }, code);
+  await noErrors();
+  expect(wrong).toEqual([0, 0]);
+});
+
 for (const tier of ['high', 'medium'] as const satisfies readonly TierId[]) {
   test(`G1 speed without springs, ${tier}`, async ({ page }) => {
     const { adapter, noErrors } = await open(page);

@@ -48,17 +48,15 @@ export async function createPasses(device: GPUDevice, buffers: SimBuffers, textu
     const s = { buffer: sums };
     return {
       blocks: await factory.create(scanModule, 'scanBlocks', { 0: d, 1: s }),
-      sums: await factory.create(scanModule, 'scanSums', { 0: d, 1: s }),
-      spread: await factory.create(scanModule, 'spreadSums', { 0: d, 1: s }),
+      sums: await factory.create(scanModule, 'scanSums', { 1: s }),
       add: await factory.create(scanModule, 'addSums', { 0: d, 1: s }),
       cells,
     };
   };
   type Scan = Awaited<ReturnType<typeof scanKernels>>;
   const scan = (pass: GPUComputePassEncoder, kernels: Scan) => {
-    dispatch(pass, kernels.blocks, Math.ceil(kernels.cells / 256 / 32));
+    dispatch(pass, kernels.blocks, kernels.cells / 256);
     dispatch(pass, kernels.sums, Math.ceil(kernels.cells / 65536));
-    dispatch(pass, kernels.spread, 1);
     dispatch(pass, kernels.add, kernels.cells / 256);
   };
 
