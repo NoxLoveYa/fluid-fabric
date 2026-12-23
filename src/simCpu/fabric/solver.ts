@@ -5,6 +5,7 @@ import { HALF_EXTENT, voxelSize, type DistanceField } from '../../geometry/dista
 import { CONSTRAINT_OFFSETS, type FabricGrid } from '../../geometry/fabricGrid';
 import type { ToolUniform } from '../../sim/fabric/params';
 import { STATE_BITS } from '../../sim/fabric/tearing/pieces';
+import { thinEnds } from './thinEnds';
 
 const { dead: DEAD, open: OPEN, run: RUN, free: FREE } = STATE_BITS;
 // The bits of fabricState that pieces.ts does not need, as in shaders/params.wgsl.
@@ -30,6 +31,10 @@ const YIELD = 2.2;
 const RUNG_SLACK = 1.7;
 const RUNG_THIN = 0.3;
 const PINCH_STEP = 0.001;
+/** Friction of a held vertex: it slides along the object only as far as this many times the push out of it. */
+const GRIP = 6;
+/** How much farther out than the others a vertex at a thin end rests. */
+const LIFT = 0.012;
 // shortcut: one pass per tick over the 128 rows of a lite tube leaves its long threads so stiff that they bridge the
 // inner side of every bend (0.12 off the knot at rest, more in a pull). On a closed tube the solver therefore takes
 // some threads longer and corrects some only in part, per constraint family. Tune again if the lite grid or its
@@ -51,6 +56,8 @@ export function smoothstep(low: number, high: number, x: number): number {
 export class FabricSolver {
   /** Share of the guide of a pull that broken threads leave. */
   tearGuide = 1;
+  /** True while cells are gone, set by tearing.ts. */
+  torn = false;
   /** Vertices around, vertex rows and cell rows. */
   readonly columns: number;
   readonly rows: number;
@@ -73,6 +80,8 @@ export class FabricSolver {
   /** Vertices that the guard against NaN has put back. */
   bad = 0;
 
+  /** From thinEnds: a 2 is kept from sliding off by friction, and a 2 or a 1 rests farther out. */
+  private readonly ends: Uint8Array;
   private readonly field: DistanceField;
   /** The constraints in the order of the 12 batches. */
   private readonly from: Int32Array;
@@ -96,6 +105,7 @@ export class FabricSolver {
     this.closedV = closedV;
     this.count = count;
     this.field = field;
+    this.ends = thinEnds(grid, field);
     this.rest = rest;
     this.position = new Float64Array(count * 4);
     this.previous = new Float64Array(count * 4);
@@ -143,7 +153,8 @@ export class FabricSolver {
   step(params: Float32Array, tools: readonly ToolUniform[], iterations: number): void {
     this.integrate(params, tools, iterations);
     this.solve(params);
-    this.collide(params);
+    // A tool moves the threads over the object, and the way home after it brings them back: only idle fabric grips.
+    this.collide(params, tools.length === 0);
   }
 
   /** Keeps the velocity when the inner step changes its length. */
@@ -195,7 +206,9 @@ export class FabricSolver {
     const { tearGuide, closedV } = this;
     const curl = params[28]!;
     const upright = Math.hypot(gx, gz) <= 0.01 * Math.abs(gy);
-    const homing = released > FREE_FROM && released < FREE_UNTIL
+    // A tear unbalances the pull of the net, and with this one pass the anchors do not hold the rest of it as they do on
+    // the GPU: it would slide off its place. So the whole cloth of a torn net stays homed for as long as no tool is at work.
+    const homing = released > FREE_FROM && (released < FREE_UNTIL || this.torn)
       ? HOMING * smoothstep(FREE_FROM, FREE_FROM + 0.5, released) * dt : 0;
 
     const { loaded } = this;
@@ -401,6 +414,7 @@ export class FabricSolver {
     const alpha = params[12]!;
     const alphas = [alpha, alpha, params[13]!, params[13]!, params[14]!, params[14]!];
     const shrink = params[29]!;
+    const draw = params[30]!;
     for (let c = 0; c < from.length; c++) {
       const v = from[c]!;
       const word = state[v]!;
@@ -412,6 +426,8 @@ export class FabricSolver {
       let rest = length[c]!;
       // The threads of a torn rim draw in.
       if (((word | state[u]!) & OPEN) !== 0) rest *= 1 - shrink * Math.min(age(word), age(state[u]!));
+      // Around a tear the cloth draws back, so that the hole gapes.
+      if (((word | state[u]!) & FREE) === 0) rest *= 1 - (draw * Math.max(word >>> 25, state[u]! >>> 25)) / 127;
       // The threads across a fresh cut start at their length and stretch ever more, so that the slit is drawn open.
       if ((word & YOUNG) !== 0) rest *= 1 + YIELD * age(word) * age(word);
       if ((word & RUN) !== 0) {
@@ -465,9 +481,9 @@ export class FabricSolver {
   }
 
   /** Keeps the fabric at its distance from the object, with a little friction along it (collide of solver.wgsl). */
-  private collide(params: Float32Array): void {
+  private collide(params: Float32Array, grips: boolean): void {
     const { position: p, previous: q, anchor: home, state, sample, count } = this;
-    const offset = params[10]!;
+    const clear = params[10]!;
     const released = params[25]!;
     for (let v = 0; v < count; v++) {
       const i = v * 4;
@@ -475,6 +491,7 @@ export class FabricSolver {
       if (strength === 0) continue;
       const word = state[v]!;
       const free = (word & FREE) !== 0;
+      const offset = this.ends[v] === 0 ? clear : clear + LIFT;
       // A free piece that has lain on the object for a while slips through it.
       if (free && word >>> 25 === 127) continue;
       const since = free ? 0 : released;
@@ -504,6 +521,19 @@ export class FabricSolver {
             ex += sample[0]! * more;
             ey += sample[1]! * more;
             ez += sample[2]! * more;
+          }
+          // A torn rim has to draw back, so it slides freely.
+          if (grips && this.ends[v] === 2 && p[i + 3] !== 0 && !free && (word & OPEN) === 0) {
+            const mx = ex - q[i]!, my = ey - q[i + 1]!, mz = ez - q[i + 2]!;
+            const away = mx * nx + my * ny + mz * nz;
+            const tx = mx - nx * away, ty = my - ny * away, tz = mz - nz * away;
+            const slide = Math.sqrt(tx * tx + ty * ty + tz * tz);
+            const grip = GRIP * (offset - distance);
+            // Only the slide away from home is held: a pulled vertex has to get back over the end.
+            const share = tx * (ex - hx) + ty * (ey - hy) + tz * (ez - hz) <= 0 ? 0 : slide > grip ? grip / slide : 1;
+            ex -= tx * share;
+            ey -= ty * share;
+            ez -= tz * share;
           }
           p[i] = ex;
           p[i + 1] = ey;

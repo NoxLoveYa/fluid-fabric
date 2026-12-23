@@ -7,8 +7,8 @@ import type { Fluid } from '../fluid/fluid';
 
 export interface ObjectFilm {
   readonly film: SharedTexture;
-  /** `slots` are the particle slots, 0 without particles: then it only dries. */
-  record(pass: GPUComputePassEncoder, slots: number): void;
+  /** `slots` are the particle slots, 0 without particles: then it only dries. `wiping` with the brush in the uniforms. */
+  record(pass: GPUComputePassEncoder, slots: number, wiping: boolean): void;
   clear(): void;
 }
 
@@ -26,12 +26,14 @@ export async function createObjectFilm(
     20: { buffer: uniform }, 21: { buffer: voxels }, 22: view,
   });
   const dry = await factory.create(module, 'dry', { 20: { buffer: uniform }, 21: { buffer: voxels }, 22: view });
+  const wipe = await factory.create(module, 'wipe', { 20: { buffer: uniform }, 21: { buffer: voxels }, 22: view });
   const sliceVoxels = size * size * Math.ceil(size / 32);
 
   return {
     film,
-    record(pass, slots) {
+    record(pass, slots, wiping) {
       dispatch(pass, trace, Math.ceil(slots / 64));
+      if (wiping) dispatch(pass, wipe, Math.ceil(size ** 3 / 64));
       dispatch(pass, dry, Math.ceil(sliceVoxels / 64));
     },
     clear() {

@@ -230,7 +230,7 @@ export async function createMaps(context: MapsContext, fabric: Fabric, fluid: Fl
         dispatch(before, gather, Math.ceil(slots / 64));
         dispatch(before, transfer, Math.ceil(slots / 64));
       }
-      onObject.record(before, slots);
+      onObject.record(before, slots, planned[tick]!);
       before.end();
       if (slots > 0) {
         const discs = passes.render(into(views));

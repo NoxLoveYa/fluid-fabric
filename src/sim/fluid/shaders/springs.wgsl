@@ -98,7 +98,7 @@ fn addDelta(i: u32, value: vec3f) {
 }
 
 @group(0) @binding(19) var<storage, read_write> stringA: array<vec4f>;          // end, radius
-@group(0) @binding(20) var<storage, read_write> stringB: array<vec4f>;          // other end, fluid
+@group(0) @binding(20) var<storage, read_write> stringB: array<vec4f>;          // other end, fluid (a whole number: both ends are as thick)
 @group(0) @binding(21) var<storage, read_write> counts: array<atomic<u32>, 4>;  // bad, live, strings tried, strings
 
 // A spring shows as a string when its ends are apart enough to leave a gap between their drawn particles, in a thin place.

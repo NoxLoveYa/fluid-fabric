@@ -87,7 +87,8 @@ p {
       12 12,
     crosshair;
 }
-#scene:focus-visible::after {
+/* See frameKeyboardFocus. */
+#scene.keyboard:focus::after {
   position: absolute;
   inset: 4px;
   border: 2px solid var(--focus);

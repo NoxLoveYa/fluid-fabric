@@ -16,8 +16,8 @@ export class Density {
   private readonly sum: Float64Array;
   private readonly part: Float64Array;
   private readonly close: Int32Array;
-  /** Gradient and distance of each pair, from the first pass for the second. */
-  private readonly pair: Float32Array;
+  /** By pair: the share of its offset that is the gradient, from the first pass for the second. */
+  private readonly slope: Float32Array;
 
   constructor(capacity: number, pairs: number) {
     this.density = new Float64Array(capacity);
@@ -27,47 +27,36 @@ export class Density {
     this.sum = new Float64Array(capacity * 3);
     this.part = new Float64Array(capacity * 3);
     this.close = new Int32Array(capacity);
-    this.pair = new Float32Array(pairs * 4);
+    this.slope = new Float32Array(pairs);
   }
 
   /** Writes the correction of this iteration into `particles.delta`. */
   solve(particles: Particles, neighbours: Neighbours, spacing: number, rest: number, relaxation: number): void {
-    const { density, own, others, lambda, sum, part, close, pair } = this;
-    const { x, delta, live } = particles;
-    const { start, other } = neighbours;
+    const { density, own, others, lambda, sum, part, close, slope } = this;
+    const { delta, live } = particles;
+    const { start, other, offset } = neighbours;
     const h = KERNEL * spacing;
-    const h2 = h * h;
     const scale = GRADIENT / h;
+    const perH = 1 / h;
     const closest = CLOSEST * spacing;
 
     density.fill(1, 0, live);
     own.fill(0, 0, live * 3);
     others.fill(0, 0, live);
     for (let i = 0; i < live; i++) {
-      const px = x[i * 3]!, py = x[i * 3 + 1]!, pz = x[i * 3 + 2]!;
       let rho = 0, ox = 0, oy = 0, oz = 0, squared = 0;
       for (let k = start[i]!, end = start[i + 1]!; k < end; k++) {
         const j = other[k]!;
-        const dx = px - x[j * 3]!, dy = py - x[j * 3 + 1]!, dz = pz - x[j * 3 + 2]!;
-        const r2 = dx * dx + dy * dy + dz * dz;
         const at = k * 4;
-        if (r2 >= h2) {
-          pair[at] = pair[at + 1] = pair[at + 2] = 0;
-          pair[at + 3] = h;
-          continue;
-        }
-        const r = Math.sqrt(r2);
-        const q = r / h;
+        const r = offset[at + 3]!;
+        const q = r * perH;
         const a = 1 - q * q;
         const w = a * a * a;
         rho += w;
         density[j] = density[j]! + w;
         const g = r > 1e-7 ? (scale * (1 - q) * (1 - q)) / r : 0;
-        const gx = dx * g, gy = dy * g, gz = dz * g;
-        pair[at] = gx;
-        pair[at + 1] = gy;
-        pair[at + 2] = gz;
-        pair[at + 3] = r;
+        slope[k] = g;
+        const gx = offset[at]! * g, gy = offset[at + 1]! * g, gz = offset[at + 2]! * g;
         const g2 = gx * gx + gy * gy + gz * gz;
         ox += gx;
         oy += gy;
@@ -102,7 +91,8 @@ export class Density {
         const at = k * 4;
         const l = li + lambda[j]!;
         if (l !== 0) {
-          const gx = pair[at]! * l, gy = pair[at + 1]! * l, gz = pair[at + 2]! * l;
+          const g = slope[k]! * l;
+          const gx = offset[at]! * g, gy = offset[at + 1]! * g, gz = offset[at + 2]! * g;
           sx -= gx;
           sy -= gy;
           sz -= gz;
@@ -110,16 +100,16 @@ export class Density {
           sum[j * 3 + 1] = sum[j * 3 + 1]! + gy;
           sum[j * 3 + 2] = sum[j * 3 + 2]! + gz;
         }
-        const r = pair[at + 3]!;
+        const r = offset[at + 3]!;
         if (r >= closest) continue;
         // Particles in one place part vertically.
         const half = 0.5 * (closest - r);
         let ax = 0, ay = -half, az = 0;
         if (r > 1e-7) {
           const g = half / r;
-          ax = (x[i * 3]! - x[j * 3]!) * g;
-          ay = (x[i * 3 + 1]! - x[j * 3 + 1]!) * g;
-          az = (x[i * 3 + 2]! - x[j * 3 + 2]!) * g;
+          ax = offset[at]! * g;
+          ay = offset[at + 1]! * g;
+          az = offset[at + 2]! * g;
         }
         part[i * 3] = part[i * 3]! + ax;
         part[i * 3 + 1] = part[i * 3 + 1]! + ay;

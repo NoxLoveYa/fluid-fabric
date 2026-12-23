@@ -18,10 +18,10 @@ const SAMPLES = 8;
 /** A pass reads as far as this many times the width of its blur. */
 const REACH = 2.2;
 /**
- * Share of the whole width that each round has. The gap between the samples is a pixel smaller in each, so the gaps have
- * no common factor, and no pattern is left. Together the rounds are nearly a round blur.
+ * Share of the whole width that each round has. The gap between the samples goes with it, so each round removes the pattern
+ * that the gaps of the one before leave where two surfaces meet, and the last hardly has gaps. Together the squares are 1.
  */
-const ROUNDS = [0.72, 0.55, 0.42] as const;
+const ROUNDS = [0.88, 0.42, 0.22] as const;
 /** Two surfaces are different strands when they are this many radii apart, and at least this distance in the scene. */
 const RANGE = 3;
 const APART = 0.06;
@@ -113,7 +113,7 @@ export function smoothing(source: Texture, maps: Maps, look: FluidLook, along: r
     If(around.any, () => {
       const wide = blurOf(maps, look, around).toVar();
       const sigma = max(wide.mul(ROUNDS[round]), 0.5).toVar();
-      const stride = int(max(wide.mul(ROUNDS[0] * REACH / SAMPLES).add(0.5).floor().sub(round), 1)).toVar();
+      const stride = int(max(wide.mul(ROUNDS[round] * REACH / SAMPLES).add(0.5).floor(), 1)).toVar();
       const radius = around.radius.toVar();
       const range = max(radius.mul(RANGE), APART).toVar();
       /** The surface that this pixel belongs to: its own, or outside of the shapes the closest one. */
@@ -143,27 +143,33 @@ export function smoothing(source: Texture, maps: Maps, look: FluidLook, along: r
         If(layer.equal(0), () => {
           layer.assign(select(a.y.greaterThan(b.y), a.x, select(b.y.greaterThan(0), b.x, 0)));
         });
+        // Seen almost from the side, one surface spans more than the range. Then this place lies midway between both samples.
+        const slope = select(min(a.y, b.y).greaterThan(0), smoothstep(range.mul(0.8), range.mul(0.3), abs(a.x.add(b.x).sub(layer.mul(2)))), 0).toVar();
+        /** How far each sample lies behind this surface, apart from its slope. */
+        const offOf = (s: Node<'vec2'>) => s.x.sub(layer).mul(slope.oneMinus()).toVar();
+        const [offA, offB] = [offOf(a), offOf(b)];
+        const both = [[a, offA], [b, offB]] as const;
         const counts = (s: Node<'vec2'>) => s.y.greaterThan(0).or(s.x.greaterThan(layer.sub(range))).select(w, 0);
         // Another strand looks like more of the same to this one, and like nothing to a place beside both. Otherwise the
         // corners where two strands cross would fill up.
-        for (const s of [a, b]) {
-          const other = layer.greaterThan(0).and(abs(s.x.sub(layer)).greaterThan(range));
+        for (const [s, off] of both) {
+          const other = layer.greaterThan(0).and(abs(off).greaterThan(range));
           const more = select(other, min(s.y, here.y).mul(inside), s.y).mul(w).toVar();
           backed.addAssign(more);
-          cover.addAssign(more.mul(select(other.and(s.x.greaterThan(layer)), BEHIND, 1)));
+          cover.addAssign(more.mul(select(other.and(off.greaterThan(0)), BEHIND, 1)));
         }
         weight.addAssign(counts(a).add(counts(b)));
         // A nearer strand is left out together with the sample on the other side, so that it never bends this surface.
-        const fits = (s: Node<'vec2'>) => select(s.y.greaterThan(0), smoothstep(range.negate(), range.mul(-0.6), s.x.sub(layer)), 1);
-        const pair = w.mul(fits(a)).mul(fits(b)).toVar();
-        for (const s of [a, b]) {
+        const fits = (s: Node<'vec2'>, off: Float) => select(s.y.greaterThan(0), smoothstep(range.negate(), range.mul(-0.6), off), 1);
+        const pair = w.mul(fits(a, offA)).mul(fits(b, offB)).toVar();
+        for (const [s, off] of both) {
           const share = vote(w).mul(s.y).toVar();
-          own.addAssign(abs(s.x.sub(layer)).lessThanEqual(range).select(share, 0));
-          near.addAssign(vec2(s.x, 1).mul(s.x.lessThan(layer.sub(range)).select(share, 0)));
-          far.addAssign(vec2(s.x, 1).mul(s.x.greaterThan(layer.add(range)).select(share, 0)));
+          own.addAssign(abs(off).lessThanEqual(range).select(share, 0));
+          near.addAssign(vec2(s.x, 1).mul(off.lessThan(range.negate()).select(share, 0)));
+          far.addAssign(vec2(s.x, 1).mul(off.greaterThan(range).select(share, 0)));
           // What lies far behind counts as just behind, which rounds the edge.
-          const behind = s.x.sub(layer).toVar();
-          same.addAssign(vec2(layer.add(mix(behind, radius, smoothstep(range.mul(0.4), range, behind))), 1).mul(pair.mul(s.y)));
+          const behind = mix(off, radius, smoothstep(range.mul(0.4), range, off));
+          same.addAssign(vec2(layer.add(behind).add(s.x.sub(layer).mul(slope)), 1).mul(pair.mul(s.y)));
         }
       });
       // Where two strands cross, the one that fills more of the surroundings wins. That smooths the line between them
@@ -189,7 +195,9 @@ function facingOf(here: Node<'vec2'>, around: readonly Node<'vec2'>[], range: Fl
   const slope = (a: Node<'vec2'>, b: Node<'vec2'>) => {
     const [up, down] = [a.x.sub(here.x).toVar(), here.x.sub(b.x).toVar()];
     const [upFits, downFits] = [a.y.greaterThan(0.01).and(abs(up).lessThan(range)), b.y.greaterThan(0.01).and(abs(down).lessThan(range))];
-    return select(upFits.and(downFits), up.add(down).mul(0.5), select(upFits, up, select(downFits, down, 0)));
+    // Seen almost from the side, the same surface goes on in both, however far apart they are.
+    const steep = min(a.y, b.y).greaterThan(0.01).and(abs(up.sub(down)).lessThan(range.mul(0.5)));
+    return select(steep.or(upFits.and(downFits)), up.add(down).mul(0.5), select(upFits, up, select(downFits, down, 0)));
   };
   const [right, left, below, above] = around as readonly [Node<'vec2'>, Node<'vec2'>, Node<'vec2'>, Node<'vec2'>];
   const apart = here.x.mul(look.tangent.y).mul(2).mul(step).div(size.y);

@@ -26,10 +26,12 @@ const KNOT = 1.8;
 const KNOT_AREA = 0.28;
 /** A dried stain has its dark rim within this distance of its edge. */
 const RIM = 0.011;
+/** A stain with clean cloth this far around it is a speck: a plain round dot. */
+const SPECK = 0.026;
 /** Share of living cells around the place where cloth ends. A sheet ends inside of them, because scraps have steps. */
-export const CUT = { sheet: 0.64, threads: 0.5 } as const;
+export const CUT = { sheet: 0.76, threads: 0.5 } as const;
 /** A dead cell that is pulled to more than this, or pressed below it, is a scrap and no fringe. */
-const SCRAP = { stretched: 1.35, pressed: 0.5 } as const;
+const SCRAP = { stretched: 1.35, pressed: 0.5, drawn: 1.8, crushed: 0.45 } as const;
 
 export interface FabricMaps {
   readonly fabric: FabricOutputs;
@@ -139,12 +141,21 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
     dot(at, vec2(threadDirection(rough).y.negate(), threadDirection(rough).x)).mul(7), dot(at, threadDirection(rough)).mul(1.3),
   ).div(NOISE_CELLS)).r;
   const texel = vec2(1 / fabric.cells[0], 1 / fabric.cells[1]);
-  const aliveAt = (x: number, y: number) => texture(fabric.cellMap, uv.add(texel.mul(vec2(x, y)))).r;
-  // A closed sheet tears in one smooth line, without the steps of the cells. Threads end one by one.
-  const r = type === 'latex' ? 0.62 : 0.3;
-  const corners = [aliveAt(-r, -r), aliveAt(r, -r), aliveAt(-r, r), aliveAt(r, r)].map((node) => node.toVar());
-  const alive = corners.reduce<Float>((sum, node) => sum.add(node), float(0)).div(4).toVar();
-  /** Points from the hole into the cloth. */
+  const aliveAt = (x: Float, y: Float) => texture(fabric.cellMap, uv.add(texel.mul(vec2(x, y)))).r;
+  // Threads end one by one. A closed sheet tears in one smooth line: a cubic spline over 4 x 4 cells, in four samples. The line
+  // stays inside of the living cells, because a dead one is drawn out over the whole gap, and so is every step in it.
+  let [low, high] = [vec2(-0.3), vec2(0.3)] as [Vec2, Vec2];
+  let share: Vec2 = vec2(0.5);
+  if (type === 'latex') {
+    const f = fract(uv.div(texel).sub(0.5)).toVar();
+    const g = f.oneMinus().toVar();
+    const [w0, w2, w3] = [g.mul(g).mul(g).div(6), g.mul(g).mul(g.sub(2)).mul(0.5).add(2 / 3), f.mul(f).mul(f).div(6)];
+    share = w2.add(w3).toVar();
+    low = w0.div(share.oneMinus()).negate().sub(f).toVar();
+    high = w3.div(share).add(1).sub(f).toVar();
+  }
+  const corners = [aliveAt(low.x, low.y), aliveAt(high.x, low.y), aliveAt(low.x, high.y), aliveAt(high.x, high.y)].map((node) => node.toVar());
+  const alive = mix(mix(corners[0]!, corners[1]!, share.x), mix(corners[2]!, corners[3]!, share.x), share.y).toVar();  /** Points from the hole into the cloth. */
   const inward = vec2(
     corners[1]!.add(corners[3]!).sub(corners[0]!).sub(corners[2]!), corners[2]!.add(corners[3]!).sub(corners[0]!).sub(corners[1]!),
   ).toVar();
@@ -158,7 +169,10 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   // The fringe reaches into the dead cells beside the cloth. One that hangs between two torn pieces is a long dark scrap.
   const cellHere = texture(fabric.cellMap, uv.div(texel).floor().add(0.5).mul(texel)).r;
   const pull = pulledApart(uv, look.worldSize);
-  const scrap = cellHere.lessThan(0.5).and(pull.x.greaterThan(SCRAP.stretched).or(pull.y.lessThan(SCRAP.pressed)));
+  const torn = cellHere.lessThan(0.5).and(pull.x.greaterThan(SCRAP.stretched).or(pull.y.lessThan(SCRAP.pressed)));
+  // A living cell of a net that is drawn out or crushed beside a hole shows a piece of its cord as a dark splinter.
+  const around = [[-1, 0], [1, 0], [0, -1], [0, 1]].map(([x, y]) => aliveAt(float(x!), float(y!)));
+  const scrap = type === 'fishnet' ? torn.or(min(min(around[0]!, around[1]!), min(around[2]!, around[3]!)).lessThan(0.5).and(pull.x.greaterThan(SCRAP.drawn).or(pull.y.lessThan(SCRAP.crushed)))) : torn;
   const kept = select(scrap, 0, smoothstep(softEnd.negate(), softEnd, left.sub(CUT[type === 'latex' ? 'sheet' : 'threads']))).toVar();
 
   const weave = weaveAt(look, type, at, pixelX, pixelY, min(own.mul(leaning).mul(mix(1, 1.25, ending)), type === 'knit' ? 1 : cloth.widest), float(0));
@@ -214,7 +228,7 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   if (type === 'latex') {
     // The rim of torn latex rolls up into a bead.
     const outOfHole = tangentU.mul(inward.x).add(tangentV.mul(inward.y));
-    const bead = smoothstep(0.98, 0.55, alive).toVar();
+    const bead = smoothstep(0.99, 0.72, alive).toVar();
     const roll = normalize(outOfHole.add(vec3(1e-5))).mul(cos(bead.mul(Math.PI)).negate()).mul(smoothstep(0, 0.25, bead));
     normal = facing.add(roll.mul(0.9));
   } else {
@@ -243,7 +257,12 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
 
   // Fibres carry pigment and water along the threads, so the edge of a stain is feathered.
   const wick = weave.along.mul(speckle).mul(0.045).add(vec2(blotch, speckle.sub(blotch)).mul(0.05));
-  const soakedUv = uv.add(wick.div(look.worldSize)).toVar();
+  const stained = (share: Float) => smoothstep(0.03, 0.42, share);
+  const stainAt = (place: Vec2, x: number, y: number, far: number) => texture(fabric.stainMap, place.add(vec2(x, y).mul(far).div(look.worldSize))).a.clamp(0, 1);
+  const AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+  // The noise is larger than a speck and would tear it to shreds, and a rim would leave nothing but its outline.
+  const speck = smoothstep(0.5, 0.2, AROUND.reduce<Float>((sum, [x, y]) => sum.add(stained(stainAt(uv, x, y, SPECK))), float(0)).div(4)).toVar();
+  const soakedUv = uv.add(wick.mul(speck.oneMinus()).div(look.worldSize)).toVar();
   const stain = texture(fabric.stainMap, soakedUv).toVar();
   const water = texture(fabric.moistureMap, soakedUv).toVar();
   let dye: Vec3 = vec3(1).mul(look.color);
@@ -256,15 +275,13 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   const pigment = stain.rgb.div(max(stain.a, 0.004)).toVar();
   const moist = smoothstep(0.02, 0.5, water.r).toVar();
   // The noise bites only where there is little pigment.
-  const bite = speckle.add(streaks).sub(0.5).mul(amount.oneMinus()).mul(amount).mul(0.9).toVar();
+  const bite = speckle.add(streaks).sub(0.5).mul(amount.oneMinus()).mul(amount).mul(speck.oneMinus()).mul(0.9).toVar();
   // Clear water leaves no colour behind, it only darkens.
   const strength = smoothstep(0.02, 0.35, opacityOf(look.fluids, pigment)).toVar();
-  const stained = (share: Float) => smoothstep(0.03, 0.42, share);
   const taken = stained(amount.add(bite)).mul(strength).toVar();
   // Drying carries pigment to the edge, where it stays as a dark line of the same width everywhere.
-  const beside = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) =>
-    texture(fabric.stainMap, soakedUv.add(vec2(x!, y!).mul(RIM).div(look.worldSize))).a.clamp(0, 1)).reduce<Float>((a, b) => min(a, b), float(1));
-  const rim = taken.mul(stained(beside.add(bite)).oneMinus()).mul(moist.oneMinus()).toVar();
+  const beside = AROUND.reduce<Float>((least, [x, y]) => min(least, stainAt(soakedUv, x, y, RIM)), float(1));
+  const rim = taken.mul(max(stained(beside.add(bite)).oneMinus(), speck)).mul(moist.oneMinus()).toVar();
 
   // Pigment closes the fibres: a sheer thread that took it up hides more.
   const sheer = covered.mul(thread).mul(body).toVar();

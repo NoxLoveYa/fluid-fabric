@@ -2,6 +2,7 @@
 // waits; the answer is copied into the outputs when it arrives. While the worker is busy, ticks beyond those of one
 // frame are dropped, so nothing queues up.
 
+import { type Data3DTexture, type DataTexture, DataUtils, type Texture } from 'three/webgpu';
 import type { ObjectMeshData } from '../contracts/geometry';
 import { MAX_TICKS_PER_FRAME, TIER_SPECS } from '../contracts/quality';
 import type { SettingKey, Settings } from '../contracts/settings';
@@ -19,6 +20,12 @@ import type { WorldResult } from './world';
 
 const STATS_INTERVAL = 0.25;
 const MAX_ITERATIONS = 2;
+
+/** A map as the floats of the contract. */
+function fromHalf(texture: Texture): Float32Array {
+  const data = (texture as DataTexture).image.data as Uint16Array;
+  return Float32Array.from(data, (value) => DataUtils.fromHalfFloat(value));
+}
 
 /** What the unit tests replace, since there are no workers in Node. */
 export interface Host {
@@ -47,7 +54,7 @@ export async function createWithHost(options: SimulationOptions, host: Host): Pr
 export class CpuSimulation implements Simulation {
   readonly kind = 'cpu';
   readonly capabilities: SimCapabilities = {
-    tools: new Set([...FABRIC_TOOLS, 'pour' as const]), tearing: true, undoTear: true, strings: false, looseThreads: false,
+    tools: new Set([...FABRIC_TOOLS, 'pour' as const, 'wipe' as const]), tearing: true, undoTear: true, strings: false, looseThreads: false,
   };
   nozzle: Simulation['nozzle'] = null;
   stats: SimStats = { liveParticles: 0, tornCells: 0, ticksLastFrame: 0, gpuMsPerTick: null };
@@ -166,11 +173,14 @@ export class CpuSimulation implements Simulation {
         const { data } = (fabric.cellMap as unknown as { image: { data: Uint8Array } }).image;
         return Float32Array.from(data, (value) => value / 255);
       }
-      // Part S7d: the maps and the film of the object. All of them are empty now.
-      case 'fabric.stainMap':
-      case 'fabric.filmMap':
-      case 'objectFilm': return new Float32Array(4);
-      case 'fabric.moistureMap': return new Float32Array(2);
+      // The maps go to the main thread one in a frame, so they may be a few frames behind.
+      case 'fabric.stainMap': return fromHalf(fabric.stainMap);
+      case 'fabric.filmMap': return fromHalf(fabric.filmMap);
+      case 'fabric.moistureMap': return fromHalf(fabric.moistureMap);
+      case 'objectFilm': {
+        const data = (this.outputs.objectFilm.map as Data3DTexture).image.data as Uint8Array;
+        return Float32Array.from(data, (value) => value / 255);
+      }
       case 'fluid.position': return this.particles(this.outputs.fluid.position.array as Float32Array);
       case 'fluid.axis': return this.particles(this.outputs.fluid.axis.array as Float32Array);
       case 'fluid.velocity': return this.particles(this.outputs.fluid.velocity.array as Float32Array);
@@ -224,14 +234,14 @@ export class CpuSimulation implements Simulation {
     if (this.disposed) return;
     if (message.type === 'failed') this.fail(message.message);
     else if (message.type === 'loaded') this.adopt(message.buffers);
-    else this.take(message.result, message.buffers);
+    else this.take(message.result, message.written, message.buffers);
   }
 
   private adopt(buffers: FrameBuffers): void {
     const load = this.loaded!;
     const old = this.current;
     const made = createOutputs(load.grid, this.options.tier, (old?.outputs.generation ?? 0) + 1);
-    made.apply(buffers, 0);
+    made.apply(buffers, 0, 0);
     this.nozzle = null;
     this.current = made;
     this.buffers = buffers;
@@ -249,8 +259,8 @@ export class CpuSimulation implements Simulation {
     this.release();
   }
 
-  private take(result: WorldResult, buffers: FrameBuffers): void {
-    if (result.changed) this.current!.apply(buffers, result.liveParticles);
+  private take(result: WorldResult, written: number, buffers: FrameBuffers): void {
+    if (result.changed) this.current!.apply(buffers, result.liveParticles, written);
     this.nozzle = result.nozzle;
     this.buffers = buffers;
     this.framePending = false;

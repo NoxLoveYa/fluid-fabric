@@ -10,12 +10,18 @@ import type { TierId } from '../contracts/settings';
 import type { FabricOutputs, SimOutputs } from '../contracts/simulation';
 import { HALF_EXTENT } from '../geometry/distanceField';
 import type { FabricGrid } from '../geometry/fabricGrid';
+import { FILM, MOISTURE, STAIN } from './coupling/maps/maps';
+import { type MapArrays, VOLUME } from './coupling/maps/write';
+import { FILM_SIZE } from './coupling/objectFilm';
 import type { FrameBuffers } from './protocol';
 
 export interface CpuOutputs {
   readonly outputs: SimOutputs;
-  /** Copies a frame of the worker into the attributes and the cell map; `particles` of them are alive. */
-  apply(buffers: FrameBuffers, particles: number): void;
+  /**
+   * Copies a frame of the worker into the attributes, the cell map and the map that `written` names; `particles` of them
+   * are alive.
+   */
+  apply(buffers: FrameBuffers, particles: number, written: number): void;
   /** vec4 per live particle, the 'fluid.contact' readback. */
   readonly contact: Float32Array;
   dispose(): void;
@@ -51,9 +57,10 @@ export function createOutputs({ cells, closedV, uvWorldSize }: FabricGrid, tier:
 
   const [position, normal, tangent, strain] = [vertex(), vertex(), vertex(), vertex()];
   const cellMap = map(new DataTexture(new Uint8Array(cu * cv * 4), cu, cv, RGBAFormat, UnsignedByteType));
-  // Part S7b fills the three maps and the film of the object; until then one empty texel is enough.
-  const rgba = () => map(new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType));
-  const volume = new Data3DTexture(new Uint8Array(4), 1, 1, 1);
+  const { texelsPerCell } = TIER_SPECS[tier];
+  const [width, height] = [cu * texelsPerCell, cv * texelsPerCell];
+  const rgba = () => map(new DataTexture(new Uint16Array(width * height * 4), width, height, RGBAFormat, HalfFloatType));
+  const volume = new Data3DTexture(new Uint8Array(FILM_SIZE ** 3 * 4), FILM_SIZE, FILM_SIZE, FILM_SIZE);
   volume.magFilter = volume.minFilter = LinearFilter;
   volume.needsUpdate = true;
   const fabric: FabricOutputs = {
@@ -61,8 +68,13 @@ export function createOutputs({ cells, closedV, uvWorldSize }: FabricGrid, tier:
     index: own(new BufferAttribute(index, 1)), gridUv: own(new BufferAttribute(uv, 2)),
     position, normal, tangent, strain, cellMap,
     stainMap: rgba(), filmMap: rgba(),
-    moistureMap: map(new DataTexture(new Uint16Array(2), 1, 1, RGFormat, HalfFloatType)),
+    moistureMap: map(new DataTexture(new Uint16Array(width * height * 2), width, height, RGFormat, HalfFloatType)),
   };
+  // By the bit that names it (coupling/maps/write.ts).
+  const maps = new Map<number, readonly [Texture, keyof MapArrays]>([
+    [STAIN, [fabric.stainMap, 'stainMap']], [FILM, [fabric.filmMap, 'filmMap']],
+    [MOISTURE, [fabric.moistureMap, 'moistureMap']], [VOLUME, [volume, 'objectFilm']],
+  ]);
   const capacity = TIER_SPECS[tier].maxParticles;
   const particles = () => own(new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage));
   const fluid = {
@@ -79,7 +91,13 @@ export function createOutputs({ cells, closedV, uvWorldSize }: FabricGrid, tier:
       objectFilm: { map: own(volume), halfExtent: HALF_EXTENT },
     },
     contact,
-    apply(buffers, count) {
+    apply(buffers, count, written) {
+      const changed = maps.get(written);
+      if (changed) {
+        const [texture, name] = changed;
+        (texture.image as { data: Uint16Array | Uint8Array }).data.set(buffers[name]);
+        texture.needsUpdate = true;
+      }
       fluid.count = count;
       contact.set(buffers.particleContact);
       if (count > 0) {

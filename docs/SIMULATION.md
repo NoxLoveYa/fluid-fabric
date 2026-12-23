@@ -65,6 +65,10 @@ Each tick, what particles give up is drawn as soft discs, added into all three m
 
 The object has no usable uv for an arbitrary upload. Its wetness lives in `objectFilm`, an RGBA8 volume of the SDF's resolution. Particles that touch write the voxels there, and a 32nd of it dries each tick.
 
+The WebGL2 fallback keeps the same maps in the worker (`src/simCpu/coupling/`), spreads them in 16 strips, keeps an object film of 48 voxels a side, and hands one changed map to the main thread per frame. A readback can therefore lag a few frames. Its density and spring passes share the pair distances of the neighbour search; the last pass measures them again. `node tests/perf/s7-bench.mjs --old <worktree>` times each pass against another checkout. The CPU film in an opening counts as eight pushes and two chances to break per tick, and a particle is through at three contact radii.
+
+The wipe brush sweeps from the pointer ray of the last tick to the present one, and clears the film on the object, on both backends.
+
 ## 2. Fabric method
 
 **Recommendation: XPBD on a structured grid, one iteration per small step.** The fabric is always a grid of `cells[0]` around by `cells[1]` along. This one choice removes four hard problems:

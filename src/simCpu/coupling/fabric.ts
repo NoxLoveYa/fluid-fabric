@@ -9,13 +9,13 @@ import { sideReach, writeCoupling } from '../../sim/coupling/params';
 import type { FluidNumbers } from '../../sim/fluid/fluidParams';
 import { DEAD, smoothstep, type FabricSolver } from '../fabric/solver';
 import {
-  ADHERES, CROSSED, FLUID_MASK, NEAR_FABRIC, ON_FABRIC, type Particles, random, SEEPING, SIDE_MASK, SIDE_SHIFT, SPLATTER,
+  ADHERES, CROSSED, FLUID_MASK, HIT, NEAR_FABRIC, ON_FABRIC, type Particles, random, SEEPING, SIDE_MASK, SIDE_SHIFT, SPLATTER,
   TOUCHED_FABRIC,
 } from '../fluid/particles';
 import type { FluidContact } from '../fluid/solver';
+import type { Contacts } from './maps/transfer';
 import { NearestFabric } from './nearest';
 import { Openings } from './openings';
-import { Wetness } from './wetness';
 
 // Where writeCoupling puts its numbers, in floats.
 const RADIUS = 4;
@@ -26,10 +26,21 @@ const FLUIDS = 20;
 const PER_FLUID = 8;
 const [ADHESION, FRICTION, PASS, MASS_RATIO, FILM_SHARE, FILM_BREAK, GRIP, SHEAR_OFF] = [0, 1, 2, 3, 4, 5, 6, 7];
 
-export class FabricContact implements FluidContact {
+// The film in an opening, as the GPU holds it: it pushes four times in a tick, in two substeps of half the length, so
+// that each push holds twice as well, and it has two chances to break in a substep. Here is one push in a tick.
+const FILM_PUSHES = 8;
+const BREAK_DRAWS = 2;
+/**
+ * Behind an opening, a particle this many contact radii deep is through. The GPU asks for one radius after a substep
+ * half as long, so that the same speed punches through here and there.
+ */
+const THROUGH_DEPTH = 3;
+/** A particle that hits the fabric faster than this may splash. */
+const SPLASH_SPEED = 1.6;
+
+export class FabricContact implements FluidContact, Contacts {
   private readonly nearest: NearestFabric;
   private readonly openings = new Openings();
-  private readonly wetness: Wetness;
   /**
    * By slot, for a particle that has a side: the nearest vertex, and the triangle it was last found at (as
    * NearestFabric.stays takes it).
@@ -40,13 +51,16 @@ export class FabricContact implements FluidContact {
    * By cell order, filled by find for the rest of the substep, in which the fabric does not move: the cell that the
    * particle touches (or -1), the place in it, and the corners, their weights, the point and the normal there.
    */
-  private readonly cell: Int32Array;
-  private readonly u: Float64Array;
-  private readonly v: Float64Array;
+  readonly cell: Int32Array;
+  readonly u: Float64Array;
+  readonly v: Float64Array;
   private readonly corner: Int32Array;
   private readonly weight: Float64Array;
-  private readonly surface: Float64Array;
+  readonly surface: Float64Array;
   private numbers = new Float32Array(0);
+  /** By cell, made when first asked for in a substep: the stretch of the cell and the half width of its threads. */
+  private readonly stretch: Float64Array;
+  private readonly stretched: Int32Array;
   /** Seconds of the inner step of the fabric, whose last movement is its velocity. */
   private inner = 1;
   private type: Settings['fabric.type'] = 'nylon';
@@ -58,7 +72,6 @@ export class FabricContact implements FluidContact {
   ) {
     const { maxParticles: capacity, particleSpacing: spacing } = tier;
     this.nearest = new NearestFabric(fabric);
-    this.wetness = new Wetness(fabric);
     this.known = new Int32Array(capacity);
     this.last = new Int32Array(capacity);
     this.corner = new Int32Array(capacity * 3);
@@ -68,22 +81,23 @@ export class FabricContact implements FluidContact {
     this.u = new Float64Array(capacity);
     this.v = new Float64Array(capacity);
     this.reach = sideReach(spacing);
+    this.stretch = new Float64Array(fabric.count * 3);
+    this.stretched = new Int32Array(fabric.count);
   }
 
-  /** Once per frame: the numbers of the substeps, and how long the frame simulates. */
-  plan(settings: Readonly<Settings>, dt: number, inner: number, seconds: number): void {
+  /** Once per frame: the numbers of the substeps. */
+  plan(settings: Readonly<Settings>, dt: number, inner: number): void {
     this.type = settings['fabric.type'];
     const netSize = settings['fabric.netSize'];
     this.inner = inner;
     this.numbers = new Float32Array(writeCoupling(this.grid, this.tier, settings, dt, inner));
+    for (let fluid = FLUIDS; fluid < this.numbers.length; fluid += PER_FLUID) {
+      this.numbers[fluid + FILM_SHARE] = 1 - (1 - this.numbers[fluid + FILM_SHARE]!) ** FILM_PUSHES;
+      this.numbers[fluid + FILM_BREAK] = 1 - (1 - this.numbers[fluid + FILM_BREAK]!) ** BREAK_DRAWS;
+    }
     this.openings.plan(
       this.type, weaveCells(this.grid.uvWorldSize, netSize), netSize, settings['fabric.threadThickness'],
     );
-    this.wetness.dry(seconds);
-  }
-
-  clear(): void {
-    this.wetness.clear();
   }
 
   /** A particle that has no side yet gets the one it is on now, before either body moves. */
@@ -190,12 +204,10 @@ export class FabricContact implements FluidContact {
       let through = false;
       if (open > numbers[fluid + PASS]!) {
         part = numbers[fluid + FILM_SHARE]!;
-        through = gap < -radius || random(this.chanceOf(slot[i]!)) < numbers[fluid + FILM_BREAK]!;
+        through = gap < -THROUGH_DEPTH * radius || random(this.chanceOf(slot[i]!)) < numbers[fluid + FILM_BREAK]!;
       } else if (open > 0 && random(this.chanceOf(slot[i]!)) < numbers[SEEP_CHANCE]!) {
-        // A fine weave soaks through slowly.
-        // shortcut: the whole particle comes out on the other side; with the maps (part S7d) most of it stays in them.
+        // A fine weave soaks through slowly: the maps take most of the particle and put the rest behind it.
         flags |= SEEPING;
-        through = true;
       }
       if (through) {
         side = 3 - side;
@@ -235,7 +247,7 @@ export class FabricContact implements FluidContact {
 
   /** Friction and adhesion against the moving fabric, on the velocity that the object has already had its part of. */
   velocity(particles: Particles, _fluids: readonly FluidNumbers[], dt: number): void {
-    const { numbers, cell, corner, weight, surface, wetness } = this;
+    const { numbers, cell, corner, weight, surface } = this;
     const { bits, share, slot, v, velocity, live } = particles;
     const { position: p, previous: q, push } = this.fabric;
     const rate = 1 / this.inner;
@@ -259,22 +271,21 @@ export class FabricContact implements FluidContact {
       const rx = vx - sx, ry = vy - sy, rz = vz - sz;
       const away = s * (rx * nx + ry * ny + rz * nz);
       const pace = Math.sqrt(sx * sx + sy * sy + sz * sz);
+      // A pulled surface drags the film along with it. A surface that is flung about shears it off instead, or the fluid
+      // would fly off with it.
+      const shear = numbers[fluid + SHEAR_OFF]!;
+      const friction = numbers[fluid + FRICTION]!;
+      const grip = friction + (numbers[fluid + GRIP]! - friction)
+        * smoothstep(0.05, 0.3, pace) * (1 - smoothstep(shear, shear + 1, pace));
       if (flags & ON_FABRIC) {
-        // A pulled surface drags the film along with it. A surface that is flung about shears it off instead, or the
-        // fluid would fly off with it.
-        const shear = numbers[fluid + SHEAR_OFF]!;
-        const friction = numbers[fluid + FRICTION]!;
-        const grip = friction + (numbers[fluid + GRIP]! - friction)
-          * smoothstep(0.05, 0.3, pace) * (1 - smoothstep(shear, shear + 1, pace));
         const along = rx * nx + ry * ny + rz * nz;
         vx -= (rx - nx * along) * grip;
         vy -= (ry - ny * along) * grip;
         vz -= (rz - nz * along) * grip;
-        for (let k = first; k < first + 3; k++) wetness.soak(corner[k]!, weight[k]! * share[i]!, dt);
       }
-      // What is sticky does not lift off as fast as it arrived.
+      // What is sticky does not lift off as fast as it arrived, nor when the surface is pulled out from under it.
       if (away > 0) {
-        const held = s * away * numbers[fluid + FRICTION]!;
+        const held = s * away * grip;
         vx -= nx * held;
         vy -= ny * held;
         vz -= nz * held;
@@ -295,11 +306,14 @@ export class FabricContact implements FluidContact {
       v[i * 3] = vx;
       v[i * 3 + 1] = vy;
       v[i * 3 + 2] = vz;
-      bits[i] = flags | ADHERES;
-      // The fluid limits how much speed a particle at a surface gains over its old one (finalize). A surface that
-      // moves may give it its own speed.
+      // A fall onto the fabric throws specks, which the maps decide (maps/transfer.ts). The fabric's own speed is left
+      // out, so that a release does not.
       const b = slot[i]! * 3;
       const ux = velocity[b]!, uy = velocity[b + 1]!, uz = velocity[b + 2]!;
+      const hit = flags & ON_FABRIC && -s * (ux * nx + uy * ny + uz * nz) > SPLASH_SPEED ? HIT : 0;
+      bits[i] = flags | ADHERES | hit;
+      // The fluid limits how much speed a particle at a surface gains over its old one (finalize). A surface that
+      // moves may give it its own speed.
       if (pace * pace > ux * ux + uy * uy + uz * uz) {
         velocity[b] = sx;
         velocity[b + 1] = sy;
@@ -311,15 +325,24 @@ export class FabricContact implements FluidContact {
   /** How open the weave is at the contact of a particle, with the stretch of its cell. */
   private clearance(cell: number, u: number, v: number): number {
     if (this.type === 'latex') return -1;
-    const { columns, cellRows, rest, position: p } = this.fabric;
+    const { columns, cellRows } = this.fabric;
+    const { stretch } = this;
     const i = cell % columns;
     const j = (cell - i) / columns;
-    const a = cell * 4;
-    const east = this.nearest.vertexAt(i + 1, j) * 4;
-    const north = this.nearest.vertexAt(i, j + 1) * 4;
-    const strainU = lengthBetween(p, a, east) / rest[cell * 6]!;
-    const strainV = lengthBetween(p, a, north) / rest[cell * 6 + 1]!;
-    return this.openings.clearance((i + u) / columns, (j + v) / cellRows, strainU, strainV);
+    const o = cell * 3;
+    if (this.stretched[cell] !== this.substeps) {
+      this.stretched[cell] = this.substeps;
+      const { rest, position: p } = this.fabric;
+      const a = cell * 4;
+      const east = this.nearest.vertexAt(i + 1, j) * 4;
+      const north = this.nearest.vertexAt(i, j + 1) * 4;
+      stretch[o] = lengthBetween(p, a, east) / rest[cell * 6]!;
+      stretch[o + 1] = lengthBetween(p, a, north) / rest[cell * 6 + 1]!;
+      stretch[o + 2] = this.openings.halfWidth(stretch[o]!, stretch[o + 1]!);
+    }
+    return this.openings.clearance(
+      (i + u) / columns, (j + v) / cellRows, stretch[o + 2]!, stretch[o]!, stretch[o + 1]!,
+    );
   }
 
   /** A seed that differs from particle to particle and substep to substep. */

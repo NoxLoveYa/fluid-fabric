@@ -148,7 +148,7 @@ export function createStage(context: GpuContext): Stage {
       occluder.geometry = lineHole.geometry = object.mesh.geometry;
 
       fabric.bind(outputs.fabric, outputs.threads);
-      for (const part of layers.fabric.children) part.layers.set(LAYER.cloth);
+      layers.fabric.traverse((part) => part.layers.set(LAYER.cloth));
       fluid.bind(outputs);
       for (const part of fluid.shadow) part.layers.set(LAYER.fluidShadow);
       layers.fluidShadow.add(...fluid.shadow);

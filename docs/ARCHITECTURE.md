@@ -144,9 +144,15 @@ WebGL2 has no compute shaders. `WebGPURenderer` runs the same TSL materials ther
 
 The fabric takes one pass per tick on the `lite` grid. One set of output arrays goes back and forth as transferable buffers; `step` never waits, and ticks are dropped while the worker is busy. Solver constants come from `packParams`, and tear character from `tearing/character.ts`. The shader rules are ported by hand and must be changed in both places. On closed tubes the solver lengthens and softens some constraint families, or the coarse grid bridges bends.
 
-The fluid has 4,096 particles at a spacing of 0.03, one substep, one density iteration and a kernel radius of 2 spacings (GPU: 2.2). It follows the rules of the GPU, except that a fine weave lets a whole particle seep through.
+The fluid has 4,096 particles at a spacing of 0.03, one substep, one density iteration and a kernel radius of 2 spacings (GPU: 2.2). It follows the rules of the GPU.
 
 Ripping follows the order and state bits of the GPU, without loose threads. On this grid a nylon ladder keeps a rung every other row (GPU: every third) and starts with a hole one row long. On open sleeves the anchors carry the own weight of the cloth; tilt, fluid weight and free pieces still act. `S7_SOAK=1` runs the long random-pull test; run it after changing the solver or tearing.
+
+A net under tension slides off thin ends on this grid. `src/simCpu/fabric/thinEnds.ts` marks the vertices over them: they resist sliding away from home while no fabric tool is held, and they and their neighbours rest 0.012 farther out.
+
+The `reach` and `ring` of a rip are scaled for the coarse grid (`WIDER` in `src/simCpu/fabric/tearing.ts`). Holes are about as large as on WebGPU for latex and nylon, larger for fishnet, knit and lace, and have smoother edges. A torn net is taken home for as long as no tool is at work, not only until 2.5 s after a release: with one solver pass the anchors do not hold the rest of it.
+
+The worker keeps its own work inside real time (`src/simCpu/particleCap.ts`): when its ticks take over 80% of the time they stand for, it lowers its cap on live particles (oldest first, not below 1,200), and raises it slowly once they take under 65%. Off when the quality tier is fixed in the settings. The worker does not see `tier=` or `test=1` in the address.
 
 | Kept | Dropped |
 |---|---|

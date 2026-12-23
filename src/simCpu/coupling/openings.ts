@@ -25,21 +25,18 @@ export class Openings {
     this.thickness = thickness;
   }
 
-  /**
-   * Distance to the nearest thread edge at a place of the fabric, from 0 to 1 around and along; negative on a thread.
-   * The strains are those of the cell.
-   */
-  clearance(u: number, v: number, strainU: number, strainV: number): number {
-    const x = u * this.around * WEAVE_TILE_SIZE - 0.5;
-    const y = v * this.along * WEAVE_TILE_SIZE - 0.5;
-    return openingClearance(
-      this.texel(x, y, 0), this.texel(x, y, 3), this.type, this.netSize,
-      threadHalfWidth(this.thickness, strainU, strainV), strainU, strainV,
-    );
+  /** Half the width of a thread in a cell of this stretch (contracts/weave.ts). */
+  halfWidth(strainU: number, strainV: number): number {
+    return threadHalfWidth(this.thickness, strainU, strainV);
   }
 
-  /** One channel, filtered between the four texels around, from 0 to 1. */
-  private texel(x: number, y: number, channel: number): number {
+  /**
+   * Distance to the nearest thread edge at a place of the fabric, from 0 to 1 around and along; negative on a thread.
+   * The half width and the strains are those of the cell.
+   */
+  clearance(u: number, v: number, halfWidth: number, strainU: number, strainV: number): number {
+    const x = u * this.around * WEAVE_TILE_SIZE - 0.5;
+    const y = v * this.along * WEAVE_TILE_SIZE - 0.5;
     const { data } = this;
     const i = Math.floor(x);
     const j = Math.floor(y);
@@ -47,8 +44,13 @@ export class Openings {
     const fy = y - j;
     const x0 = i & MASK, x1 = (i + 1) & MASK;
     const y0 = (j & MASK) * WEAVE_TILE_SIZE, y1 = ((j + 1) & MASK) * WEAVE_TILE_SIZE;
-    const low = data[(y0 + x0) * 4 + channel]! * (1 - fx) + data[(y0 + x1) * 4 + channel]! * fx;
-    const high = data[(y1 + x0) * 4 + channel]! * (1 - fx) + data[(y1 + x1) * 4 + channel]! * fx;
-    return (low * (1 - fy) + high * fy) / 255;
+    const a = (y0 + x0) * 4, b = (y0 + x1) * 4, c = (y1 + x0) * 4, d = (y1 + x1) * 4;
+    // Channels R and A of the tile, filtered between the four texels around.
+    const lowR = data[a]! * (1 - fx) + data[b]! * fx, highR = data[c]! * (1 - fx) + data[d]! * fx;
+    const lowA = data[a + 3]! * (1 - fx) + data[b + 3]! * fx, highA = data[c + 3]! * (1 - fx) + data[d + 3]! * fx;
+    return openingClearance(
+      (lowR * (1 - fy) + highR * fy) / 255, (lowA * (1 - fy) + highA * fy) / 255, this.type, this.netSize,
+      halfWidth, strainU, strainV,
+    );
   }
 }

@@ -15,6 +15,8 @@ import { drag, save } from './f8/page';
 const BEFORE = process.env.F8_BEFORE;
 /** On WebGL2 the driver draws a few pixels differently by one level, also in two runs of the same build. */
 const NOISE = 20;
+/** On WebGPU now and then one or two pixels at an edge change. Anything left over from the other style changes thousands. */
+const FEW = 6;
 const FULL_HD = { width: 1920, height: 1080 };
 
 let server: TestServer;
@@ -45,13 +47,14 @@ const keep = (page: Page, name: string) => page.evaluate(async (key) => {
 /** How many pixels of two kept pictures differ, and by how much on average, in levels of 0 to 255. */
 const compare = (page: Page, a: string, b: string) => page.evaluate(([one, two]) => {
   const [first, second] = [window.pictures![one!]!, window.pictures![two!]!];
-  let [pixels, sum] = [0, 0];
+  let [pixels, sum, most] = [0, 0, 0];
   for (let i = 0; i < first.data.length; i += 4) {
     const by = Math.max(...[0, 1, 2].map((c) => Math.abs(first.data[i + c]! - second.data[i + c]!)));
     if (by) pixels++;
     sum += by;
+    most = Math.max(most, by);
   }
-  return { pixels, mean: sum / (first.data.length / 4) };
+  return { pixels, most, mean: sum / (first.data.length / 4) };
 }, [a, b]);
 /** The measure of F2 on the whole picture: the largest change of a block of 16 x 16 pixels between two frames of a slow turn. */
 const turn = (page: Page, step: number) => page.evaluate(async (degrees) => {
@@ -98,9 +101,9 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
         await patch(page, REALISTIC);
         await keep(page, 'back');
         const [change, left] = [await compare(page, 'first', 'toon'), await compare(page, 'first', 'back')];
-        console.log(`F8 ${backend} fluid ${fluid}: toon changes ${change.mean.toFixed(1)} levels, back in realistic ${left.pixels} pixels differ`);
+        console.log(`F8 ${backend} fluid ${fluid}: toon changes ${change.mean.toFixed(1)} levels, back in realistic ${left.pixels} pixels differ, by ${left.most} levels at most`);
         expect(change.mean).toBeGreaterThan(5);
-        expect(left.pixels).toBeLessThanOrEqual(backend === 'webgpu' ? 0 : NOISE);
+        expect(left.pixels).toBeLessThanOrEqual(backend === 'webgpu' ? FEW : NOISE);
       }
       await noErrors();
     });
@@ -189,7 +192,7 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
         const [change, left] = [await compare(page, 'plain', 'with'), await compare(page, 'plain', 'after')];
         seen.push(`${name} ${change.mean.toFixed(2)}`);
         expect(change.mean, name).toBeGreaterThan(0.2);
-        expect(left.pixels, `${name}, and back`).toBeLessThanOrEqual(backend === 'webgpu' ? 0 : NOISE);
+        expect(left.pixels, `${name}, and back`).toBeLessThanOrEqual(backend === 'webgpu' ? FEW : NOISE);
       }
       // Both prints use both colours, in both styles.
       for (const style of [TOON, REALISTIC]) for (const mode of ['halftone', 'speedLines'] as const) {

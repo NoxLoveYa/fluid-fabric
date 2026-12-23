@@ -3,7 +3,9 @@
 import { describe, expect, it } from 'vitest';
 import type { PointerSample, Vec3 } from '../../../src/contracts/simulation';
 import { FABRIC_OFFSET } from '../../../src/geometry/fabricGrid';
+import { FabricContact } from '../../../src/simCpu/coupling/fabric';
 import { DEAD } from '../../../src/simCpu/fabric/solver';
+import { NEAR_FABRIC, type Particles, SIDE_SHIFT } from '../../../src/simCpu/fluid/particles';
 import { Scene } from './scene';
 
 const LONG = 120_000;
@@ -141,4 +143,34 @@ describe.each([['knot', 0.06], ['sphere', 0.05]] as const)('CPU fabric on the %s
     for (let v = 0; v < scene.world.fabric.count; v++) most = Math.max(most, scene.distanceToObject(v));
     expect(most).toBeLessThan(limit);
   }, LONG);
+});
+
+describe('CPU ink on a surface that is pulled out from under it', () => {
+  /** The speed of a resting particle above a surface that leaves along its normal at `pace`, after the friction. */
+  function follows(pace: number): number {
+    // Where writeCoupling puts the friction, the grip and the speed that shears, of the first fluid.
+    const numbers = new Float32Array(28);
+    [numbers[21], numbers[26], numbers[27]] = [0.1, 0.9, 2];
+    const inner = 1 / 120;
+    const contact = {
+      numbers, inner, cell: [0], corner: [0, 1, 2], weight: [1 / 3, 1 / 3, 1 / 3], surface: [0, 0, 0, 0, 0, 1],
+      fabric: {
+        position: new Float32Array(12),
+        previous: Float32Array.from({ length: 12 }, (_, k) => (k % 4 === 2 ? pace * inner : 0)),
+        push: new Float32Array(9),
+      },
+    };
+    const particles = {
+      live: 1, bits: [NEAR_FABRIC | (1 << SIDE_SHIFT)], share: [1], slot: [0], v: [0, 0, 0], velocity: [0, 0, 0],
+    };
+    FabricContact.prototype.velocity.call(
+      contact as unknown as FabricContact, particles as unknown as Particles, [], inner,
+    );
+    return -particles.v[2]! / pace;
+  }
+
+  it('goes with the surface, unless the surface is flung', () => {
+    expect(follows(1)).toBeCloseTo(0.9, 4);
+    expect(follows(4)).toBeCloseTo(0.1, 4);
+  });
 });

@@ -56,7 +56,7 @@ describe('CPU simulation', () => {
     expect([simulation.kind, tier, generation]).toEqual(['cpu', 'lite', 1]);
     expect(fabric.position.array.length).toBe(fabric.vertexCount * 4);
     expect(fabric.position.array.some((x) => x !== 0)).toBe(true);
-    expect([...simulation.capabilities.tools].sort()).toEqual(['blow', 'cut', 'grab', 'poke', 'pour']);
+    expect([...simulation.capabilities.tools].sort()).toEqual(['blow', 'cut', 'grab', 'poke', 'pour', 'wipe']);
     const changed: SimOutputs[] = [];
     simulation.on('outputsChanged', (outputs) => changed.push(outputs));
     await simulation.loadObject(await meshOf('sphere'));
@@ -102,11 +102,13 @@ describe('CPU simulation', () => {
     const { vertex, normal, side } = scene.openVertex();
     const at = scene.vertex(vertex);
     const inward = [-normal[0], -normal[1], -normal[2]] as const;
-    const to = [at[0] + normal[0], at[1] + normal[1], at[2] + normal[2]] as const;
-    const move = scene.sample('grab', 'move', to, side);
+    // Out at 45 degrees to the normal, seen from 45 degrees: a rip only starts where the cloth faces the camera.
+    const way = (i: 0 | 1 | 2, sign: number) => (side[i] + sign * normal[i]) * Math.SQRT1_2;
+    const forward = [way(0, -1), way(1, -1), way(2, -1)] as const;
+    const move = scene.sample('grab', 'move', [at[0] + way(0, 1), at[1] + way(1, 1), at[2] + way(2, 1)], forward);
     async function frames(count: number, pointers: FrameInput['pointers']) {
       for (let i = 0; i < count; i++) {
-        simulation.step({ ...FRAME, cameraForward: side, pointers: i === 0 || pointers[0]?.phase === 'move' ? pointers : [] });
+        simulation.step({ ...FRAME, cameraForward: forward, pointers: i === 0 || pointers[0]?.phase === 'move' ? pointers : [] });
         await simulation.idle();
       }
     }

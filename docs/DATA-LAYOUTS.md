@@ -20,6 +20,7 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `particleAxis` | `vec4f` | N, by slot | ellipsoid axis and stretch for drawing |
 | `particleCellStart` | `u32` | 131,072 | counting sort table: the end of each cell |
 | `particleDelta` | `atomic<i32>` | 4 N | fixed-point position correction; springs add to both ends |
+| `stringA`, `stringB` | `vec4f` | one per string | one end and its radius; the other end and the fluid. The fraction of the fourth number of `stringB` gives the radius there: the fluid is its whole part, and with a fraction `f` above 0, `f = 0.998 far / (near + far)`, so `far = near f / (0.998 - f)`. A whole number means that both ends are as thick. Readers of the fluid take the whole part |
 | `fabricPosition`, `fabricPrevious` | `vec4f` | V each | position, inverse mass; previous position, share of weight added by wetness |
 | `fabricAnchor` | `vec4f` | V | place on the object, anchor stiffness |
 | `fabricRest` | `f32` | 6 V | rest lengths of the six constraints |

@@ -8,6 +8,7 @@ import type { PointerSample, Vec3 } from '../../contracts/simulation';
 import { contactRadius } from '../../sim/coupling/params';
 import { HALF_EXTENT, type DistanceField } from '../../geometry/distanceField';
 import type { Stream } from '../../sim/fluid/emission';
+import { type Wipe, wipeDistance } from '../../sim/fluid/params';
 import { fluidNumbers, type FluidNumbers } from '../../sim/fluid/fluidParams';
 import { ObjectContact } from '../coupling/object';
 import { Density } from './density';
@@ -19,8 +20,6 @@ import { ALIVE, FLUID_MASK, KERNEL, Particles } from './particles';
 import { PourPointer } from './pour';
 import { Springs } from './springs';
 
-/** Density iterations of a substep, one fewer than on the GPU: the budget of a tick does not hold two. */
-const ITERATIONS = 1;
 /**
  * Poly6 sum and squared spiky gradients of a particle in a cubic lattice at rest spacing (latticeSums of
  * src/sim/fluid/params.ts, with the kernel radius of this solver).
@@ -119,12 +118,43 @@ export class CpuFluid {
     this.pointer.handle(samples);
   }
 
+  /** The brush of a held wipe pointer, for a frame of `ticks` ticks. */
+  brush(radius: number, ticks: number): Wipe | null {
+    return this.pointer.brush(this.field, radius, ticks);
+  }
+
+  /** Removes the particles under the brush. */
+  erase(brush: Wipe): void {
+    const { position, mass, flags } = this.particles;
+    for (let s = 0; s < this.emitter.ring.used; s++) {
+      if (!(mass[s]! > 0)) continue;
+      if (wipeDistance(brush, position[s * 3]!, position[s * 3 + 1]!, position[s * 3 + 2]!) >= brush.radius) continue;
+      mass[s] = 0;
+      flags[s] = flags[s]! & ~ALIVE;
+    }
+  }
+
   /** The most particles that may live; new ones replace the oldest. */
   setBudget(particles: number): void {
     const size = Math.max(0, Math.min(this.particles.capacity, Math.floor(particles)));
     if (size === this.emitter.ring.budget) return;
-    const emptied = this.emitter.ring.resize(size);
+    const emptied = this.emitter.resize(size);
     if (emptied) this.particles.mass.fill(0, ...emptied);
+  }
+
+  /** Removes live particles beyond this many, the oldest first: those that new ones would replace next. */
+  keep(most: number): void {
+    const { mass, flags } = this.particles;
+    const { used } = this.emitter.ring;
+    let extra = -most;
+    for (let s = 0; s < used; s++) if (mass[s]! > 0) extra++;
+    for (let k = 0; k < used && extra > 0; k++) {
+      const s = (this.emitter.oldest + k) % used;
+      if (!(mass[s]! > 0)) continue;
+      mass[s] = 0;
+      flags[s] = flags[s]! & ~ALIVE;
+      extra--;
+    }
   }
 
   clear(): void {
@@ -219,17 +249,15 @@ export class CpuFluid {
     const { particles, neighbours, density, springs, object, fluids, spacing, dt } = this;
     const h = KERNEL * spacing;
     neighbours.find(particles, h);
-    // Springs are made every other substep; both ends stay near each other for longer than that.
-    springs.update(particles, neighbours, fluids, spacing, (this.done & 1) === 0);
     contact?.find(particles);
     const rest = this.lattice.density;
     const relaxation = (0.2 * this.lattice.gradients) / rest ** 2;
-    for (let iteration = 0; iteration < ITERATIONS; iteration++) {
-      density.solve(particles, neighbours, spacing, rest, relaxation);
-      springs.solve(particles, fluids);
-      object.apply(particles);
-      contact?.apply(particles);
-    }
+    // One density iteration, one fewer than on the GPU: the budget of a tick does not hold two.
+    density.solve(particles, neighbours, spacing, rest, relaxation);
+    // Springs are made every other substep; both ends stay near each other for longer than that.
+    springs.step(particles, neighbours, fluids, spacing, (this.done & 1) === 0);
+    object.apply(particles);
+    contact?.apply(particles);
     object.velocity(particles, fluids, dt, (1.2 * spacing) / dt, Math.imul(this.seed + 1, 0x9e3779b1) + this.done);
     contact?.velocity(particles, fluids, dt);
     const last = this.substep === this.substeps;
