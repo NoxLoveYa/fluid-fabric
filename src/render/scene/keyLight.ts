@@ -1,6 +1,6 @@
 // The key light: a directional light whose shadow is sharp at the contact and gets softer with the distance.
 
-import { BackSide, DirectionalLight, DoubleSide, FrontSide, Vector3, Vector4, type Node, type NodeBuilder, type Texture } from 'three/webgpu';
+import { BackSide, DirectionalLight, FrontSide, Vector3, Vector4, type Node, type NodeBuilder, type Texture } from 'three/webgpu';
 import {
   bool, dot, float, Fn, If, int, interleavedGradientNoise, ivec2, Loop, max, min, mix, normalWorldGeometry, positionWorld, screenCoordinate, smoothstep,
   texture, uniform, vec2, vogelDiskSample,
@@ -82,10 +82,10 @@ function softShadow(
 ): Node<'float'> {
   return Fn((builder: NodeBuilder) => {
     const side = builder.material?.side;
+    // Its threads are too thin to show how soft a shadow is, and its holes cost as much as they do.
+    const cloth = builder.material?.userData.cloth === true;
     // A closed surface that faces away gets no light anyway.
-    const lightable = side === FrontSide ? dot(normalWorldGeometry, toward).greaterThan(0) : bool(true);
-    // Cloth has two sides. Its threads are too thin to show how soft a shadow is, and its holes cost as much as they do.
-    const cloth = side === DoubleSide;
+    const lightable = side === FrontSide && !cloth ? dot(normalWorldGeometry, toward).greaterThan(0) : bool(true);
     // The widest blurs lie on the plain paper, where every bit of noise shows.
     const samples = cloth ? CLOTH_SAMPLES : side === BackSide ? PAPER_SAMPLES : SAMPLES;
     const lit = float(1).toVar();

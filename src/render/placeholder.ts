@@ -1,59 +1,21 @@
-// Stand-ins for the fabric and fluid layers, until parts F2 and F3 build them. They read every output once, so that a
-// missing one shows up.
+// Stand-in for the fluid layer, until part F3 builds it. It reads every output once, so that a missing one shows up.
 
 import {
-  BufferAttribute, BufferGeometry, Color, CylinderGeometry, DataTexture, DoubleSide, InstancedBufferGeometry, Mesh,
-  MeshStandardNodeMaterial, SphereGeometry, Vector2, type Node,
+  BufferAttribute, BufferGeometry, Color, CylinderGeometry, InstancedBufferGeometry, Mesh, MeshStandardNodeMaterial,
+  SphereGeometry, type Node,
 } from 'three/webgpu';
 import {
-  attribute, cross, dot, fwidth, int, max, min, mix, normalize, positionGeometry, select, smoothstep, sqrt, step, texture,
-  transformNormalToView, uniform, uniformArray, varying, vec3,
+  attribute, cross, dot, int, mix, normalize, positionGeometry, select, transformNormalToView, uniformArray, varying, vec3,
 } from 'three/tsl';
 import { FLUID_IDS } from '../contracts/settings';
-import type { FabricOutputs, InstancedOutputs, ParticleOutputs, SegmentOutputs } from '../contracts/simulation';
+import type { InstancedOutputs, ParticleOutputs, SegmentOutputs } from '../contracts/simulation';
 
 export function createLook() {
   return {
-    fabricColor: uniform(new Color()),
-    threadThickness: uniform(0),
-    weaveCells: uniform(new Vector2(1, 1)),
     fluidColors: uniformArray<'color'>(FLUID_IDS.map(() => new Color()), 'color'),
-    // One texel stands in until the first setWeaveTile, so that the material can be built.
-    weaveTile: texture(new DataTexture(new Uint8Array(4), 1, 1)),
   };
 }
 export type Look = ReturnType<typeof createLook>;
-
-export function fabricMesh(fabric: FabricOutputs, look: Look): Mesh {
-  const geometry = new BufferGeometry();
-  geometry.setIndex(fabric.index);
-  geometry.setAttribute('gridUv', fabric.gridUv);
-  geometry.setAttribute('position', fabric.position);
-  geometry.setAttribute('normal', fabric.normal);
-  geometry.setAttribute('strain', fabric.strain);
-
-  const uv = attribute('gridUv', 'vec2');
-  const strain = attribute('strain', 'vec4');
-  const cell = texture(fabric.cellMap, uv);
-  const stain = texture(fabric.stainMap, uv);
-  const film = texture(fabric.filmMap, uv);
-  const moisture = texture(fabric.moistureMap, uv);
-
-  // threadHalfWidth from the contract.
-  const stretch = max(0.25, sqrt(max(0, strain.x.mul(strain.y))));
-  const halfWidth = min(1, look.threadThickness.div(sqrt(stretch)));
-  const toThread = look.weaveTile.sample(uv.mul(look.weaveCells)).r;
-  const soft = max(fwidth(toThread), 0.001);
-  const thread = smoothstep(halfWidth.sub(soft), halfWidth.add(soft), toThread).oneMinus();
-
-  const covered = smoothstep(0, 0.006, film.a);
-  const soaked = look.fabricColor.mul(stain.a.oneMinus()).add(stain.rgb).mul(moisture.r.mul(0.25).oneMinus());
-  const material = new MeshStandardNodeMaterial({ side: DoubleSide, alphaToCoverage: true });
-  material.colorNode = mix(soaked, film.rgb.div(max(film.a, 0.0001)), covered.mul(0.7));
-  material.roughnessNode = mix(0.75, 0.2, covered.mul(moisture.g));
-  material.opacityNode = thread.mul(step(0.5, cell.r));
-  return new Mesh(geometry, material);
-}
 
 export type InstancedMesh = Mesh<InstancedBufferGeometry>;
 
@@ -88,7 +50,7 @@ export function particleMesh(fluid: ParticleOutputs, look: Look): InstancedMesh 
 }
 
 /** Cylinders between the two ends. */
-export function segmentMesh(segments: SegmentOutputs, look: Look, kind: 'string' | 'thread'): InstancedMesh {
+export function stringMesh(segments: SegmentOutputs, look: Look): InstancedMesh {
   const mesh = instancedMesh(new CylinderGeometry(1, 1, 1, 8, 1), segments, { endA: segments.a, endB: segments.b });
   const a = attribute('endA', 'vec4');
   const b = attribute('endB', 'vec4');
@@ -99,13 +61,7 @@ export function segmentMesh(segments: SegmentOutputs, look: Look, kind: 'string'
   const material = mesh.material as MeshStandardNodeMaterial;
   material.positionNode = mix(a.xyz, b.xyz, positionGeometry.y.add(0.5)).add(round.mul(a.w));
   material.normalNode = viewNormal(round);
-  if (kind === 'string') {
-    material.colorNode = fluidColor(look, b.w);
-  } else {
-    material.colorNode = look.fabricColor;
-    material.opacityNode = varying(b.w);
-    material.alphaToCoverage = true;
-  }
+  material.colorNode = fluidColor(look, b.w);
   return mesh;
 }
 
