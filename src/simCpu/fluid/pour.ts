@@ -3,7 +3,7 @@
 import { FLUID_IDS, type Settings } from '../../contracts/settings';
 import type { PointerSample, Vec3 } from '../../contracts/simulation';
 import type { DistanceField } from '../../geometry/distanceField';
-import type { Wipe } from '../../sim/fluid/params';
+import type { Poke, Wipe } from '../../sim/fluid/params';
 import type { Stream } from '../../sim/fluid/emission';
 import { PourAim } from '../../sim/fluid/nozzle';
 import { FluidPointers } from '../../sim/fluid/pointers';
@@ -23,6 +23,10 @@ export class PourPointer {
 
   brush(field: DistanceField, radius: number, ticks: number): Wipe | null {
     return this.pointers.brush(field, radius, ticks);
+  }
+
+  poke(field: DistanceField, radius: number, strength: number): Poke | null {
+    return this.pointers.poke(field, radius, strength);
   }
 
   stream(
