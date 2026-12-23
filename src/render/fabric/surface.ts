@@ -52,6 +52,8 @@ export function clothFrame(look: FabricLook) {
     at: uv.mul(look.cells).toVar(),
     strainU: max(strain.x, 0.2).toVar(), strainV: max(strain.y, 0.2).toVar(), shear: strain.z.toVar(),
     damage: across.w.toVar(),
+    // At a tear the cells are pressed together, and there the threads would grow into closed plates.
+    widest: mix(1, look.thickness.mul(1.5).min(1), smoothstep(0.02, 0.3, along.w)).toVar(),
   };
 }
 
@@ -159,7 +161,7 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   const scrap = cellHere.lessThan(0.5).and(pull.x.greaterThan(SCRAP.stretched).or(pull.y.lessThan(SCRAP.pressed)));
   const kept = select(scrap, 0, smoothstep(softEnd.negate(), softEnd, left.sub(CUT[type === 'latex' ? 'sheet' : 'threads']))).toVar();
 
-  const weave = weaveAt(look, type, at, pixelX, pixelY, min(own.mul(leaning).mul(mix(1, 1.25, ending)), 1), float(0));
+  const weave = weaveAt(look, type, at, pixelX, pixelY, min(own.mul(leaning).mul(mix(1, 1.25, ending)), type === 'knit' ? 1 : cloth.widest), float(0));
   const { cell, frame, far, flat, halfWidth } = weave;
 
   // ---- how the thread is turned
@@ -294,11 +296,18 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   const roughness = mix(dry, max(dry, 0.55), type === 'latex' ? 0 : far);
   const wetness = max(moist.mul(0.85), wet).toVar();
   const gloss = water.g.clamp(0, 1);
+  // The film is flat between the threads and swells a little over them.
+  const swell = normalize(mix(normal, facing, wet.mul(mix(0.55, 0.95, max(filmShare, smoothstep(0.002, 0.008, film.a)))))).toVar();
+  // A wet thread that turns within a pixel would sparkle: its highlight gets as wide as that turn.
+  const turnX = dFdx(swell);
+  const turnY = dFdy(swell);
+  const spread = dot(turnX, turnX).add(dot(turnY, turnY)).mul(0.5).min(0.36).mul(wetness);
+  const smoothness = mix(roughness, mix(0.34, 0.16, gloss), wetness);
   return {
     color, cover, facing, wet,
-    // The film is flat between the threads and swells a little over them.
-    normal: normalize(mix(normal, facing, wet.mul(mix(0.55, 0.95, max(filmShare, smoothstep(0.002, 0.008, film.a)))))),
-    roughness: mix(roughness, mix(0.34, 0.16, gloss), wetness),
+    normal: swell,
+    // The square of roughness is what adds up.
+    roughness: smoothness.pow(4).add(spread).pow(0.25),
     specular: mix(textile.specular, 0.85, wetness),
     fuzz: look.sheen.mul(textile.fuzz[0]).mul(wetness.oneMinus()),
     fuzzRoughness: float(textile.fuzz[1]),

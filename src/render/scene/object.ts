@@ -2,7 +2,7 @@
 
 import { BufferAttribute, BufferGeometry, Color, Data3DTexture, Mesh, MeshPhysicalNodeMaterial, Vector2, Vector3, Vector4, type Material, type Node } from 'three/webgpu';
 import {
-  abs, atan, cross, dot, float, fract, length, max, min, mix, normalize, normalLocal, normalWorld, positionLocal, positionWorldDirection, select,
+  abs, atan, cross, dFdx, dFdy, dot, float, fract, length, max, min, mix, normalize, normalLocal, normalWorld, positionLocal, positionWorldDirection, select,
   smoothstep, texture3D, transformNormalToView, uniform, uniformArray, vec2, vec3, vec4,
 } from 'three/tsl';
 import type { ObjectMeshData } from '../../contracts/geometry';
@@ -118,7 +118,9 @@ export function createObjectLayer(decal: Decal, openness: Openness, toon: ToonLo
   const bank = cover.mul(cover.oneMinus()).mul(4).toVar();
   const rise = ring.reduce<Node<'vec3'>>((sum, { way, value }) => sum.add(way.mul(value.a)), vec3(0)).div(8 * (FILM[1] - FILM[0]) * 16).toVar();
   const lean = rise.mul(min(FILM_LEAN, length(rise)).div(max(length(rise), 1e-4))).mul(bank);
-  const filmNormal = transformNormalToView(normalize(normal.sub(lean)));
+  const filmNormal = transformNormalToView(normalize(normal.sub(lean))).toVar();
+  // Seen from far away the round edge is a pixel wide, and a sharp highlight on it would break into dots.
+  const spread = dot(dFdx(filmNormal), dFdx(filmNormal)).add(dot(dFdy(filmNormal), dFdy(filmNormal))).mul(0.5).min(0.3).mul(bank).mul(cover);
   const base = mix(color, mark.rgb, printed);
   const pigment = wet.rgb.div(max(wet.a, 0.004)).toVar();
   // Thin film is a coloured glass over the paint, so its edge fades in the colour of the fluid. Where it is thick, an
@@ -127,7 +129,8 @@ export function createObjectLayer(decal: Decal, openness: Openness, toon: ToonLo
   const hue = pigment.div(max(max(pigment.x, pigment.y), max(pigment.z, 0.02))).max(0.03);
   const glass = base.mul(hue.pow(vec3(cover.mul(opacity.mul(1.6).min(1)).mul(0.75))));
   const hides = cover.mul(cover).mul(smoothstep(0.15, 0.7, opacity)).mul(0.96).toVar();
-  const colored = mix(glass, pigment, hides);  const mirrored = positionWorldDirection.reflect(normalWorld);
+  const colored = mix(glass, pigment, hides);
+  const mirrored = positionWorldDirection.reflect(normalWorld);
   const open = openness.toward(positionLocal, normal, mirrored).toVar();
   // The colour of a metal is its reflection.
   const metal = metalness.mul(printed.mul(0.85).oneMinus()).mul(cover.oneMinus()).toVar();
@@ -136,7 +139,7 @@ export function createObjectLayer(decal: Decal, openness: Openness, toon: ToonLo
   material.metalnessNode = metal;
   material.specularIntensityNode = open;
   material.clearcoatNode = max(clearcoat, cover).mul(open);
-  material.clearcoatRoughnessNode = float(COAT_ROUGHNESS);
+  material.clearcoatRoughnessNode = spread.add(COAT_ROUGHNESS ** 4).pow(0.25);
   material.normalNode = filmNormal;
   material.clearcoatNormalNode = filmNormal;
   material.aoNode = openness.diffuse(positionLocal, normal);

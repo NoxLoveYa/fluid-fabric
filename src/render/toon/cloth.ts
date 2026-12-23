@@ -17,7 +17,7 @@ type Float = Node<'float'>;
  * cords cross and leaves notches there. Here each of the two directions is a stroke of its own, with a round knot on top.
  */
 function strokes(look: FabricLook, view: Node<'vec3'>): Float {
-  const { at, outward, tangentU, tangentV, strainU, strainV, shear } = clothFrame(look);
+  const { at, outward, tangentU, tangentV, strainU, strainV, shear, widest } = clothFrame(look);
   const [pixelX, pixelY] = [dFdx(at).toVar(), dFdy(at).toVar()];
   const area = max(strainU.mul(strainV).mul(cos(shear)), 0.05).toVar();
   const usual = threadHalfWidth(look.thickness, strainU, strainV).toVar();
@@ -31,7 +31,7 @@ function strokes(look: FabricLook, view: Node<'vec3'>): Float {
     const lean = dot(view, line).div(pulled).toVar();
     // Thinner where it is stretched, and wider next to the gaps when it is seen from the side.
     const width = look.thickness.mul(sqrt(pulled).div(area)).clamp(usual.mul(0.3), usual.mul(1.3))
-      .mul(sqrt(max(lean.mul(lean).oneMinus(), 0.02)).div(slant).clamp(1, 2.4)).min(1).toVar();
+      .mul(sqrt(max(lean.mul(lean).oneMinus(), 0.02)).div(slant).clamp(1, 2.4)).min(widest).toVar();
     return { off, width, half: half.toVar(), cover: threadCoverage(off.abs(), width, half) };
   });
   const [a, b] = [cords[0]!, cords[1]!];
