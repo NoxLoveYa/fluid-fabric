@@ -184,7 +184,7 @@ export class FabricSolver {
     const anchorShare = params[9]!;
     const dt = params[15]!;
     const released = params[25]!;
-    const { tearGuide } = this;
+    const { tearGuide, closedV } = this;
     const curl = params[28]!;
     const upright = Math.hypot(gx, gz) <= 0.01 * Math.abs(gy);
     const homing = released > FREE_FROM && released < FREE_UNTIL
@@ -196,8 +196,11 @@ export class FabricSolver {
       const hx = home[i]!, hy = home[i + 1]!, hz = home[i + 2]!;
       const strength = home[i + 3]!;
       const heavy = 1 + weight[v]!;
+      // shortcut: with that one pass the threads of an open sleeve also stretch under their own weight, and it sags off a
+      // sphere (0.11 at rest, 0.037 on the GPU). So its anchors carry that weight; a tilt, fluid and free pieces still move.
+      const carried = closedV || (state[v]! & FREE) !== 0 ? 0 : 1;
       let sx = (x - q[i]!) * damping + gx * heavy;
-      let sy = (y - q[i + 1]!) * damping + gy * heavy;
+      let sy = (y - q[i + 1]!) * damping + gy * (heavy - carried);
       let sz = (z - q[i + 2]!) * damping + gz * heavy;
       const o = v * 3;
       sx += push[o]! / iterations;

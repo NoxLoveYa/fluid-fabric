@@ -7,7 +7,7 @@ import { createHost } from '../../../src/simCpu/host';
 import { createWithHost, type Host } from '../../../src/simCpu';
 import type { FromWorker, ToWorker } from '../../../src/simCpu/protocol';
 import { meshOf } from '../s1/meshes';
-import { restStateOf } from './scene';
+import { Scene, restStateOf } from './scene';
 
 const FRAME: FrameInput = {
   deltaSeconds: 1 / 60, timeScale: 1, gravity: [0, -9.8, 0], cameraForward: [0, 0, -1], pointers: [],
@@ -61,6 +61,44 @@ describe('CPU simulation', () => {
     simulation.on('outputsChanged', (outputs) => changed.push(outputs));
     await simulation.loadObject(await meshOf('sphere'));
     expect(changed.map((outputs) => outputs.generation)).toEqual([2]);
+    simulation.dispose();
+  }, 120_000);
+
+  it('takes a new object in the middle of a rip, and then rips that one', async () => {
+    const { host } = standIn();
+    const simulation = await create(host);
+    const depths: number[] = [];
+    simulation.on('undoDepth', (depth) => depths.push(depth));
+    const scene = await Scene.of('sphere');
+    const { vertex, normal, side } = scene.openVertex();
+    const at = scene.vertex(vertex);
+    const inward = [-normal[0], -normal[1], -normal[2]] as const;
+    const to = [at[0] + normal[0], at[1] + normal[1], at[2] + normal[2]] as const;
+    const move = scene.sample('grab', 'move', to, side);
+    async function frames(count: number, pointers: FrameInput['pointers']) {
+      for (let i = 0; i < count; i++) {
+        simulation.step({ ...FRAME, cameraForward: side, pointers: i === 0 || pointers[0]?.phase === 'move' ? pointers : [] });
+        await simulation.idle();
+      }
+    }
+    await frames(1, [scene.sample('grab', 'down', at, inward)]);
+    await frames(60, [move]);
+    expect(simulation.stats.tornCells).toBeGreaterThan(0);
+    // A frame is on its way when the object changes.
+    simulation.step({ ...FRAME, pointers: [move] });
+    await simulation.loadObject(await meshOf('sphere'));
+    expect([simulation.stats.tornCells, depths.at(-1)]).toEqual([0, 0]);
+    // The pointer is still down, but the new fabric is not held by it.
+    await frames(20, [move]);
+    expect(simulation.stats.tornCells).toBe(0);
+    // The outputs repeat the first column of vertices at the seam.
+    const { columns } = scene.world.fabric;
+    const o = (vertex + Math.floor(vertex / columns)) * 4;
+    const resting = await simulation.readback('fabric.position');
+    expect(Math.hypot(resting[o]! - at[0], resting[o + 1]! - at[1], resting[o + 2]! - at[2])).toBeLessThan(0.02);
+    await frames(1, [scene.sample('grab', 'down', at, inward)]);
+    await frames(60, [move]);
+    expect(simulation.stats.tornCells).toBeGreaterThan(0);
     simulation.dispose();
   }, 120_000);
 

@@ -7,7 +7,7 @@ import { buildDistanceField, sampleField } from '../../../src/geometry/distanceF
 import { buildFabricGrid } from '../../../src/geometry/fabricGrid';
 import type { RestState } from '../../../src/geometry/restState';
 import { pickFabric } from '../../../src/simCpu/fabric/pick';
-import { CpuWorld, type WorldResult } from '../../../src/simCpu/world';
+import { CpuWorld, type WorldFrame, type WorldResult } from '../../../src/simCpu/world';
 import { meshOf, type ObjectName } from '../s1/meshes';
 
 const built = new Map<ObjectName, Promise<RestState>>();
@@ -41,14 +41,24 @@ export class Scene {
   }
 
   /** Frames of 1/60 s, two ticks each. The samples go with the first one. */
-  run(frames: number, pointers: readonly PointerSample[] = []): WorldResult {
+  run(frames: number, pointers: readonly PointerSample[] = [], patch: Partial<WorldFrame> = {}): WorldResult {
     for (let i = 0; i < frames; i++) {
       this.last = this.world.frame({
         ticks: 2, seconds: 1 / 60, timeScale: 1, gravity: [0, -this.settings['world.gravity'], 0],
-        cameraForward: this.forward, pointers: i === 0 ? pointers : [], iterations: 1,
+        cameraForward: this.forward, pointers: i === 0 ? pointers : [], iterations: 1, ...patch,
       });
     }
     return this.last;
+  }
+
+  /** The vertex that is farthest from the object, where the fabric spans a gap and can give way inward. */
+  loosestVertex(): { vertex: number; normal: Vec3 } {
+    let [vertex, farthest] = [0, 0];
+    for (let v = 0; v < this.world.fabric.count; v++) {
+      const distance = this.distanceToObject(v);
+      if (distance > farthest) [vertex, farthest] = [v, distance];
+    }
+    return { vertex, normal: this.world.fabric.homeNormal(vertex) };
   }
 
   vertex(v: number): Vec3 {
