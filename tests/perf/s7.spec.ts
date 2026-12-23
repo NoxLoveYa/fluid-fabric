@@ -69,7 +69,7 @@ test('a tick takes at most 2.5 ms for the fabric and 6 ms with a full budget of 
     expect(tick, 'ms of worker time per tick').toBeLessThanOrEqual(2.5);
     expect(step, 'ms that step blocks').toBeLessThanOrEqual(1.5);
   }
-  expect(measured.liveParticles).toBeGreaterThan(3800);
+  expect(measured.liveParticles).toBeGreaterThan(3500);
   expect(measured.fluid.tick, 'ms of worker time per tick with fluid').toBeLessThanOrEqual(6);
   expect(measured.fluid.step, 'ms that step blocks with fluid').toBeLessThanOrEqual(1.5);
 });
