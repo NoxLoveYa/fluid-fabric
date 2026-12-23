@@ -46,9 +46,9 @@ Updated 2026-12-23. Work is in progress.
 
 | Part | Worktree | Branch |
 |---|---|---|
-| S8f: firm jelly on the CPU | `C:\bs\bs-projects\wt\ff-ui` | `s8f-cpu-jelly` |
+| S8f: firm jelly on the CPU. Takes in S8e (ragged stains, `s8e-stains`), which makes the wet net sag differently: jelly gets 1.76 times its density, limit 1.7 | `C:\bs\bs-projects\wt\ff-ui` | `s8f-cpu-jelly` |
 | S8d: shared distance field, soak, `changeTier`, full particle count, Low. Contains S8b | `C:\bs\bs-projects\wt\ff-sim` | `s8d-soak` |
-| S8e: straight edges of stains | `C:\bs\bs-projects\wt\ff-p1` | `s8e-stains` |
+| S8g: straight end of the trace on the object. Contains S8e | `C:\bs\bs-projects\wt\ff-p1` | `s8g-object-trace` |
 
 After these: F7b (both backends checked together), then one audit and one round of fixes. The full end-to-end set last passed on `main` before S6b and S7a were merged (222 passed, 2 skipped); F7b runs it again.
 
