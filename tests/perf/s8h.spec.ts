@@ -51,13 +51,17 @@ async function open(profile: string, url: string): Promise<number> {
           return getCurrentTexture.call(this);
         };
       }
-      const draw = WebGL2RenderingContext.prototype.drawElements;
-      WebGL2RenderingContext.prototype.drawElements = function (...parameters) {
-        // The scene is drawn once the loading message is gone.
-        if (document.documentElement.dataset.ready !== undefined && this.canvas instanceof HTMLCanvasElement
-          && this.canvas.isConnected && this.getParameter(this.DRAW_FRAMEBUFFER_BINDING) === null) done(() => this.finish());
-        draw.apply(this, parameters);
-      };
+      const gl = WebGL2RenderingContext.prototype as unknown as Record<string, (...parameters: unknown[]) => void>;
+      for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+        const draw = gl[name]!;
+        gl[name] = function (this: WebGL2RenderingContext, ...parameters) {
+          // The scene is drawn once the loading message is gone.
+          if (window.__opened === undefined && document.documentElement.dataset.ready !== undefined
+            && (this.canvas as HTMLCanvasElement).isConnected
+            && this.getParameter(this.DRAW_FRAMEBUFFER_BINDING) === null) done(() => this.finish());
+          draw.apply(this, parameters);
+        };
+      }
     });
     await page.goto(url);
     await page.waitForFunction(() => typeof window.__opened === 'number', null, { timeout: 60_000 });
