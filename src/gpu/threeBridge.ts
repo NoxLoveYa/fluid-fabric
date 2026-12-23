@@ -45,13 +45,14 @@ export interface SharedTextureOptions {
 
 const STORAGE_FORMATS: readonly GPUTextureFormat[] = ['rgba8unorm', 'rgba16float'];
 
-/** A zeroed texture that three.js samples and compute may write. rg16float is only filled by copies. */
+/** A zeroed texture that three.js samples and the simulation may render into; compute may write it too, but not rg16float. */
 export function sharedTexture(pool: GpuPool, { label, size, format, repeat = [false, false] }: SharedTextureOptions): SharedTexture {
   const volume = size.length === 3;
   const storage = STORAGE_FORMATS.includes(format) ? GPUTextureUsage.STORAGE_BINDING : 0;
   const gpu = pool.device.createTexture({
     label, format, size: [...size], dimension: volume ? '3d' : '2d',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | storage,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | storage
+      | (volume ? 0 : GPUTextureUsage.RENDER_ATTACHMENT),
   });
   const texture = new ExternalTexture(gpu);
   texture.name = label;

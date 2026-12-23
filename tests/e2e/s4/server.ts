@@ -1,4 +1,5 @@
-// A production build of the S4 coupling page, served on a free port from its own temporary folder.
+// A production build of the S4 coupling page, or of the page of a later part, served on a free port from its own
+// temporary folder.
 
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { build, preview } from 'vite';
 import type { AppServer } from '../../helpers/server';
 
-export async function startCouplingServer(): Promise<AppServer> {
-  const root = fileURLToPath(new URL('.', import.meta.url));
-  const outDir = await mkdtemp(join(tmpdir(), 'fluid-fabric-s4-'));
+export async function startCouplingServer(folder = new URL('.', import.meta.url)): Promise<AppServer> {
+  const root = fileURLToPath(folder);
+  const outDir = await mkdtemp(join(tmpdir(), 'fluid-fabric-coupling-'));
   const shared = { root, configFile: false, logLevel: 'warn' } as const;
   await build({
     ...shared,

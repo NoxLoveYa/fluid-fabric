@@ -7,7 +7,7 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | Buffer | Element | Count | Content |
 |---|---|---|---|
 | `particlePosition` | `vec4f` | N | position, mass share (0 is dead) |
-| `particleFlags` | `u32` | N, by slot | fluid index 2 (bits 0-1), side 2 (2-3), contact and alive flags (4-12), sags from a tether (13), generation 8 (16-23), neighbour count (24-31) |
+| `particleFlags` | `u32` | N, by slot | fluid index 2 (bits 0-1), side 2 (2-3), contact and alive flags (4-14; 12 speck; 13 fast hit and 14 soaking through, both set by contact and cleared by the maps; 15 sags from a tether), generation 8 (16-23), neighbour count (24-31) |
 | `particlePredicted` | `vec4f` | N | in cell order: predicted position and a copy of the flags |
 | `particleVelocity` | `vec4f` | N | velocity |
 | `particleLambda` | `f32` | N | density multiplier, in cell order |
@@ -20,16 +20,18 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `particleAxis` | `vec4f` | N, by slot | ellipsoid axis and stretch for drawing |
 | `particleCellStart` | `u32` | 131,072 | counting sort table: the end of each cell |
 | `particleDelta` | `atomic<i32>` | 4 N | fixed-point position correction; springs add to both ends |
-| `fabricPosition`, `fabricPrevious` | `vec4f` | V each | position, inverse mass; previous position, wet mass |
+| `fabricPosition`, `fabricPrevious` | `vec4f` | V each | position, inverse mass; previous position, share of weight added by wetness |
 | `fabricAnchor` | `vec4f` | V | place on the object, anchor stiffness |
 | `fabricRest` | `f32` | 6 V | rest lengths of the six constraints |
 | `fabricState` | `u32` | V | bits 0–5 edges, bit 6 cell, bits 8–15 damage, bits 16–23 curl |
 | `fabricImpulse` | `atomic<i32>` | 4 V | fixed-point displacement from the fluid, and the steps for which the vertex still counts as loaded |
 | `fabricCellStart`, `fabricSorted` | `u32` | 131,072 and V | vertex hash |
-| `tearSnapshot` | `u32` | 8 V | undo ring |
+| `tearSnapshot` | `u32` | 9 V | undo ring of eight steps, and the stroke in progress |
 | `looseThread` | `vec4f` | 2 × 8 per thread | position and previous position |
+| `maps.records`, `maps.deposits` | 32 bytes | N each | what each particle gives the maps in a tick (`maps/records.wgsl`) |
+| `objectFilm.voxels` | `atomic<u32>` | SDF resolution³ | film on the object: fluid (bits 0-1), amount in 1/1024 (from bit 2) |
 
-On High, the particle buffers take about 34 MB, more than half of it the neighbour lists, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB. Rules for all kernels:
+On High, the particle buffers take about 34 MB, more than half of it the neighbour lists, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB; the voxel buffer of the object film adds 8 MB and the two record buffers of the maps 4 MB. Rules for all kernels:
 
 - At most eight storage buffers per shader stage, which is the default device limit.
 - No `shader-f16` and no subgroups, so that there is one code path.

@@ -35,17 +35,25 @@ export class PassTimer {
 
   /** Begins a compute pass whose time counts for `label`. */
   pass(encoder: GPUCommandEncoder, label: string): GPUComputePassEncoder {
+    const timestampWrites = this.stamps(label);
+    return encoder.beginComputePass({ label, ...(timestampWrites && { timestampWrites }) });
+  }
+
+  /** The same for a render pass. */
+  renderPass(encoder: GPUCommandEncoder, label: string, descriptor: GPURenderPassDescriptor): GPURenderPassEncoder {
+    const timestampWrites = this.stamps(label);
+    return encoder.beginRenderPass({ ...descriptor, label, ...(timestampWrites && { timestampWrites }) });
+  }
+
+  private stamps(label: string) {
     if (!this.current) {
       const staging = this.free.pop();
       if (staging) this.current = { staging, labels: [] };
     }
     const frame = this.current;
-    if (!frame || !this.queries || frame.labels.length === MAX_PASSES) return encoder.beginComputePass({ label });
+    if (!frame || !this.queries || frame.labels.length === MAX_PASSES) return null;
     const index = frame.labels.push(label) - 1;
-    return encoder.beginComputePass({
-      label,
-      timestampWrites: { querySet: this.queries, beginningOfPassWriteIndex: index * 2, endOfPassWriteIndex: index * 2 + 1 },
-    });
+    return { querySet: this.queries, beginningOfPassWriteIndex: index * 2, endOfPassWriteIndex: index * 2 + 1 };
   }
 
   /** Ends the frame in `encoder`. Call the result after the submit; it resolves to null for an untimed frame. */

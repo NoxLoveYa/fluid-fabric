@@ -61,7 +61,8 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
   var x = position[v].xyz;
   let home = anchor[v];
   let old = previous[v];
-  var shift = (x - old.xyz) * params.push.w + params.push.xyz;
+  // Wet fabric is pulled down harder: old.w is the added share of weight (coupling/maps/weight.wgsl).
+  var shift = (x - old.xyz) * params.push.w + params.push.xyz * (1.0 + old.w);
   // The sum is a displacement over one substep; the first inner step takes it, spread as a velocity.
   let pushed = vec3i(
     atomicExchange(&impulse[4u * v], 0), atomicExchange(&impulse[4u * v + 1u], 0),
