@@ -46,6 +46,9 @@ function drawn(scene: Scene, vertices: readonly number[]): number[] {
   const out = {
     ...scene.world.fluid.output.arrays,
     position: vectors(), normal: vectors(), tangent: vectors(), strain: vectors(), cellMap: new Uint8Array(columns * cellRows * 4),
+    // Nothing is poured, so no map is written.
+    stainMap: new Uint16Array(), filmMap: new Uint16Array(), moistureMap: new Uint16Array(),
+    objectFilm: new Uint8Array(),
   };
   scene.world.write(out);
   return vertices.filter((v) => v < count).map((v) => out.cellMap[v * 4]!);

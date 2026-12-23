@@ -144,7 +144,7 @@ WebGL2 has no compute shaders. `WebGPURenderer` runs the same TSL materials ther
 
 The fabric takes one pass per tick on the `lite` grid. One set of output arrays goes back and forth as transferable buffers; `step` never waits, and ticks are dropped while the worker is busy. Solver constants come from `packParams`, and tear character from `tearing/character.ts`. The shader rules are ported by hand and must be changed in both places. On closed tubes the solver lengthens and softens some constraint families, or the coarse grid bridges bends.
 
-The fluid has 4,096 particles at a spacing of 0.03, one substep, one density iteration and a kernel radius of 2 spacings (GPU: 2.2). It follows the rules of the GPU, except that a fine weave lets a whole particle seep through.
+The fluid has 4,096 particles at a spacing of 0.03, one substep, one density iteration and a kernel radius of 2 spacings (GPU: 2.2). It follows the rules of the GPU.
 
 Ripping follows the order and state bits of the GPU, without loose threads. On this grid a nylon ladder keeps a rung every other row (GPU: every third) and starts with a hole one row long. On open sleeves the anchors carry the own weight of the cloth; tilt, fluid weight and free pieces still act. `S7_SOAK=1` runs the long random-pull test; run it after changing the solver or tearing.
 

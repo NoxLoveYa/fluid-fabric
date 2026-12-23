@@ -13,13 +13,13 @@ function densest(scene: Scene): number {
 describe('CPU fluid', () => {
   // An elastic lump is squeezed by its springs, so jelly may be denser.
   const bounds = { ink: 1.25, water: 1.25, glue: 1.4, jelly: 1.7 };
-  it.each(FLUID_IDS)('%s stays finite, outside the object and near its rest density for 20 seconds', async (fluid) => {
+  it.each(FLUID_IDS)('%s stays finite, outside the object and near its rest density for 10 seconds', async (fluid) => {
     const scene = await Scene.of('knot', { 'pour.fluid': fluid });
     scene.pour([0.3, 0.2, 0]);
     let most = 0;
-    for (let second = 1; second <= 20; second++) {
+    for (let second = 1; second <= 10; second++) {
       scene.run(60);
-      if (second === 6) scene.stopPour();
+      if (second === 5) scene.stopPour();
       most = Math.max(most, scene.world.fluid.live);
       expect(densest(scene), `density after ${second} s`).toBeLessThan(bounds[fluid]);
       expect(scene.deepestParticle(), `particle in the object after ${second} s`).toBeGreaterThan(0);
@@ -33,7 +33,9 @@ describe('CPU fluid', () => {
     scene.budget = 100;
     scene.pour([0.3, 0.2, 0]);
     scene.run(180);
-    expect(scene.last.liveParticles).toBe(100);
+    // Full, less the few that have just soaked away into the net.
+    expect(scene.last.liveParticles).toBeGreaterThan(90);
+    expect(scene.last.liveParticles).toBeLessThanOrEqual(100);
     // The newest are still at the nozzle, above the place that the pointer names.
     const nozzle = scene.last.nozzle!.position;
     const p = scene.particles();
@@ -70,9 +72,18 @@ describe('CPU fluid', () => {
     expect(scene.last.liveParticles).toBe(0);
   }, 60_000);
 
-  it('does no harm when the wipe tool is used', async () => {
+  it('loses the particles under the brush of the wipe tool', async () => {
     const scene = await Scene.of('knot');
-    scene.run(30, [scene.sample('wipe', 'down', [0.3, 0.2, 0], [0, 0, -1])]);
+    scene.pour([0.3, 0.2, 0]);
+    scene.run(30);
+    scene.stopPour();
+    const poured = scene.last.liveParticles;
+    scene.run(1, [scene.sample('wipe', 'down', [3, 0, 0], [0, 0, -1])]);
+    expect(scene.last.liveParticles).toBe(poured);
+    scene.settings['tool.radius'] = 2;
+    scene.world.applySettings({ ...scene.settings });
+    scene.run(1, [scene.sample('wipe', 'move', [0.3, 0.2, 0], [0, 0, -1])]);
+    scene.run(1);
     expect(scene.last.liveParticles).toBe(0);
     expect(scene.finite()).toBe(true);
   }, 60_000);

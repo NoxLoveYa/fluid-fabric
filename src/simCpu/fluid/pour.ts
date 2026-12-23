@@ -2,7 +2,9 @@
 
 import { FLUID_IDS, type Settings } from '../../contracts/settings';
 import type { PointerSample, Vec3 } from '../../contracts/simulation';
-import type { DistanceField } from '../../geometry/distanceField';
+import { HALF_EXTENT, type DistanceField } from '../../geometry/distanceField';
+import { raycastField } from '../../sim/fabric/pointerHit';
+import type { Wipe } from '../../sim/fluid/params';
 import type { Stream } from '../../sim/fluid/emission';
 import { PourAim } from '../../sim/fluid/nozzle';
 import { FluidPointers } from '../../sim/fluid/pointers';
@@ -18,6 +20,15 @@ export class PourPointer {
   clear(): void {
     this.pointers.clear();
     this.aim.reset();
+  }
+
+  /** The brush of a held wipe pointer: along its ray up to just behind the object, or through the whole scene. */
+  brush(field: DistanceField, radius: number): Wipe | null {
+    const sample = this.pointers.of('wipe');
+    if (!sample) return null;
+    const { origin, direction } = sample;
+    const hit = raycastField(field, origin, direction);
+    return { origin, direction, radius, reach: (hit ?? Math.hypot(...origin) + HALF_EXTENT) + radius };
   }
 
   stream(

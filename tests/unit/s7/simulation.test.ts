@@ -56,7 +56,7 @@ describe('CPU simulation', () => {
     expect([simulation.kind, tier, generation]).toEqual(['cpu', 'lite', 1]);
     expect(fabric.position.array.length).toBe(fabric.vertexCount * 4);
     expect(fabric.position.array.some((x) => x !== 0)).toBe(true);
-    expect([...simulation.capabilities.tools].sort()).toEqual(['blow', 'cut', 'grab', 'poke', 'pour']);
+    expect([...simulation.capabilities.tools].sort()).toEqual(['blow', 'cut', 'grab', 'poke', 'pour', 'wipe']);
     const changed: SimOutputs[] = [];
     simulation.on('outputsChanged', (outputs) => changed.push(outputs));
     await simulation.loadObject(await meshOf('sphere'));

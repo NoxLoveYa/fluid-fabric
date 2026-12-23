@@ -33,6 +33,7 @@ Updated 2026-12-23. Work is in progress.
   balloon dog poke out of the net; the nylon ladder is coarser than on High; a latex rip varies with the frame rate (31, 21 and
   30 cells).
 - S8a: a rip starts and runs on the side that faces the camera and leaves a clear hole, and ink stays on a net that is flung about. Known: a cut gapes about the same on tight and loose fabric; a fast net drag can still vary 1.4 times between frame rates; jelly sheds beads through the net and drops off it; water is hard to see.
+- S7d: stain, moisture and film maps, wet weight, the film on the object and Wipe on the CPU. Known: a tick with a full pour takes 6.95 to 9.45 ms on a machine at 91 to 94% load (limit 6; the version before the maps took 7.5 to 8.35); a wipe hardly shows on dark knit.
 
 ## Running
 
@@ -41,7 +42,7 @@ Updated 2026-12-23. Work is in progress.
 | S8b: jelly lumps, budgets, tiers, soak, on the GPU | `C:\bs\bs-projects\wt\ff-ui` | `s8b-tiers` |
 | F10: last faults of threads, glue strands, specks and blur | `C:\bs\bs-projects\wt\ff-render` | `f10-last-faults` |
 | S7e: the net on the balloon dog, on the CPU | `C:\bs\bs-projects\wt\ff-p1` | `s7e-cpu-finish` |
-| S7d: CPU maps, object film and Wipe | `C:\bs\bs-projects\wt\ff-sim` | `s7d-cpu-maps` |
+| S7g: speed of the CPU fluid, wipe, water and jelly | `C:\bs\bs-projects\wt\ff-sim` | `s7g-cpu-speed` |
 
 After these: S7f (S8a rules on the CPU), F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
 

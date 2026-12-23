@@ -8,6 +8,7 @@ import type { PointerSample, Vec3 } from '../../contracts/simulation';
 import { contactRadius } from '../../sim/coupling/params';
 import { HALF_EXTENT, type DistanceField } from '../../geometry/distanceField';
 import type { Stream } from '../../sim/fluid/emission';
+import type { Wipe } from '../../sim/fluid/params';
 import { fluidNumbers, type FluidNumbers } from '../../sim/fluid/fluidParams';
 import { ObjectContact } from '../coupling/object';
 import { Density } from './density';
@@ -117,6 +118,26 @@ export class CpuFluid {
 
   handle(samples: readonly PointerSample[]): void {
     this.pointer.handle(samples);
+  }
+
+  /** The brush of a held wipe pointer. */
+  brush(radius: number): Wipe | null {
+    return this.pointer.brush(this.field, radius);
+  }
+
+  /** Removes the particles under the brush. */
+  erase({ origin, direction, radius, reach }: Wipe): void {
+    const { position, mass, flags } = this.particles;
+    const [dx, dy, dz] = direction;
+    for (let s = 0; s < this.emitter.ring.used; s++) {
+      if (!(mass[s]! > 0)) continue;
+      const x = position[s * 3]! - origin[0], y = position[s * 3 + 1]! - origin[1], z = position[s * 3 + 2]! - origin[2];
+      const along = Math.min(reach, Math.max(0, x * dx + y * dy + z * dz));
+      const a = x - dx * along, b = y - dy * along, c = z - dz * along;
+      if (a * a + b * b + c * c >= radius * radius) continue;
+      mass[s] = 0;
+      flags[s] = flags[s]! & ~ALIVE;
+    }
   }
 
   /** The most particles that may live; new ones replace the oldest. */
