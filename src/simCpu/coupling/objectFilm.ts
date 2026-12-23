@@ -19,6 +19,70 @@ const LEAVES = 40;
 const SLICES = 32;
 /** Each tick traces one in this many particles, with as many times the amount. */
 const TRACE_EVERY = 2;
+/** Two sizes of patch: how far across one is, and how strongly it shifts a spot, in world units. */
+const PATCH = [0.13, 0.15] as const;
+const GRAIN = [0.08, 0.06] as const;
+/** No spot is shifted farther than this, so that the trace stays by its stream. */
+const FARTHEST = 0.15;
+
+/** Points of a noise lattice on a side: more than the cells of the finer noise across the cube. */
+const LATTICE = 48;
+const lattices = new Map<number, Int8Array>();
+
+/** The three numbers of the GPU noise at every point of a lattice. Hashing them for each particle costs far more. */
+function lattice(salt: number): Int8Array {
+  let table = lattices.get(salt);
+  if (table) return table;
+  table = new Int8Array(LATTICE ** 3 * 3);
+  for (let n = 0; n < LATTICE ** 3; n++) {
+    const seed = Math.imul(n % LATTICE, 73856093) ^ Math.imul(Math.floor(n / LATTICE) % LATTICE, 19349663)
+      ^ Math.imul(Math.floor(n / LATTICE ** 2), 83492791) ^ salt;
+    const bits = Math.round(random(seed >>> 0) * 4294967295);
+    // The low three bytes, as unpack4x8snorm reads them.
+    for (let axis = 0; axis < 3; axis++) table[n * 3 + axis] = Math.max((bits << (24 - 8 * axis)) >> 24, -127);
+  }
+  lattices.set(salt, table);
+  return table;
+}
+
+/** Adds `reach` times smooth noise in space, three numbers from -1 to 1, with one cell for each whole step of x, y, z. */
+export function addNoise(x: number, y: number, z: number, salt: number, reach: number, out: Float64Array): void {
+  const table = lattice(salt);
+  const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z);
+  const s = x - i, t = y - j, r = z - k;
+  const fx = s * s * (3 - 2 * s), fy = t * t * (3 - 2 * t), fz = r * r * (3 - 2 * r);
+  const first = ((k * LATTICE + j) * LATTICE + i) * 3;
+  const unit = reach / 127;
+  for (let c = 0; c < 8; c++) {
+    const at = first + ((c >> 2) * LATTICE * LATTICE + ((c >> 1) & 1) * LATTICE + (c & 1)) * 3;
+    const weight = unit * (c & 1 ? fx : 1 - fx) * (c & 2 ? fy : 1 - fy) * (c & 4 ? fz : 1 - fz);
+    out[0]! += weight * table[at]!;
+    out[1]! += weight * table[at + 1]!;
+    out[2]! += weight * table[at + 2]!;
+  }
+}
+
+/**
+ * Where a particle over the surface point (x, y, z), with the gradient (gx, gy, gz), leaves its trace: a little off it,
+ * by noise that is fixed on the object, so that the trace does not end on a straight line. Into `out`. The CPU port of
+ * `unevenSpot` in src/sim/coupling/objectFilm.wgsl, with the same patches but without its second projection: a voxel
+ * here is wider than the step leaves the surface by.
+ */
+export function unevenSpot(
+  x: number, y: number, z: number, gx: number, gy: number, gz: number, out: Float64Array,
+): void {
+  const fromX = x + HALF_EXTENT, fromY = y + HALF_EXTENT, fromZ = z + HALF_EXTENT;
+  out[0] = out[1] = out[2] = 0;
+  addNoise(fromX / PATCH[0], fromY / PATCH[0], fromZ / PATCH[0], 71, PATCH[1], out);
+  addNoise(fromX / GRAIN[0], fromY / GRAIN[0], fromZ / GRAIN[0], 73, GRAIN[1], out);
+  // Sideways along the surface only.
+  const along = (out[0]! * gx + out[1]! * gy + out[2]! * gz) / Math.max(gx * gx + gy * gy + gz * gz, 1e-12);
+  const dx = out[0]! - gx * along, dy = out[1]! - gy * along, dz = out[2]! - gz * along;
+  const far = Math.min(1, FARTHEST / Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz), 1e-6));
+  out[0] = x + dx * far;
+  out[1] = y + dy * far;
+  out[2] = z + dz * far;
+}
 
 export class ObjectFilm {
   /** RGBA8: premultiplied linear colour, amount. */
@@ -103,6 +167,10 @@ export class ObjectFilm {
       px -= gx * back;
       py -= gy * back;
       pz -= gz * back;
+      unevenSpot(px, py, pz, gx, gy, gz, sample);
+      px = sample[0]!;
+      py = sample[1]!;
+      pz = sample[2]!;
       const scale = size / (2 * HALF_EXTENT);
       const ax = (px + HALF_EXTENT) * scale - 0.5, ay = (py + HALF_EXTENT) * scale - 0.5;
       const az = (pz + HALF_EXTENT) * scale - 0.5;
