@@ -7,6 +7,7 @@ Updated 2026-12-23. Work is in progress.
 - Plan: [ARCHITECTURE.md](ARCHITECTURE.md), [CONTRACTS.md](CONTRACTS.md), [WORKPLAN.md](WORKPLAN.md).
 - P1: fabric, fluid and contact. Values are in `proto/results.json`. The G7 limit on fluid removed at the sides was lowered from 5% to 3% after the last run on `main`, which measured 1.7% and 1.8%.
 - C0: contracts, stub simulation and shell. `npm run dev`, then open `/?sim=stub`.
+- F5: tools, settings panel, input, shortcuts and screen states.
 
 ## Running
 
@@ -15,7 +16,7 @@ Updated 2026-12-23. Work is in progress.
 | P2 | `C:\bs\bs-projects\wt\ff-p1` | `p2-springs` |
 | S1 | `C:\bs\bs-projects\wt\ff-sim` | `s1-geometry` |
 | F1 | `C:\bs\bs-projects\wt\ff-render` | `f1-stage` |
-| F5 | `C:\bs\bs-projects\wt\ff-ui` | `f5-tools` |
+| F6 | `C:\bs\bs-projects\wt\ff-ui` | `f6-library` |
 
 S1, F1 and F5 started before the gate decision because none of them depends on the fluid method. S2 and later simulation parts, and F3, wait for P2.
 
