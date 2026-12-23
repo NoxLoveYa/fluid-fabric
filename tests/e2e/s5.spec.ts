@@ -207,6 +207,34 @@ test.describe('stains', () => {
     expect(result.reset).toEqual({ film: 0, pigment: 0, colour: 0, water: 0 });
   });
 
+  test('keeps most of a particle in a fine weave that it soaks through', async ({ page }) => {
+    test.setTimeout(180_000);
+    const noErrors = await open(page);
+    const result = await page.evaluate(async ([x, y]) => {
+      const s = window.s5!;
+      await s.load('knot');
+      await s.restart();
+      // No particle passes the openings of lace, so one that has crossed it has soaked through.
+      s.fabric('lace');
+      await s.frames(30);
+      await s.pour(x, y, 400);
+      await s.frames(180);
+      const now = await s.living();
+      let through = 0;
+      let heaviest = 0;
+      for (let i = 0; i < now.count; i++) {
+        if (!(now.flags[i]! & 256)) continue;
+        through++;
+        heaviest = Math.max(heaviest, now.position[4 * i + 3]!);
+      }
+      return { through, heaviest };
+    }, ON_KNOT);
+    await record('seeping', result);
+    await noErrors();
+    expect(result.through, 'particles that came out on the other side').toBeGreaterThan(5);
+    expect(result.heaviest, 'the share of its mass that one takes through').toBeLessThanOrEqual(0.25);
+  });
+
   test('weighs wet fabric down, which comes home when the stains are reset', async ({ page }) => {
     test.setTimeout(180_000);
     const noErrors = await open(page);
