@@ -1,0 +1,117 @@
+// The user's own files. They are checked and decoded here, kept in this browser, and never sent anywhere.
+
+import { ObjectLoadError, UPLOAD_MAX_BYTES, type ObjectLoadErrorCode } from '../contracts/geometry';
+import type { AssetSlot } from '../contracts/persistence';
+
+export type ImageSlot = Exclude<AssetSlot, 'objectModel'>;
+export const SLOTS: readonly AssetSlot[] = ['objectModel', 'backgroundImage', 'objectDecal', 'fabricDecal'];
+/** A photo from a phone has up to 12,000 pixels on a side, and more than this shows no difference on the screen. */
+const IMAGE_SIDE = 4096;
+const IMAGE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/gif'];
+export const ACCEPT: Readonly<Record<'model' | 'image', string>> = { model: '.glb,.obj', image: IMAGE_TYPES.join() };
+
+/** A file that cannot be used. The message is for the user. */
+export class FileProblem extends Error {}
+
+export function kindOf({ name, type }: Pick<File, 'name' | 'type'>): 'model' | 'image' | null {
+  if (/\.(glb|obj)$/i.test(name)) return 'model';
+  return IMAGE_TYPES.includes(type) ? 'image' : null;
+}
+
+/** Turns down what cannot fit the place, before anything is read. */
+export function checkFile(slot: AssetSlot, file: Pick<File, 'name' | 'type' | 'size'>): void {
+  const wanted = slot === 'objectModel' ? 'model' : 'image';
+  if (kindOf(file) !== wanted) {
+    throw new FileProblem(wanted === 'model'
+      ? 'This is not a model the app can read. Use a GLB or OBJ file.'
+      : 'This is not a picture the app can read. Use PNG, JPEG, WebP, AVIF or GIF.');
+  }
+  if (file.size === 0) throw new FileProblem('This file is empty.');
+  if (file.size > UPLOAD_MAX_BYTES) {
+    throw new FileProblem(`This file has ${Math.ceil(file.size / 2 ** 20)} MB. The limit is ${UPLOAD_MAX_BYTES / 2 ** 20} MB.`);
+  }
+}
+
+const MODEL_PROBLEMS: Readonly<Record<ObjectLoadErrorCode, string>> = {
+  // Another type of file never gets as far as the loader, so this is about what is inside.
+  'unsupported-format': 'This model is compressed, and the app cannot unpack it. Export it again without Draco or Meshopt.',
+  'too-large': `This model is too large. The limit is ${UPLOAD_MAX_BYTES / 2 ** 20} MB.`,
+  'too-many-triangles': 'This model has too many triangles. The limit is 500,000, so simplify it first.',
+  empty: 'This file holds no surface that the fabric could cover.',
+  'parse-failed': 'This model could not be read. Export it again as one GLB file with everything inside, because files that it points to are not loaded.',
+};
+export function describeFileProblem(error: unknown): string {
+  if (error instanceof ObjectLoadError) return MODEL_PROBLEMS[error.code];
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function readImage(file: Blob): Promise<ImageBitmap> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new FileProblem('This picture is damaged, or too large to open.');
+  }
+  const scale = IMAGE_SIDE / Math.max(bitmap.width, bitmap.height);
+  if (scale >= 1) return bitmap;
+  const smaller = await createImageBitmap(bitmap, {
+    resizeWidth: Math.max(1, Math.round(bitmap.width * scale)), resizeHeight: Math.max(1, Math.round(bitmap.height * scale)), resizeQuality: 'high',
+  });
+  bitmap.close();
+  return smaller;
+}
+
+// ---------- the store ----------
+
+/** One file for each place, in memory, and in IndexedDB for the next visit where the browser allows it. */
+export class AssetFiles {
+  private readonly files = new Map<AssetSlot, File>();
+  private database: Promise<IDBDatabase> | null = null;
+
+  get(slot: AssetSlot): File | undefined {
+    return this.files.get(slot);
+  }
+
+  /** Brings back the files of the last visit. Without storage there are none. */
+  async restore(): Promise<void> {
+    try {
+      const found = await Promise.all(SLOTS.map((slot) => this.request<unknown>('readonly', (store) => store.get(slot))));
+      // A file that was chosen in the meantime is newer.
+      found.forEach((file, i) => file instanceof File && !this.files.has(SLOTS[i]!) && this.files.set(SLOTS[i]!, file));
+    } catch {
+      // Private windows and strict settings block the storage. The app works without it.
+    }
+  }
+
+  /** False when the file will be gone after a reload. */
+  async put(slot: AssetSlot, file: File): Promise<boolean> {
+    this.files.set(slot, file);
+    try {
+      await this.request('readwrite', (store) => store.put(file, slot));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async remove(slot: AssetSlot): Promise<void> {
+    this.files.delete(slot);
+    await this.request('readwrite', (store) => store.delete(slot)).catch(() => {});
+  }
+
+  private async request<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    this.database ??= new Promise((resolve, reject) => {
+      const opening = indexedDB.open('fluid-fabric', 1);
+      opening.onupgradeneeded = () => opening.result.createObjectStore('assets');
+      opening.onsuccess = () => resolve(opening.result);
+      opening.onerror = () => reject(opening.error);
+    });
+    const transaction = (await this.database).transaction('assets', mode);
+    const request = run(transaction.objectStore('assets'));
+    return new Promise((resolve, reject) => {
+      // The disk can be full at the very end, so a write counts only when its transaction is complete.
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onerror = transaction.onabort = () => reject(transaction.error);
+    });
+  }
+}

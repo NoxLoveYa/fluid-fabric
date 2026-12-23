@@ -112,6 +112,7 @@ function followScene(store: SettingsStore, onChange: () => void): void {
     const light = mode === 'solid' ? brightness(a) : (brightness(a) + brightness(b)) / 2;
     // Between the two limits the interface stays as it is, so that it does not flicker while a colour is dragged.
     const { dataset } = document.documentElement;
+    dataset.background = mode;
     const next = light > 0.22 ? 'light' : light < 0.16 ? 'dark' : dataset.scene;
     if (next === dataset.scene) return;
     dataset.scene = next;

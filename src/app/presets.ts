@@ -1,0 +1,130 @@
+// Eight finished looks. Each has a colour story of its own, and colours all four fluids, so that switching the fluid
+// stays inside the story. Colours are always written out, also where they equal a default, so that a changed default
+// cannot repaint a preset.
+
+import type { Preset } from '../contracts/persistence';
+import { FABRIC_TYPE_PATCH, FLUID_IDS, type FluidId, type HexColor, type SettingsPatch } from '../contracts/settings';
+
+type Colours = Readonly<Record<FluidId, HexColor>>;
+const fluids = (pour: FluidId, colours: Colours): SettingsPatch => ({
+  'pour.fluid': pour,
+  ...Object.fromEntries(FLUID_IDS.map((id) => [`fluid.${id}.color`, colours[id]])),
+});
+const background = (mode: 'solid' | 'gradient' | 'grid', a: HexColor, b: HexColor): SettingsPatch =>
+  ({ 'background.mode': mode, 'background.colorA': a, 'background.colorB': b });
+
+export const PRESETS: readonly Preset[] = [
+  {
+    // Orange wall, white porcelain, black net, and one deep blue that owns the picture.
+    id: 'late-ultramarine', name: 'Late Ultramarine',
+    patch: {
+      ...FABRIC_TYPE_PATCH.fishnet,
+      ...fluids('ink', { ink: '#1b2fd8', water: '#d3e4ff', glue: '#fff3dc', jelly: '#2f6bff' }),
+      'fluid.ink.gloss': 1, 'fluid.ink.transparency': 0.2, 'fluid.ink.stainStrength': 0.92,
+      'fabric.type': 'fishnet', 'fabric.color': '#0c0b10', 'fabric.netSize': 0.09,
+      'object.kind': 'knot', 'object.color': '#f4eee4', 'object.roughness': 0.24, 'object.metalness': 0, 'object.clearcoat': 0.8,
+      ...background('gradient', '#f3a56b', '#dc6f34'),
+      'light.environment': 'studio', 'light.intensity': 1.05, 'light.rotation': 0, 'light.key': 2.3,
+      'post.exposure': 0, 'post.toneMapping': 'neutral', 'post.bloom': 0.12, 'post.grain': 0.05, 'post.vignette': 0.15,
+    },
+  },
+  {
+    // The bottom of a rock pool: ivory lace on a glazed green stone, and water that is almost not there.
+    id: 'tide-pool', name: 'Tide Pool',
+    patch: {
+      ...FABRIC_TYPE_PATCH.lace,
+      ...fluids('water', { ink: '#0b5d8f', water: '#b9f2e4', glue: '#e9f4d8', jelly: '#28c3a6' }),
+      'fluid.water.transparency': 0.92, 'fluid.water.surfaceTension': 0.7, 'pour.radius': 0.026, 'pour.height': 0.6,
+      'fabric.type': 'lace', 'fabric.color': '#f3efdf', 'fabric.sheerness': 0.2,
+      'object.kind': 'sphere', 'object.color': '#0f6f68', 'object.roughness': 0.16, 'object.metalness': 0, 'object.clearcoat': 1,
+      ...background('gradient', '#12454a', '#06252b'),
+      'light.environment': 'softbox', 'light.intensity': 1.1, 'light.rotation': 20, 'light.key': 2.8,
+      'post.exposure': 0.1, 'post.toneMapping': 'neutral', 'post.bloom': 0.3, 'post.grain': 0.04, 'post.vignette': 0.3,
+    },
+  },
+  {
+    // Breakfast: oat wool on a blue glazed vase, yolk that hangs in strings, a pale blue morning.
+    id: 'soft-boiled', name: 'Soft Boiled',
+    patch: {
+      ...FABRIC_TYPE_PATCH.knit,
+      ...fluids('glue', { ink: '#e2571c', water: '#e6f3fb', glue: '#ffae0d', jelly: '#ff8a3c' }),
+      'fluid.glue.viscosity': 0.68, 'fluid.glue.gloss': 0.95, 'fluid.glue.transparency': 0.3, 'pour.radius': 0.034, 'pour.speed': 0.9,
+      'fabric.type': 'knit', 'fabric.color': '#f4ebcd', 'fabric.netSize': 0.06,
+      'object.kind': 'vase', 'object.color': '#3f7fa3', 'object.roughness': 0.3, 'object.metalness': 0, 'object.clearcoat': 0.7,
+      ...background('gradient', '#c3dcea', '#92bbd3'),
+      'light.environment': 'softbox', 'light.intensity': 1.1, 'light.rotation': 330, 'light.key': 2,
+      'post.exposure': 0.05, 'post.toneMapping': 'neutral', 'post.bloom': 0.1, 'post.grain': 0.03, 'post.vignette': 0.1,
+    },
+  },
+  {
+    // A balloon in hot pink rubber, mint paper, and lemon jelly that bounces off.
+    id: 'party-trick', name: 'Party Trick',
+    patch: {
+      ...FABRIC_TYPE_PATCH.latex,
+      ...fluids('jelly', { ink: '#0a8f7a', water: '#e4fff4', glue: '#fff6c9', jelly: '#ffd21a' }),
+      'fluid.jelly.elasticity': 0.95, 'fluid.jelly.transparency': 0.22, 'pour.radius': 0.03,
+      'fabric.type': 'latex', 'fabric.color': '#f52e83', 'fabric.sheen': 1,
+      'object.kind': 'balloonDog', 'object.color': '#ffd0e2', 'object.roughness': 0.3, 'object.metalness': 0, 'object.clearcoat': 0.6,
+      ...background('gradient', '#bdeed6', '#7fd3b4'),
+      'light.environment': 'studio', 'light.intensity': 1.15, 'light.rotation': 40, 'light.key': 2.4,
+      'post.exposure': 0.1, 'post.toneMapping': 'neutral', 'post.bloom': 0.15, 'post.grain': 0.02, 'post.vignette': 0.08,
+    },
+  },
+  {
+    // A bottle-green glaze behind nylon as thin as smoke, an ochre wall in the last sun, and honey that takes its time.
+    id: 'slow-honey', name: 'Slow Honey',
+    patch: {
+      ...FABRIC_TYPE_PATCH.nylon,
+      ...fluids('glue', { ink: '#7a2a06', water: '#ffe6bd', glue: '#ffae1a', jelly: '#c9540a' }),
+      'fluid.glue.viscosity': 0.88, 'fluid.glue.transparency': 0.5, 'fluid.glue.gloss': 1, 'fluid.glue.stringiness': 1,
+      'pour.radius': 0.03, 'pour.speed': 0.7,
+      'fabric.type': 'nylon', 'fabric.color': '#2c4a34', 'fabric.sheerness': 0.8, 'fabric.sheen': 0.7,
+      'object.kind': 'statue', 'object.color': '#2f9a62', 'object.roughness': 0.2, 'object.metalness': 0, 'object.clearcoat': 1,
+      ...background('gradient', '#d6c048', '#8f7a22'),
+      'light.environment': 'sunset', 'light.intensity': 1.3, 'light.rotation': 0, 'light.key': 3.2,
+      'post.exposure': 0.2, 'post.toneMapping': 'neutral', 'post.bloom': 0.35, 'post.grain': 0.08, 'post.vignette': 0.3,
+    },
+  },
+  {
+    // No colour at all: black ink soaks into white nylon, in window light.
+    id: 'inkblot', name: 'Inkblot',
+    patch: {
+      ...FABRIC_TYPE_PATCH.nylon,
+      ...fluids('ink', { ink: '#0d0d10', water: '#eef1f3', glue: '#ffffff', jelly: '#55565c' }),
+      'fluid.ink.viscosity': 0.08, 'fluid.ink.stainStrength': 1, 'fluid.ink.transparency': 0.08, 'fluid.ink.dryingSpeed': 0.35,
+      'fabric.type': 'nylon', 'fabric.color': '#fdfdfb', 'fabric.sheerness': 0.35, 'fabric.sheen': 0.3,
+      'object.kind': 'sphere', 'object.color': '#d9d9d6', 'object.roughness': 0.7, 'object.metalness': 0, 'object.clearcoat': 0,
+      ...background('solid', '#b9bbbc', '#a2a4a6'),
+      'light.environment': 'gallery', 'light.intensity': 1, 'light.rotation': 0, 'light.key': 3,
+      'post.exposure': 0, 'post.toneMapping': 'neutral', 'post.bloom': 0.05, 'post.grain': 0.14, 'post.vignette': 0.15,
+    },
+  },
+  {
+    // A wet street at night: chrome, one orange net, rain.
+    id: 'rain-on-chrome', name: 'Rain on Chrome',
+    patch: {
+      ...FABRIC_TYPE_PATCH.fishnet,
+      ...fluids('water', { ink: '#1a4bff', water: '#dff0ff', glue: '#ffe9dc', jelly: '#ff6a1f' }),
+      'pour.radius': 0.016, 'pour.speed': 2.2, 'pour.height': 0.9,
+      'fabric.type': 'fishnet', 'fabric.color': '#ff5a1c', 'fabric.netSize': 0.12, 'fabric.threadThickness': 0.09, 'fabric.sheen': 0.6,
+      'object.kind': 'knot', 'object.color': '#aeb9c6', 'object.roughness': 0.09, 'object.metalness': 1, 'object.clearcoat': 0.3,
+      ...background('grid', '#1f2a3c', '#4d6388'),
+      'light.environment': 'night', 'light.intensity': 1.8, 'light.rotation': 0, 'light.key': 3.2,
+      'post.exposure': 0.2, 'post.toneMapping': 'neutral', 'post.bloom': 0.4, 'post.grain': 0.08, 'post.vignette': 0.35,
+    },
+  },
+  {
+    // Red on red on red. Only the black lace holds it together.
+    id: 'cherry-cordial', name: 'Cherry Cordial',
+    patch: {
+      ...FABRIC_TYPE_PATCH.lace,
+      ...fluids('jelly', { ink: '#5c0014', water: '#ffd9dc', glue: '#ffe3d6', jelly: '#e3082f' }),
+      'fluid.jelly.transparency': 0.62, 'fluid.jelly.gloss': 1, 'fluid.jelly.elasticity': 0.7, 'pour.radius': 0.032,
+      'fabric.type': 'lace', 'fabric.color': '#16070a', 'fabric.netSize': 0.14, 'fabric.sheerness': 0.1,
+      'object.kind': 'vase', 'object.color': '#f01c38', 'object.roughness': 0.3, 'object.metalness': 0, 'object.clearcoat': 0.7,
+      ...background('gradient', '#c01a33', '#7d0b20'),
+      'light.environment': 'softbox', 'light.intensity': 1.05, 'light.rotation': 0, 'light.key': 2.2,
+      'post.exposure': 0.05, 'post.toneMapping': 'neutral', 'post.bloom': 0.2, 'post.grain': 0.05, 'post.vignette': 0.2,
+    },
+  },
+];
