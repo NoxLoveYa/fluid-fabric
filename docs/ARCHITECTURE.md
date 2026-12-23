@@ -68,7 +68,7 @@ Slots are a ring: a new particle overwrites the oldest slot, so no free list is 
 
 ### Springs
 
-Each particle owns up to eight springs, stored as partner slot, generation and rest length. A spring forms when two particles of the same fluid come close, its rest length drifts toward the current length (plastic flow), and it breaks when it is stretched too far. A rest length is never shorter than the spacing, or springs made in an impact hold a lump of jelly compressed (G7 then read 4.8 to 5.0 % against its 5 %). A spring pushes and pulls with the stiffness from `elasticity`; a stretched one also pulls with a stiffness from `stringiness`, so `stringiness` alone gives longer strings. The method follows [Clavet et al. 2005](https://diglib.eg.org/items/7cad7994-b781-40ce-ad04-0bf61dc94279/full). It gives glue its strings and jelly its bounce.
+Each particle owns up to eight springs, stored as partner slot, generation and rest length. A spring forms when two particles of the same fluid come close and move against each other by less than 0.5 units/s, unless both are in flight (faster than 0.9 units/s, and neither has touched the object or the fabric). Springs made in a falling stream gather it into beads; springs made in the middle of an impact hold a lump compressed. Its rest length drifts toward the current length (plastic flow), and it breaks when it is stretched too far. A rest length is never shorter than the spacing, or springs made in an impact hold a lump of jelly compressed (G7 then read 4.8 to 5.0 % against its 5 %). A spring pushes and pulls with the stiffness from `elasticity`; a stretched one also pulls with a stiffness from `stringiness`, so `stringiness` alone gives longer strings. The method follows [Clavet et al. 2005](https://diglib.eg.org/items/7cad7994-b781-40ce-ad04-0bf61dc94279/full). It gives glue its strings and jelly its bounce.
 
 ### One solver, four fluids
 
@@ -88,7 +88,7 @@ Springs are skipped when both `stringiness` and `elasticity` are below 0.05, so 
 
 A thin fluid that hits hard throws off specks. A string is drawn for a spring of at least 1.6 spacings in a thin place (one end has 10 neighbours or fewer) whose ends are not both on a surface.
 
-The nozzle sits over the nearest stretch of the pointer ray from which the fall is about `pour.height`; a ray that meets the object pours from just in front of it.
+A ray that meets the object starts the stream about `pour.height` above the pointed place, on an arc that lands there: straight down where that is free, else from the camera's side or another, then faster or from lower, the first arc that the CPU distance field says is free (`nozzle.ts`). Where no arc is free the stream leaves from just in front of the place, along the ray. A held nozzle moves with the pointed place and glides from one arc to another. Beside the object, the nozzle sits over the nearest stretch of the ray from which the fall is about `pour.height`.
 
 ### Film and stain maps
 
@@ -177,7 +177,7 @@ The composite draws the farther layer first. Fluid refracts whatever is behind i
 ### Fluid
 
 - **Shape.** Every particle is an ellipsoid with one long or short axis. The axis comes from the spread of its neighbours, a cheap form of [Yu and Turk](https://dl.acm.org/citation.cfm?id=2421641): a rod inside a rope, a flat disc on the fabric.
-- **No beads.** Four measures work together. The nozzle emits a packed cross-section along the whole path since the last substep, so there are no gaps. Ellipsoids overlap along the rope. Stretched springs are drawn as capsules (`strings`). The [narrow-range filter](https://ttnghia.github.io/posts/narrow-range-filter/) then smooths the depth without joining separate strands.
+- **No beads.** Four measures work together. The nozzle emits a packed cross-section along the whole path since the last substep, so there are no gaps. Each particle of it is born at its own distance ahead, with the speed gravity has given it there, so the stretching stream stays an even thread instead of rings. Ellipsoids overlap along the rope. Stretched springs are drawn as capsules (`strings`). The [narrow-range filter](https://ttnghia.github.io/posts/narrow-range-filter/) then smooths the depth without joining separate strands.
 - **Shading.** Normals come from the filtered depth. The colour uses Beer–Lambert absorption over the thickness, a refracted look-up into the background, Fresnel reflection of the environment, and a sharp highlight from the key light.
 
 Marching cubes was rejected. A grid that is fine enough for a rope 0.02 units thick would be far too large for the whole scene.
@@ -265,7 +265,7 @@ WebGL2 has no compute shaders. `WebGPURenderer` runs the same TSL materials ther
 | G2 No leaks | On closed latex, at most 0.1% of 20,000 particles are inside after 10 s of pouring while a point is dragged at 3 units/s. | Clamp the speed to 0.8 spacings and add a substep. |
 | G3 Net | With net size 0.085, 30% to 90% of the fluid reaches the object. With 0.01, less than 1% passes as particles. | Tune the pass radius; then test the clearance at three points instead of one. |
 | G4 Two-way | 5,000 particles of ink resting on a stretched span move it down by 0.02 to 0.2 units, and it returns to within 0.005 after a fluid reset. | Average the impulses over the ring of neighbouring vertices. |
-| G5 Rope | Over the middle 60% of a 0.45 unit fall (in the app: of the fall from the nozzle to the top of the pile), the width on screen varies by at most 15% (standard deviation divided by mean) for ink and glue, and the rope has no gap in 60 consecutive frames. | Draw the falling part as a swept tube through the emitted particles. |
+| G5 Rope | Over the middle 60% of a 0.45 unit fall (in the app: of the fall from the nozzle to the top of the pile), the width on screen of ink, glue and jelly varies by at most 15% (standard deviation divided by mean) and by at most 5% about its straight taper, the rope thins, and it has no gap in 60 consecutive frames. | Draw the falling part as a swept tube through the emitted particles. |
 | G6 Range | A jelly ball keeps at least 70% of its height after 2 s on a flat patch, and a water ball keeps at most 15%. A glue string reaches at least 0.3 units before it breaks. | Raise the spring count from 8 to 12. |
 | G7 Stable | In 60 s of scripted pouring and dragging there is no NaN, at most 3% of the emitted particles are removed at the sides of the scene, and the mean compression is at most 5%. | Limit the speed that contact and density corrections add. Adding a substep makes it worse, because the speed clamp is per substep (measured in P1). |
 
