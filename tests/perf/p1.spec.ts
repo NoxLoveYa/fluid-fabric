@@ -339,7 +339,7 @@ for (const kind of ['fishnet', 'latex'] as const) {
     expect(notFinite).toBe(0);
     expect(outside).toBe(0);
     // Not a gate limit: the scripted drags throw about 2%, and an unstable run would throw far more.
-    expect(thrownOut, 'drops thrown out of the scene').toBeLessThanOrEqual(0.05 * emitted);
+    expect(thrownOut, 'drops thrown out of the scene').toBeLessThanOrEqual(0.03 * emitted);
     expect(fabricFarthest).toBeLessThanOrEqual(SCENE_BOUNDS.side);
     // The stricter reading of the gate: no sampled second is above the limit.
     expect(result.worstCompression).toBeLessThanOrEqual(0.05);

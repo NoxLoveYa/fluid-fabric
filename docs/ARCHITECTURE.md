@@ -124,7 +124,7 @@ The rest lengths are the wrapped lengths divided by 1.15, so the fabric is under
 
 ### Holding on, pulling and tearing
 
-Hems are fixed. Every other vertex has a weak spring to its place on the object, which weakens with damage. This keeps the fabric from drifting, lets it snap back, and lets torn flaps hang.
+Hems are fixed. All remaining vertices have a weak spring to its place on the object, which weakens with damage. This keeps the fabric from drifting, lets it snap back, and lets torn flaps hang.
 
 Tearing never splits vertices. Each vertex stores one word with six edge bits, one cell bit and a damage value.
 
@@ -261,7 +261,7 @@ WebGL2 has no compute shaders. `WebGPURenderer` runs the same TSL materials ther
 | G4 Two-way | 5,000 particles of ink resting on a stretched span move it down by 0.02 to 0.2 units, and it returns to within 0.005 after a fluid reset. | Average the impulses over the ring of neighbouring vertices. |
 | G5 Rope | Over the middle 60% of a 0.45 unit fall, the width on screen varies by at most 15% (standard deviation divided by mean) for ink and glue, and the rope has no gap in 60 consecutive frames. | Draw the falling part as a swept tube through the emitted particles. |
 | G6 Range | A jelly ball keeps at least 70% of its height after 2 s on a flat patch, and a water ball keeps at most 15%. A glue string reaches at least 0.3 units before it breaks. | Raise the spring count from 8 to 12. |
-| G7 Stable | In 60 s of scripted pouring and dragging there is no NaN and no particle outside the scene bounds, and the mean compression is at most 5%. | Reduce stiffness, then add a substep. |
+| G7 Stable | In 60 s of scripted pouring and dragging there is no NaN, at most 3% of the emitted particles are removed at the sides of the scene, and the mean compression is at most 5%. | Limit the speed that contact and density corrections add. Adding a substep makes it worse, because the speed clamp is per substep (measured in P1). |
 
 The G1 limit is 4.0 ms although the budget is 4.5 ms, because the maps are missing from the prototype. The prototype code is a reference. Its WGSL may be copied into `src/sim/`, but nothing may import from `proto/`.
 
@@ -328,7 +328,7 @@ On High, the particle buffers take about 12 MB, the fabric buffers about 5 MB, t
 
 - Fabric does not collide with itself, and cuts are at least one cell wide.
 - Only the nearest fabric layer is sorted against the fluid. Fluid between two overlapping fabric layers is drawn behind both or in front of both.
-- Fluid that falls below y = -1.8 disappears; there is no puddle.
+- Fluid that falls below y = -1.8, or leaves the sides of the SDF cube (±1.6), disappears; there is no puddle.
 - Compressed GLB files (Draco or Meshopt) and materials from uploads are not supported. The app uses the object material settings instead.
 
 ## Sources
