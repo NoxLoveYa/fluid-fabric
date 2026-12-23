@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ObjectLoadError, UPLOAD_MAX_BYTES, UPLOAD_MAX_TRIANGLES, type ObjectLoadErrorCode } from '../../../src/contracts/geometry';
 import { buildObject } from '../../../src/geometry';
 import { inspect } from '../../../src/geometry/mesh/mesh';
 import { box, file, glb, openObj, watertightGlb } from './testFiles';
 import { BUILT_IN, meshOf, OBJECTS } from './meshes';
+import { UploadWorker } from './uploadWorker';
+
+vi.stubGlobal('Worker', UploadWorker);
 
 describe.each(OBJECTS)('%s', (name) => {
   it('stays inside radius 1 and has no degenerate triangles', async () => {

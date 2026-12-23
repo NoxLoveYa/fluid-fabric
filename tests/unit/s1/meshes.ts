@@ -2,6 +2,7 @@
 
 import type { ObjectMeshData, ObjectSource } from '../../../src/contracts/geometry';
 import { buildObject } from '../../../src/geometry';
+import { buildUpload } from '../../../src/geometry/upload/upload';
 import { file, openObj, watertightGlb } from './testFiles';
 
 export const BUILT_IN = ['knot', 'sphere', 'vase', 'balloonDog', 'statue'] as const;
@@ -17,7 +18,9 @@ export function meshOf(name: ObjectName): Promise<ObjectMeshData> {
     if (name === 'obj') return { kind: 'upload', file: file('bowl.obj', openObj()) };
     return { kind: name };
   };
-  const mesh = built.get(name) ?? buildObject(source());
+  // An upload is read directly: in the app a worker does it.
+  const read = (from: ObjectSource) => (from.kind === 'upload' ? buildUpload(from.file) : buildObject(from));
+  const mesh = built.get(name) ?? read(source());
   built.set(name, mesh);
   return mesh;
 }

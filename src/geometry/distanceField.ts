@@ -21,8 +21,8 @@ export interface DistanceField {
 
 export const voxelSize = (resolution: number) => (2 * HALF_EXTENT) / resolution;
 
-export function buildDistanceField(mesh: TriangleMesh, resolution: number): DistanceField {
-  const surface = outerSurface(mesh);
+/** `surface` is outerSurface(mesh), for a caller that needs it too. */
+export function buildDistanceField(mesh: TriangleMesh, resolution: number, surface = outerSurface(mesh)): DistanceField {
   const squared = nearSurface(surface, resolution);
   propagate(squared, resolution);
   const outside = flood(blockedEdges(mesh, resolution), resolution);

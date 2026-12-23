@@ -1,6 +1,7 @@
 // What a simulation needs from an object before it can start, built in a worker.
 
 import type { ObjectMeshData } from '../contracts/geometry';
+import { askWorker } from './askWorker';
 import type { DistanceField } from './distanceField';
 import type { FabricGrid } from './fabricGrid';
 
@@ -20,14 +21,9 @@ export interface RestState {
 export type RestStateReply = { readonly state: RestState } | { readonly error: string };
 
 /** The object is copied, so the caller keeps using it. */
-export function buildRestState(request: RestStateRequest): Promise<RestState> {
+export async function buildRestState(request: RestStateRequest): Promise<RestState> {
   const worker = new Worker(new URL('./sdf.worker.ts', import.meta.url), { type: 'module' });
-  return new Promise<RestState>((resolve, reject) => {
-    worker.onmessage = ({ data }: MessageEvent<RestStateReply>) => {
-      if ('state' in data) resolve(data.state);
-      else reject(new Error(data.error));
-    };
-    worker.onerror = (event) => reject(new Error(event.message || 'the geometry worker failed'));
-    worker.postMessage(request);
-  }).finally(() => worker.terminate());
+  const reply = await askWorker<RestStateReply>(worker, request);
+  if ('state' in reply) return reply.state;
+  throw new Error(reply.error);
 }

@@ -90,29 +90,41 @@ export function fit(positions: Float32Array, radius: number): Float32Array {
   return positions;
 }
 
+/** For each vertex, the number of its place: vertices at equal places get the same one. */
+export function weld(positions: Float32Array): Uint32Array {
+  const places = new Map<string, number>();
+  return Uint32Array.from({ length: positions.length / 3 }, (_, v) => {
+    const key = read(positions, v).map((x) => Math.round(x * 1e5)).join();
+    const place = places.get(key) ?? places.size;
+    places.set(key, place);
+    return place;
+  });
+}
+
+/** One end of every edge that only one triangle has, for indices of welded places. None on a closed surface. */
+export function rim(indices: Uint32Array): number[] {
+  const size = indices.reduce((most, place) => Math.max(most, place), 0) + 1;
+  const edges = new Map<number, number>();
+  for (let t = 0; t < indices.length; t += 3) {
+    for (let k = 0; k < 3; k++) {
+      const a = indices[t + k]!, b = indices[t + ((k + 1) % 3)]!;
+      if (a === b) continue;
+      const key = Math.min(a, b) * size + Math.max(a, b);
+      edges.set(key, (edges.get(key) ?? 0) + 1);
+    }
+  }
+  return [...edges].filter(([, uses]) => uses === 1).map(([key]) => key % size);
+}
+
 /**
  * Looks at the surface with vertices at equal places joined into one: whether every edge has at least two triangles,
  * and the enclosed volume, which is negative when the triangles of a closed surface face inward.
  */
 export function inspect({ positions, indices }: TriangleMesh): { closed: boolean; volume: number } {
-  const ids = new Map<string, number>();
-  const welded = Array.from({ length: positions.length / 3 }, (_, v) => {
-    const key = read(positions, v).map((x) => Math.round(x * 1e5)).join();
-    const id = ids.get(key) ?? ids.size;
-    ids.set(key, id);
-    return id;
-  });
-  const edges = new Map<number, number>();
+  const welded = weld(positions);
   let volume = 0;
   for (let t = 0; t < indices.length; t += 3) {
-    const corners = [0, 1, 2].map((k) => indices[t + k]!);
-    volume += dot(read(positions, corners[0]!), cross(read(positions, corners[1]!), read(positions, corners[2]!))) / 6;
-    for (let k = 0; k < 3; k++) {
-      const [a, b] = [welded[corners[k]!]!, welded[corners[(k + 1) % 3]!]!];
-      if (a === b) continue;
-      const key = Math.min(a, b) * ids.size + Math.max(a, b);
-      edges.set(key, (edges.get(key) ?? 0) + 1);
-    }
+    volume += dot(read(positions, indices[t]!), cross(read(positions, indices[t + 1]!), read(positions, indices[t + 2]!))) / 6;
   }
-  return { closed: [...edges.values()].every((uses) => uses > 1), volume };
+  return { closed: rim(indices.map((v) => welded[v]!)).length === 0, volume };
 }

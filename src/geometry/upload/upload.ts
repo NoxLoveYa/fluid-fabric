@@ -6,6 +6,8 @@ import { mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeomet
 import { ObjectLoadError, UPLOAD_MAX_BYTES, type ObjectMeshData } from '../../contracts/geometry';
 import { bounds, fit, inspect } from '../mesh/mesh';
 import { cross, length, read, sub } from '../mesh/vec3';
+import { readGlb } from './glb';
+import { readObj } from './obj';
 import { collectTriangles } from './triangles';
 
 /** Faces that meet at a sharper angle than this keep a hard edge. */
@@ -21,9 +23,7 @@ export async function buildUpload(file: File): Promise<ObjectMeshData> {
 
   let root: Object3D;
   try {
-    root = format === 'glb'
-      ? await (await import('./glb')).readGlb(await file.arrayBuffer())
-      : await (await import('./obj')).readObj(await file.text());
+    root = format === 'glb' ? await readGlb(await file.arrayBuffer()) : await readObj(await file.text());
   } catch (error) {
     if (error instanceof ObjectLoadError) throw error;
     throw new ObjectLoadError('parse-failed', `The file could not be read: ${error instanceof Error ? error.message : error}`);
