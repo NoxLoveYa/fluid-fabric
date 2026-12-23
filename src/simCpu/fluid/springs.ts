@@ -15,6 +15,7 @@ const USED = 0x1000000;
 const IN_FLIGHT_SPEED = 0.9;
 /** Fastest that two particles may move against each other and still join. */
 const JOINING_SPEED = 0.5;
+const FIRM_JOINING = 2.5;
 const LANDED = REACHED_OBJECT | TOUCHED_FABRIC;
 
 /** Particles of different fluids, or on different sides of the fabric, never hold on to each other. */
@@ -29,12 +30,15 @@ export class Springs {
   private readonly partner: Int32Array;
   private readonly rest: Float64Array;
   private readonly held: Uint8Array;
+  /** By slot: whether a spring holds the particle, at either end. */
+  readonly joined: Uint8Array;
 
   constructor(capacity: number) {
     const size = capacity * PER_PARTICLE;
     this.partner = new Int32Array(size);
     this.rest = new Float64Array(size);
     this.held = new Uint8Array(capacity);
+    this.joined = new Uint8Array(capacity);
   }
 
   drop(slot: number): void {
@@ -55,6 +59,8 @@ export class Springs {
     const { partner, rest, held } = this;
     const { x, delta, bits, slot, velocity, sorted, live } = particles;
     const longest = 2.2 * spacing;
+    const { joined } = this;
+    joined.fill(0);
     let wanted = false;
     for (let i = 0; i < live; i++) {
       const s = slot[i]!;
@@ -84,6 +90,8 @@ export class Springs {
           partner[first + count] = name;
           rest[first + count] = next;
           count++;
+          joined[s] = 1;
+          joined[name & 0xffff] = 1;
           if (r < 1e-7) continue;
           // Elasticity pushes and pulls; stringiness only pulls, so it makes strings without bounce.
           const error = r - next;
@@ -137,16 +145,19 @@ export class Springs {
         const b = t * 3;
         const ax = velocity[a]!, ay = velocity[a + 1]!, az = velocity[a + 2]!;
         const bx = velocity[b]!, by = velocity[b + 1]!, bz = velocity[b + 2]!;
-        if (!(flags & LANDED) && !(theirs & LANDED)
-          && ax * ax + ay * ay + az * az > IN_FLIGHT_SPEED ** 2 && bx * bx + by * by + bz * bz > IN_FLIGHT_SPEED ** 2) {
-          continue;
-        }
-        // Nor do two that rush past each other.
-        if ((ax - bx) ** 2 + (ay - by) ** 2 + (az - bz) ** 2 > JOINING_SPEED ** 2) continue;
+        const flyingA = !(flags & LANDED) && ax * ax + ay * ay + az * az > IN_FLIGHT_SPEED ** 2;
+        const flyingB = !(theirs & LANDED) && bx * bx + by * by + bz * bz > IN_FLIGHT_SPEED ** 2;
+        if (flyingA && flyingB) continue;
+        // Nor do two that rush past each other. A firm fluid that has landed joins faster, or what hits a lump glances
+        // off it as beads.
+        const joining = JOINING_SPEED + (flyingA || flyingB ? 0 : FIRM_JOINING * fluid.firm);
+        if ((ax - bx) ** 2 + (ay - by) ** 2 + (az - bz) ** 2 > joining ** 2) continue;
         const made = r > spacing ? r : spacing;
         partner[s * PER_PARTICLE + count] = name;
         rest[s * PER_PARTICLE + count] = made;
         held[s] = count + 1;
+        this.joined[s] = 1;
+        this.joined[t] = 1;
         if (r < 1e-7) continue;
         const error = r - made;
         const stiff = error > 0 && fluid.stringStiffness > fluid.springStiffness

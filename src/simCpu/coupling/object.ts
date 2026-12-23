@@ -4,12 +4,17 @@
 import { HALF_EXTENT, voxelSize, type DistanceField } from '../../geometry/distanceField';
 import type { FluidNumbers } from '../../sim/fluid/fluidParams';
 import {
-  ADHERES, FLUID_MASK, ON_OBJECT, type Particles, random, REACHED_OBJECT, SPLATTER,
+  ADHERES, FLUID_MASK, ON_OBJECT, type Particles, random, REACHED_OBJECT, SPLATTER, TOUCHED_FABRIC,
 } from '../fluid/particles';
 
 /** A particle that a fast impact throws off keeps this share of its mass. */
 const SPECK_MASS = 0.2;
 const SPLASH_SPEED = 1.6;
+/**
+ * No harder pull towards a surface, the net or the object, than full stickiness gives. The GPU pulls a firm fluid harder
+ * still, but here, with one density iteration, that pull squeezes a lump far past its rest density.
+ */
+export const PULL_MOST = 60;
 
 /**
  * The gradient of the distance and the distance at a place, into `out`: sampleField of src/geometry/distanceField.ts
@@ -63,8 +68,8 @@ export class ObjectContact {
   }
 
   /** The density and spring corrections, then out of the object. */
-  apply(particles: Particles): void {
-    const { x, delta, bits, live } = particles;
+  apply(particles: Particles, fluids: readonly FluidNumbers[]): void {
+    const { x, start, delta, bits, live } = particles;
     const { spacing, radius, sample } = this;
     const most = 0.5 * spacing;
     const touching = radius + 0.25 * spacing;
@@ -82,11 +87,22 @@ export class ObjectContact {
         const distance = sample[3]!;
         if (distance < touching) {
           bits[i] = bits[i]! | ON_OBJECT;
+          const size = Math.max(Math.sqrt(sample[0]! ** 2 + sample[1]! ** 2 + sample[2]! ** 2), 1e-6);
           if (distance < radius) {
-            const out = (radius - distance) / Math.max(Math.sqrt(sample[0]! ** 2 + sample[1]! ** 2 + sample[2]! ** 2), 1e-6);
+            const out = (radius - distance) / size;
             px += sample[0]! * out;
             py += sample[1]! * out;
             pz += sample[2]! * out;
+          }
+          // Static friction of an elastic fluid: velocity friction alone lets its springs drag it along.
+          const { hold } = fluids[bits[i]! & FLUID_MASK]!;
+          if (hold > 0 && !(bits[i]! & SPLATTER)) {
+            const nx = sample[0]! / size, ny = sample[1]! / size, nz = sample[2]! / size;
+            const sx = px - start[i * 3]!, sy = py - start[i * 3 + 1]!, sz = pz - start[i * 3 + 2]!;
+            const out = sx * nx + sy * ny + sz * nz;
+            px -= (sx - nx * out) * hold;
+            py -= (sy - ny * out) * hold;
+            pz -= (sz - nz * out) * hold;
           }
         }
       }
@@ -125,7 +141,8 @@ export class ObjectContact {
             vy -= (vy - ny * out) * fluid.friction;
             vz -= (vz - nz * out) * fluid.friction;
           }
-          const draw = fluid.adhesion * dt;
+          // What has touched the net on the object is held to it, or the foot of a lump slides off a steep side.
+          const draw = Math.min(PULL_MOST, fluid.adhesion + (flags & TOUCHED_FABRIC ? fluid.objectGrip : 0)) * dt;
           vx -= nx * draw;
           vy -= ny * draw;
           vz -= nz * draw;

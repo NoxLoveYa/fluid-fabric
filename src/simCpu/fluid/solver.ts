@@ -256,7 +256,7 @@ export class CpuFluid {
     density.solve(particles, neighbours, spacing, rest, relaxation);
     // Springs are made every other substep; both ends stay near each other for longer than that.
     springs.step(particles, neighbours, fluids, spacing, (this.done & 1) === 0);
-    object.apply(particles);
+    object.apply(particles, fluids);
     contact?.apply(particles);
     object.velocity(particles, fluids, dt, (1.2 * spacing) / dt, Math.imul(this.seed + 1, 0x9e3779b1) + this.done);
     contact?.velocity(particles, fluids, dt);

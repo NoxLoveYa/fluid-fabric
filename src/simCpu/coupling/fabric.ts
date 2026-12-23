@@ -2,7 +2,7 @@
 // the openings, the push on the threads, and friction and adhesion on the moving surface.
 
 import type { TierSpec } from '../../contracts/quality';
-import type { Settings } from '../../contracts/settings';
+import { FLUID_IDS, type Settings } from '../../contracts/settings';
 import { weaveCells } from '../../contracts/weave';
 import type { FabricGrid } from '../../geometry/fabricGrid';
 import { sideReach, writeCoupling } from '../../sim/coupling/params';
@@ -15,6 +15,7 @@ import {
 import type { FluidContact } from '../fluid/solver';
 import type { Contacts } from './maps/transfer';
 import { NearestFabric } from './nearest';
+import { PULL_MOST } from './object';
 import { Openings } from './openings';
 
 // Where writeCoupling puts its numbers, in floats.
@@ -25,6 +26,8 @@ const SEEP_CHANCE = 10;
 const FLUIDS = 20;
 const PER_FLUID = 8;
 const [ADHESION, FRICTION, PASS, MASS_RATIO, FILM_SHARE, FILM_BREAK, GRIP, SHEAR_OFF] = [0, 1, 2, 3, 4, 5, 6, 7];
+/** After the fluids, four floats for each: the share of `held` and the extra depth of a firm fluid. */
+const HOLDS = FLUIDS + FLUID_IDS.length * PER_FLUID;
 
 // The film in an opening, as the GPU holds it: it pushes four times in a tick, in two substeps of half the length, so
 // that each push holds twice as well, and it has two chances to break in a substep. Here is one push in a tick.
@@ -37,11 +40,6 @@ const BREAK_DRAWS = 2;
 const THROUGH_DEPTH = 3;
 /** A particle that hits the fabric faster than this may splash. */
 const SPLASH_SPEED = 1.6;
-/**
- * No harder pull towards the net than full stickiness gives. The GPU pulls a firm fluid harder still, but here, with
- * one density iteration, that pull squeezes a lump far past its rest density.
- */
-const PULL_MOST = 60;
 
 export class FabricContact implements FluidContact, Contacts {
   private readonly nearest: NearestFabric;
@@ -68,9 +66,13 @@ export class FabricContact implements FluidContact, Contacts {
   private readonly stretched: Int32Array;
   /** Seconds of the inner step of the fabric, whose last movement is its velocity. */
   private inner = 1;
+  /** Seconds of a substep of the fluid. */
+  private dt = 0;
   private type: Settings['fabric.type'] = 'nylon';
   private readonly reach: number;
   private substeps = 0;
+  /** Of the last `movement`. */
+  private readonly moved = new Float64Array(3);
 
   constructor(
     private readonly fabric: FabricSolver, private readonly grid: FabricGrid, private readonly tier: TierSpec,
@@ -95,8 +97,9 @@ export class FabricContact implements FluidContact, Contacts {
     this.type = settings['fabric.type'];
     const netSize = settings['fabric.netSize'];
     this.inner = inner;
+    this.dt = dt;
     this.numbers = new Float32Array(writeCoupling(this.grid, this.tier, settings, dt, inner));
-    for (let fluid = FLUIDS; fluid < this.numbers.length; fluid += PER_FLUID) {
+    for (let fluid = FLUIDS; fluid < HOLDS; fluid += PER_FLUID) {
       this.numbers[fluid + FILM_SHARE] = 1 - (1 - this.numbers[fluid + FILM_SHARE]!) ** FILM_PUSHES;
       this.numbers[fluid + FILM_BREAK] = 1 - (1 - this.numbers[fluid + FILM_BREAK]!) ** BREAK_DRAWS;
       this.numbers[fluid + ADHESION] = Math.min(this.numbers[fluid + ADHESION]!, PULL_MOST);
@@ -197,7 +200,10 @@ export class FabricContact implements FluidContact, Contacts {
       flags |= NEAR_FABRIC;
       if (gap >= radius) {
         // Friction holds through the whole contact layer: on a steep side the threads push a particle only now and then.
-        if (gap < 1.5 * radius) flags |= ON_FABRIC;
+        if (gap < 1.5 * radius) {
+          flags |= ON_FABRIC;
+          if (!(flags & SPLATTER)) this.held(particles, i, nx, ny, nz);
+        }
         bits[i] = flags;
         continue;
       }
@@ -210,7 +216,10 @@ export class FabricContact implements FluidContact, Contacts {
       let through = false;
       if (open > numbers[fluid + PASS]!) {
         part = numbers[fluid + FILM_SHARE]!;
-        through = gap < -THROUGH_DEPTH * radius || random(this.chanceOf(slot[i]!)) < numbers[fluid + FILM_BREAK]!;
+        // A firm lump has to bulge further.
+        const deeper = numbers[HOLDS + (flags & FLUID_MASK) * 4 + 1]!;
+        through = gap < -(THROUGH_DEPTH + deeper) * radius
+          || random(this.chanceOf(slot[i]!)) < numbers[fluid + FILM_BREAK]!;
       } else if (open > 0 && random(this.chanceOf(slot[i]!)) < numbers[SEEP_CHANCE]!) {
         // A fine weave soaks through slowly: the maps take most of the particle and put the rest behind it.
         flags |= SEEPING;
@@ -247,30 +256,62 @@ export class FabricContact implements FluidContact, Contacts {
       x[i * 3] = px;
       x[i * 3 + 1] = py;
       x[i * 3 + 2] = pz;
+      if (!through && !(flags & SPLATTER)) this.held(particles, i, nx, ny, nz);
       bits[i] = (flags & ~SIDE_MASK) | (side << SIDE_SHIFT);
+    }
+  }
+
+  /**
+   * Static friction of an elastic fluid: takes back a share of its sliding over the moving fabric. A surface that is
+   * flung about shears it off, as in `velocity`.
+   */
+  private held(particles: Particles, i: number, nx: number, ny: number, nz: number): void {
+    const { x, start, bits } = particles;
+    const kind = bits[i]! & FLUID_MASK;
+    const share = this.numbers[HOLDS + kind * 4]!;
+    if (!(share > 0)) return;
+    this.movement(i);
+    const sx = this.moved[0]!, sy = this.moved[1]!, sz = this.moved[2]!;
+    const shear = this.numbers[FLUIDS + kind * PER_FLUID + SHEAR_OFF]!;
+    const taken = share * (1 - smoothstep(shear, shear + 1, Math.sqrt(sx * sx + sy * sy + sz * sz)));
+    const i3 = i * 3;
+    const rx = x[i3]! - start[i3]! - sx * this.dt;
+    const ry = x[i3 + 1]! - start[i3 + 1]! - sy * this.dt;
+    const rz = x[i3 + 2]! - start[i3 + 2]! - sz * this.dt;
+    const out = rx * nx + ry * ny + rz * nz;
+    x[i3] = x[i3]! - (rx - nx * out) * taken;
+    x[i3 + 1] = x[i3 + 1]! - (ry - ny * out) * taken;
+    x[i3 + 2] = x[i3 + 2]! - (rz - nz * out) * taken;
+  }
+
+  /** The velocity of the fabric at the contact of a particle, into `moved`. */
+  private movement(i: number): void {
+    const { corner, weight, moved } = this;
+    const { position: p, previous: q } = this.fabric;
+    const rate = 1 / this.inner;
+    moved.fill(0);
+    for (let k = i * 3; k < i * 3 + 3; k++) {
+      const c = corner[k]! * 4;
+      const w = weight[k]! * rate;
+      moved[0] = moved[0]! + (p[c]! - q[c]!) * w;
+      moved[1] = moved[1]! + (p[c + 1]! - q[c + 1]!) * w;
+      moved[2] = moved[2]! + (p[c + 2]! - q[c + 2]!) * w;
     }
   }
 
   /** Friction and adhesion against the moving fabric, on the velocity that the object has already had its part of. */
   velocity(particles: Particles, _fluids: readonly FluidNumbers[], dt: number): void {
-    const { numbers, cell, corner, weight, surface } = this;
+    const { numbers, cell, corner, weight, surface, moved } = this;
     const { bits, share, slot, v, velocity, live } = particles;
-    const { position: p, previous: q, push } = this.fabric;
-    const rate = 1 / this.inner;
+    const { push } = this.fabric;
     for (let i = 0; i < live; i++) {
       const at = cell[i]!;
       const flags = bits[i]!;
       if (at < 0 || !(flags & NEAR_FABRIC) || flags & SPLATTER) continue;
       const first = i * 3;
       const s = (flags & SIDE_MASK) >> SIDE_SHIFT === 1 ? 1 : -1;
-      let sx = 0, sy = 0, sz = 0;
-      for (let k = first; k < first + 3; k++) {
-        const c = corner[k]! * 4;
-        const w = weight[k]! * rate;
-        sx += (p[c]! - q[c]!) * w;
-        sy += (p[c + 1]! - q[c + 1]!) * w;
-        sz += (p[c + 2]! - q[c + 2]!) * w;
-      }
+      this.movement(i);
+      const sx = moved[0]!, sy = moved[1]!, sz = moved[2]!;
       const fluid = FLUIDS + (flags & FLUID_MASK) * PER_FLUID;
       const nx = surface[i * 6 + 3]!, ny = surface[i * 6 + 4]!, nz = surface[i * 6 + 5]!;
       let vx = v[i * 3]!, vy = v[i * 3 + 1]!, vz = v[i * 3 + 2]!;
