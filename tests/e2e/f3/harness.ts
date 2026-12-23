@@ -250,7 +250,9 @@ window.fluidChecks = {
     const render = Object.getPrototypeOf(renderer).render.bind(renderer) as typeof renderer.render;
     renderer.render = (scene, camera) => {
       scene.traverse((part) => {
-        if (part.name === wanted || ((part as Mesh).material as Material | undefined)?.name?.startsWith(wanted)) part.visible = shown;
+        // The outline has a name of its own, and only the drawn style may show it.
+        const found = part.name ? part.name === wanted : ((part as Mesh).material as Material | undefined)?.name?.startsWith(wanted);
+        if (found) part.visible = shown;
       });
       return render(scene, camera);
     };
