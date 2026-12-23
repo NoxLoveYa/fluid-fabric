@@ -165,7 +165,7 @@ export const SETTINGS_SCHEMA = {
   'object.color': color('object', 'Colour', '#e9e2d8', 'render'),
   'object.roughness': num('object', 'Roughness', 0, 1, 0.01, 0.35, 'render'),
   'object.metalness': num('object', 'Metalness', 0, 1, 0.01, 0, 'render'),
-  'object.clearcoat': num('object', 'Clear coat', 0, 1, 0.01, 0.4, 'render'),
+  'object.clearcoat': num('object', 'Clear coat', 0, 1, 0.01, 0.8, 'render'),
 
   'decal.object.pattern': choice('decal', 'Object decal', DECAL_PATTERNS, 'none', 'render'),
   'decal.object.color': color('decal', 'Object decal colour', '#ff7a3d', 'render'),
@@ -190,11 +190,11 @@ export const SETTINGS_SCHEMA = {
   'light.key': num('light', 'Key light', 0, 6, 0.1, 2, 'render'),
 
   'background.mode': choice('background', 'Background', ['solid', 'gradient', 'grid', 'image'], 'gradient', 'render'),
-  'background.colorA': color('background', 'Colour A', '#f3efe9', 'render'),
-  'background.colorB': color('background', 'Colour B', '#b9aecb', 'render'),
+  'background.colorA': color('background', 'Colour A', '#f7d9b8', 'render'),
+  'background.colorB': color('background', 'Colour B', '#e39468', 'render'),
 
   'post.exposure': num('post', 'Exposure (stops)', -3, 3, 0.05, 0, 'render'),
-  'post.toneMapping': choice('post', 'Tone mapping', ['neutral', 'agx', 'aces', 'none'], 'agx', 'render'),
+  'post.toneMapping': choice('post', 'Tone mapping', ['neutral', 'agx', 'aces', 'none'], 'neutral', 'render'),
   'post.bloom': num('post', 'Bloom', 0, 1.5, 0.01, 0.18, 'render'),
   'post.depthOfField': num('post', 'Depth of field', 0, 1, 0.01, 0, 'render'),
   'post.grain': num('post', 'Grain', 0, 1, 0.01, 0.06, 'render'),
