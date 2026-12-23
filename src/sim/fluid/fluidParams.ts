@@ -35,8 +35,8 @@ const HOLD_MOST = 0.95;
  * A firm lump peels off the net, or rolls down it, as a whole. So its touching particles are pulled this much harder
  * on top, up to a pull that the contact still settles calmly. Not against the bare object: it flattens a resting ball.
  */
-const FIRM_GRIP = 175;
-const FIRM_ADHESION_MOST = 180;
+const FIRM_GRIP = 350;
+const FIRM_ADHESION_MOST = 330;
 /** Stickiness at which the extra hold and pull of a firm fluid are half there; both still rise up to 1. */
 const HOLD_HALF = 0.15;
 const GRIP_HALF = 0.1;
