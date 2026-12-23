@@ -260,28 +260,33 @@ export function surfaceOf(bodies: Texture, raw: Texture, coarse: Texture, look: 
       const range = max(around.radius.mul(RANGE), APART).toVar();
       const ahead = mix(range.mul(0.85), look.spacing.mul(2.2), smoothstep(0.75, 0.95, share)).toVar();
       // The wide blur of a body also takes the drops in front of its outline. One has nothing of its own strand around it.
+      // The ring lies around the middle of the drop, which the slope tells, so that all pixels of one drop agree.
       const alone = float(0).toVar();
       const texels = THIN_TAPS.map(([x, y]) => texture(raw).load(within(at.add(ivec2(x, y)), last)).rg.toVar());
       const own = texels[0]!.toVar();
       for (const texel of texels.slice(1)) own.assign(select(own.y.greaterThan(0), own, texel));
-      If(own.y.greaterThan(0).and(share.lessThan(0.97)), () => {
-        const reach = around.radius.mul(3).mul(look.size.y).div(look.tangent.y.mul(2).mul(own.x)).toVar();
-        const [alike, other] = [float(0).toVar(), float(0).toVar()];
-        for (let k = 0; k < 8; k++) {
-          const there = texture(raw).load(within(at.add(ivec2(reach.mul(vec2(Math.cos((k * Math.PI) / 4), Math.sin((k * Math.PI) / 4))))), last)).rg.toVar();
-          const apart = there.x.sub(own.x).greaterThan(range.mul(0.6));
-          alike.addAssign(there.y.greaterThan(0).and(apart.not()).select(1, 0));
-          other.addAssign(there.y.greaterThan(0).and(apart).select(1, 0));
+      const slant = vec2(0).toVar();
+      THIN_TAPS.forEach(([x, y, weight], i) => slant.addAssign(vec2(-x, y).mul(texels[i]!.y.greaterThan(0).select(weight, 0))));
+      // Their raw shape is exact, so its slope is too. Just outside of it the soft edge turns away.
+      const round = vec3(0, 0, 1).toVar();
+      If(own.y.greaterThan(0), () => {
+        round.assign(select(texels[0]!.y.greaterThan(0), facingOf(texels[0]!, texels.slice(1, 5), look.spacing, float(1), look.size, look), vec3(slant.div(max(slant.length(), 1e-4)), 0)));
+        const size = around.radius.mul(look.size.y).div(look.tangent.y.mul(2).mul(own.x)).toVar();
+        const middle = screenCoordinate.xy.sub(round.xy.mul(vec2(1, -1)).mul(size)).toVar();
+        const alike = float(0).toVar();
+        for (let k = 0; k < 10; k++) {
+          const there = texture(raw).load(within(ivec2(middle.add(size.mul(3).mul(vec2(Math.cos((k * Math.PI) / 5), Math.sin((k * Math.PI) / 5))))), last)).rg.toVar();
+          alike.addAssign(there.y.greaterThan(0).and(there.x.sub(own.x).lessThan(range.mul(0.6))).select(1, 0));
         }
-        alone.assign(alike.equal(0).and(other.greaterThan(0)).select(1, 0));
+        alone.assign(alike.equal(0).select(1, 0));
       });
-      const [sum, slant] = [vec2(0).toVar(), vec2(0).toVar()];
+      const [sum, edge] = [vec2(0).toVar(), vec2(0).toVar()];
       THIN_TAPS.forEach(([x, y, weight], i) => {
         const texel = texels[i]!;
         const lost = share.greaterThan(0.3).or(alone.greaterThan(0)).select(smoothstep(ahead, ahead.mul(1.2), distance.sub(texel.x)).max(alone), 0);
         const thin = select(texel.y.greaterThan(0), max(exactOf(texel.y), lost), 0).mul(weight).toVar();
         sum.addAssign(vec2(texel.x, 1).mul(thin));
-        slant.addAssign(vec2(-x, y).mul(thin));
+        edge.addAssign(vec2(-x, y).mul(thin));
       });
       const total = THIN_TAPS.reduce((all, tap) => all + tap[2], 0);
       // A line one pixel wide still has to pass one half.
@@ -291,9 +296,8 @@ export function surfaceOf(bodies: Texture, raw: Texture, coarse: Texture, look: 
         // One that touches a body has sunk into it.
         const free = max(max(smoothstep(0.75, 0.55, share), alone), smoothstep(around.radius.mul(1.5), around.radius.mul(2.4), distance.sub(away)));
         const shown = select(share.lessThan(0.05), 1, smoothstep(0.25, 0.6, thin).mul(free)).toVar();
-        // Their raw shape is exact, so its slope is too. Just outside of it the soft edge turns away.
-        const round = select(texels[0]!.y.greaterThan(0), facingOf(texels[0]!, texels.slice(1, 5), look.spacing, float(1), look.size, look), turnedAway(vec3(0, 0, 1), slant.div(sum.y).mul(2)));
-        normal.assign(mix(normal, round, shown).normalize());
+        const turned = select(texels[0]!.y.greaterThan(0), round, turnedAway(vec3(0, 0, 1), edge.div(sum.y).mul(2)));
+        normal.assign(mix(normal, turned, shown).normalize());
         distance.assign(mix(distance, away, shown));
         share.assign(max(share, thin.mul(select(share.lessThan(0.05), 1, free))));
       });

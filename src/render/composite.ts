@@ -165,7 +165,15 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
     const softness = max(fwidth(outline).mul(0.75), 0.015).toVar();
     const inkInside = float(0).toVar();
     // A line and a bright edge would leave nothing of a small drop but a ring.
-    const large = drawn ? smoothstep(0.34, 0.48, texture(fluid.coarse, screenUV).level(look.level.add(2)).w).toVar() : float(1);
+    const large = float(1).toVar();
+    if (drawn) {
+      const near = texture(fluid.coarse, screenUV).level(look.level.add(2)).toVar();
+      // A pool close by must not lend its line to a drop. At the edge of a body, half of a ring just wider than a drop is
+      // fluid, and beside a pool less than a third.
+      const wide = vec2(near.y.mul(2.6)).div(look.tangent.mul(2).mul(max(near.x, 1e-6))).toVar();
+      const full = ringOf(12).map(([x, y]) => smoothstep(0.4, 0.6, texture(fluid.surface, screenUV.add(vec2(x, y).mul(wide)).clamp(0, 1)).level(float(0)).z)).reduce((a, b) => a.add(b));
+      large.assign(smoothstep(0.34, 0.48, near.w).mul(smoothstep(3.2, 5, full)));
+    }
 
     if (drawn) {
       // A line where fluid ends within its width: the fluid may end in front of the scene or in front of other fluid.
