@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { PointerSample, Vec3 } from '../../../src/contracts/simulation';
+import type { FabricHit } from '../../../src/sim/fabric/picking';
 import { DEAD, FREE, RUN, YOUNG } from '../../../src/simCpu/fabric/solver';
 import { NEAR_FABRIC } from '../../../src/simCpu/fluid/particles';
 import { Scene } from './scene';
@@ -213,5 +214,80 @@ describe('a flung net', () => {
     let on = 0;
     for (let i = 0; i < live; i++) if ((bits[i]! & NEAR_FABRIC) !== 0) on++;
     expect(on / live).toBeGreaterThan(0.97);
+  }, LONG);
+});
+
+describe('the hash of the tearing', () => {
+  it('spreads over 0 to 1, as on the GPU', async () => {
+    const { tearing } = (await Scene.of('knot')).world;
+    const values = Array.from({ length: 10_000 }, (_, i) => tearing['hash'](i, i % 7));
+    expect(Math.min(...values)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...values)).toBeLessThanOrEqual(1);
+    expect(values.reduce((sum, value) => sum + value, 0) / values.length).toBeCloseTo(0.5, 1);
+  }, LONG);
+});
+
+describe('a pull in slow motion', () => {
+  it('cuts no vertex free while no thread is broken', async () => {
+    const scene = await Scene.of('knot', { 'fabric.type': 'knit' });
+    const { vertex, normal, side } = scene.openVertex();
+    const at = scene.vertex(vertex);
+    const run = (sample: PointerSample) => scene.run(1, [sample], { timeScale: 0.1, cameraForward: side });
+    run(scene.sample('grab', 'down', at, add([0, 0, 0], normal, -1)));
+    for (let i = 1; i <= 90; i++) {
+      run(scene.sample('grab', 'move', add(at, normal, 0.9 * Math.min(1, i / 30)), side));
+      // While no thread is broken, the two bits of the threads of every vertex are clear.
+      if (where(scene, (word) => (word & 3) !== 0).length === 0) {
+        expect(where(scene, (word) => (word & FREE) !== 0)).toHaveLength(0);
+      }
+    }
+  }, LONG);
+});
+
+describe('an undo', () => {
+  it('frees a piece that came apart as the undone step began', async () => {
+    const scene = await Scene.of('knot');
+    const { tearing, fabric } = scene.world;
+    const { columns } = fabric;
+    const cut = (stroke: number, column: number, row: number) =>
+      tearing.cut(stroke, { grid: [column + 0.5, row + 0.5], position: [0, 0, 0] } as unknown as FabricHit);
+    // Two cuts all round the tube.
+    tearing.beginStroke();
+    for (const [stroke, row] of [[1, 10], [2, 30]] as const) for (let i = 0; i <= columns; i++) cut(stroke, i, row);
+    for (let frame = 0; frame < 300 && !tearing['freeing']; frame++) scene.run(1);
+    expect(tearing['freeing']).not.toBeNull();
+    // The next stroke begins before the piece is marked free, and breaks something elsewhere.
+    tearing.beginStroke();
+    cut(3, 0, 80);
+    scene.run(2);
+    scene.world.command({ type: 'undoTear' });
+    scene.run(1);
+    const inPiece = where(scene, (word) => (word & FREE) !== 0).map((v) => Math.floor(v / columns));
+    expect(inPiece).toContain(20);
+    expect(inPiece).not.toContain(80);
+  }, LONG);
+});
+describe('the pass over the cells of torn fabric', () => {
+  it('is skipped only when it would change nothing', async () => {
+    const play = async (always: boolean) => {
+      const scene = await Scene.of('knot', { 'fabric.type': 'nylon' });
+      const { tearing, fabric } = scene.world;
+      if (always) {
+        const step = tearing.step.bind(tearing);
+        tearing.step = (...args) => {
+          tearing['stale'] = true;
+          step(...args);
+        };
+      }
+      pullSeen(scene, 11, 0.9, 60, 200);
+      scene.release();
+      cut(scene, 0.25);
+      scene.run(150, [], { timeScale: 0.25 });
+      scene.run(100);
+      return { state: fabric.state.slice(), position: fabric.position.slice() };
+    };
+    const [skipping, always] = [await play(false), await play(true)];
+    expect(skipping.state).toEqual(always.state);
+    expect(skipping.position).toEqual(always.position);
   }, LONG);
 });
