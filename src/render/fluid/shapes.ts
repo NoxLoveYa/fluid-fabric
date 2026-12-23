@@ -23,6 +23,15 @@ const SHARE = { particle: 0.42, string: 0.6 } as const;
 /** What lies this far behind the surface belongs to another strand. */
 const ANOTHER = [0.045, 0.08] as const;
 
+/** A shape with less than this radius, over the spacing, is a thread or a speck. It keeps its exact form. */
+const THIN = [0.36, 0.5] as const;
+
+/** What the raw picture holds next to the distance: 1 plus the index of the fluid, and in the fraction the radius. */
+const tagOf = (fluid: Float, radius: Float, look: FluidLook) => fluid.add(1).add(radius.div(look.spacing).mul(0.5).min(0.9));
+export const fluidOf = (tag: Float) => int(tag.floor().sub(0.5));
+/** 1 for a body of fluid, 0 for a thread or a speck. */
+export const bodyOf = (tag: Float) => smoothstep(THIN[0] / 2, THIN[1] / 2, tag.fract());
+
 /** What the passes need from a shape. All vectors are in the scene. */
 interface Shape {
   /** Corner of the quad, when the shape is seen from this direction. */
@@ -88,10 +97,13 @@ export function particleShape(): Shape {
   };
 }
 
-export function stringShape(): Shape {
+export function stringShape(look: FluidLook): Shape {
   const endA = attribute('endA', 'vec4');
   const endB = attribute('endB', 'vec4');
-  const [a, b, r] = [flat(endA.xyz), flat(endB.xyz), flat(endA.w)];
+  // Thinner than a pixel, a thread would break into dots.
+  const pixel = length(look.eye.sub(endA.xyz)).mul(look.tangent.y).mul(2).div(look.size.y);
+  const thick = max(endA.w, pixel.mul(0.8).mul(endA.w.sign()));
+  const [a, b, r] = [flat(endA.xyz), flat(endB.xyz), flat(thick)];
   return {
     radius: r, fluid: endB.w, share: SHARE.string,
     corner(toEye, grow = float(0)) {
@@ -101,7 +113,7 @@ export function stringShape(): Shape {
       const right = select(size.greaterThan(1e-5), seen.div(max(size, 1e-6)), normalize(cross(toEye, vec3(0.31, 0.2, 0.93))));
       const up = cross(toEye, right);
       const at = positionGeometry.xy;
-      const round = endA.w.mul(1.03).add(grow);
+      const round = thick.mul(1.03).add(grow);
       return mix(endA.xyz, endB.xyz, 0.5).add(right.mul(at.x.mul(size.mul(0.5).add(round)))).add(up.mul(at.y.mul(round)));
     },
     hit(from, ray) {
@@ -134,8 +146,8 @@ function cast(shape: Shape) {
 const facing = (shape: Shape, middle: Vec3, grow?: Float) => shape.corner(normalize(cameraPosition.sub(middle)), grow);
 const middleOf = (shape: Shape) => (shape.share === SHARE.particle ? attribute('centre', 'vec4').xyz : mix(attribute('endA', 'vec4').xyz, attribute('endB', 'vec4').xyz, 0.5));
 
-/** Writes the distance to the nearest surface along the view, and 1 plus the index of the fluid. */
-export function depthMaterial(shape: Shape): NodeMaterial {
+/** Writes the distance to the nearest surface along the view, and the tag of `tagOf`. */
+export function depthMaterial(shape: Shape, look: FluidLook): NodeMaterial {
   const material = new NodeMaterial();
   material.name = 'fluid-depth';
   material.positionNode = facing(shape, middleOf(shape));
@@ -144,11 +156,11 @@ export function depthMaterial(shape: Shape): NodeMaterial {
     return { hit, z: cameraViewMatrix.mul(vec4(positionWorld.add(ray.mul(hit.x)), 1)).z };
   };
   material.depthNode = viewZToPerspectiveDepth(away().z, cameraNear, cameraFar);
-  const fluid = flat(shape.fluid);
+  const tag = flat(tagOf(shape.fluid, shape.radius, look));
   material.fragmentNode = Fn(() => {
     const { hit, z } = away();
     Discard(hit.x.greaterThan(hit.y));
-    return vec4(z.negate(), fluid.add(1), 0, 1);
+    return vec4(z.negate(), tag, 0, 1);
   })();
   return material;
 }
@@ -190,7 +202,7 @@ export function thicknessMaterial(shape: Shape, raw: Texture, look: FluidLook): 
     const z = cameraViewMatrix.mul(vec4(positionWorld, 1)).z.negate();
     const front = texture(raw).load(ivec2(screenUV.mul(look.size))).rg.toVar();
     Discard(hit.x.greaterThan(hit.y).or(front.y.lessThan(0.5)));
-    const opaque = look.body.element(int(front.y.sub(0.5))).w.mul(look.spacing).mul(-2).exp().oneMinus();
+    const opaque = look.body.element(fluidOf(front.y)).w.mul(look.spacing).mul(-2).exp().oneMinus();
     const hidden = smoothstep(...ANOTHER, z.sub(front.x)).mul(opaque);
     return which.mul(hit.y.sub(hit.x).mul(shape.share)).mul(hidden.oneMinus());
   })();
