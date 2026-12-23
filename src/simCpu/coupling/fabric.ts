@@ -26,6 +26,15 @@ const FLUIDS = 20;
 const PER_FLUID = 8;
 const [ADHESION, FRICTION, PASS, MASS_RATIO, FILM_SHARE, FILM_BREAK, GRIP, SHEAR_OFF] = [0, 1, 2, 3, 4, 5, 6, 7];
 
+// The film in an opening, as the GPU holds it: it pushes four times in a tick, in two substeps of half the length, so
+// that each push holds twice as well, and it has two chances to break in a substep. Here is one push in a tick.
+const FILM_PUSHES = 8;
+const BREAK_DRAWS = 2;
+/**
+ * Behind an opening, a particle this many contact radii deep is through. The GPU asks for one radius after a substep
+ * half as long, so that the same speed punches through here and there.
+ */
+const THROUGH_DEPTH = 3;
 /** A particle that hits the fabric faster than this may splash. */
 const SPLASH_SPEED = 1.6;
 
@@ -82,6 +91,10 @@ export class FabricContact implements FluidContact, Contacts {
     const netSize = settings['fabric.netSize'];
     this.inner = inner;
     this.numbers = new Float32Array(writeCoupling(this.grid, this.tier, settings, dt, inner));
+    for (let fluid = FLUIDS; fluid < this.numbers.length; fluid += PER_FLUID) {
+      this.numbers[fluid + FILM_SHARE] = 1 - (1 - this.numbers[fluid + FILM_SHARE]!) ** FILM_PUSHES;
+      this.numbers[fluid + FILM_BREAK] = 1 - (1 - this.numbers[fluid + FILM_BREAK]!) ** BREAK_DRAWS;
+    }
     this.openings.plan(
       this.type, weaveCells(this.grid.uvWorldSize, netSize), netSize, settings['fabric.threadThickness'],
     );
@@ -191,7 +204,7 @@ export class FabricContact implements FluidContact, Contacts {
       let through = false;
       if (open > numbers[fluid + PASS]!) {
         part = numbers[fluid + FILM_SHARE]!;
-        through = gap < -radius || random(this.chanceOf(slot[i]!)) < numbers[fluid + FILM_BREAK]!;
+        through = gap < -THROUGH_DEPTH * radius || random(this.chanceOf(slot[i]!)) < numbers[fluid + FILM_BREAK]!;
       } else if (open > 0 && random(this.chanceOf(slot[i]!)) < numbers[SEEP_CHANCE]!) {
         // A fine weave soaks through slowly: the maps take most of the particle and put the rest behind it.
         flags |= SEEPING;
