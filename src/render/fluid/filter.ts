@@ -262,6 +262,23 @@ export function surfaceOf(bodies: Texture, raw: Texture, coarse: Texture, look: 
       const mean = vec4(0).toVar();
       taps.forEach(({ value }, i) => mean.addAssign(vec4(value.xy, 1, value.w).mul(covered[i]!).mul(inFront[i]!.select(nearest, nearest.oneMinus()))));
       mean.divAssign(max(mean.z, 1e-6));
+      // Four texels alone would draw the line between two strands along their rows, in steps. Sixteen make it a curve. Where
+      // all four agree, the others never outvote them, so this is only needed at the line.
+      If(nearer.greaterThan(0).and(nearer.lessThan(all.sub(1e-4))), () => {
+        const spline = (t: Float) => [t.oneMinus().pow(3), t.pow(3).mul(3).sub(t.mul(t).mul(6)).add(4), t.oneMinus().pow(3).mul(3).sub(t.oneMinus().pow(2).mul(6)).add(4), t.pow(3)].map((w) => w.div(6).toVar());
+        const [across, down] = [spline(part.x), spline(part.y)];
+        const [ahead, behind] = [vec4(0).toVar(), vec4(0).toVar()];
+        for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+          const value = texture(bodies).load(within(corner.add(ivec2(x - 1, y - 1)), ivec2(look.small).sub(1))).toVar();
+          const weight = value.z.greaterThan(0.01).select(across[x]!.mul(down[y]!), 0);
+          const sample = vec4(value.xy, 1, value.w).mul(weight).toVar();
+          const isAhead = value.w.lessThan(front.add(look.spacing.mul(2)));
+          ahead.addAssign(isAhead.select(sample, vec4(0)));
+          behind.addAssign(isAhead.select(vec4(0), sample));
+        }
+        const won = smoothstep(0.36, 0.64, ahead.z.div(max(ahead.z.add(behind.z), 1e-6)));
+        mean.assign(mix(behind.div(max(behind.z, 1e-6)), ahead.div(max(ahead.z, 1e-6)), won));
+      });
       const normal = vec3(mean.xy, max(mean.xy.dot(mean.xy).oneMinus(), 1e-4).sqrt()).toVar();
       const distance = mean.w.add(look.middle).toVar();
 
