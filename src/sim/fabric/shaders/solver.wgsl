@@ -1,0 +1,153 @@
+// XPBD on the structured grid: one iteration per inner step, so no multiplier buffer.
+
+struct Batch {
+  family: u32,  // offsets (1,0) (0,1) (1,1) (1,-1) (2,0) (0,2)
+  colour: u32,
+}
+
+@group(0) @binding(1) var<storage, read_write> position: array<vec4f>;  // xyz, inverse mass
+@group(0) @binding(2) var<storage, read_write> previous: array<vec4f>;  // xyz, wet mass
+@group(0) @binding(3) var<storage, read_write> anchor: array<vec4f>;    // rest place, anchor share (0 on a hem)
+@group(0) @binding(4) var<storage, read> rest: array<f32>;
+@group(0) @binding(5) var<storage, read_write> bad: atomic<u32>;
+@group(0) @binding(6) var<uniform> batch: Batch;
+@group(0) @binding(7) var sdfTexture: texture_3d<f32>;
+@group(0) @binding(8) var sdfSampler: sampler;
+
+// Verlet step with the anchor spring and the tools. A grabbed vertex loses its mass, so the constraints cannot move it.
+@compute @workgroup_size(64)
+fn integrate(@builtin(global_invocation_id) id: vec3u) {
+  let v = id.x;
+  if (v >= vertexCount()) { return; }
+  var x = position[v].xyz;
+  let home = anchor[v];
+  let old = previous[v];
+  var shift = (x - old.xyz) * params.push.w + params.push.xyz;
+  var next = x;
+  var mass = select(0.0, 1.0, home.w > 0.0);
+  if (mass > 0.0) {
+    let dt = params.compliance.w;
+    for (var t = 0u; t < params.counts.x; t++) {
+      let tool = params.tools[t];
+      if (tool.info.x != BLOW) { continue; }
+      let away = x - tool.centre.xyz;
+      let along = dot(away, tool.vector.xyz);
+      if (along <= 0.0) { continue; }
+      let width = tool.centre.w + 0.1 * along;
+      let across = length(away - tool.vector.xyz * along) / width;
+      shift += tool.vector.xyz * (tool.vector.w * exp(-across * across) * dt * dt);
+    }
+    next = x + clampLength(shift, params.motion.x);
+    next += (home.xyz - next) * params.motion.y;
+    for (var t = 0u; t < params.counts.x; t++) {
+      let tool = params.tools[t];
+      if (tool.info.x == GRAB) {
+        // The neighbours of the grabbed vertex, by their rest places, so that the tip of the tent is not a needle.
+        let pinched = anchor[tool.info.y].xyz;
+        let weight = 1.0 - smoothstep(0.25, 1.0, distance(home.xyz, pinched) / tool.centre.w);
+        if (weight > 0.0) {
+          next = mix(next, home.xyz + tool.centre.xyz - pinched, select(weight * weight * 0.25, 1.0, v == tool.info.y));
+          if (v == tool.info.y) { mass = 0.0; }
+        }
+      } else if (tool.info.x == POKE) {
+        let away = next - tool.centre.xyz;
+        let l = length(away);
+        if (l < tool.centre.w && distance(home.xyz, tool.centre.xyz) < 2.0 * tool.centre.w) {
+          let out = select(tool.vector.xyz, away / max(l, 1e-6), l > 1e-6);
+          next = tool.centre.xyz + out * tool.centre.w;
+        }
+      }
+    }
+    // Tools move the fabric no faster than it may move by itself.
+    next = x + clampLength(next - x, params.motion.x);
+  }
+  if (isBad(next)) {
+    atomicAdd(&bad, 1u);
+    x = home.xyz;
+    next = home.xyz;
+  }
+  previous[v] = vec4f(x, old.w);
+  position[v] = vec4f(next, mass);
+}
+
+// One of the 12 batches: the constraints of one family whose vertices do not overlap.
+@compute @workgroup_size(64)
+fn solve(@builtin(global_invocation_id) id: vec3u) {
+  let v = id.x;
+  if (v >= vertexCount()) { return; }
+  let size = vec2i(params.grid.xy);
+  let at = vec2i(i32(v) % size.x, i32(v) / size.x);
+  let family = batch.family;
+  var colour = at.x & 1;
+  if (family == 1u) { colour = at.y & 1; }
+  if (family == 4u) { colour = (at.x >> 1u) & 1; }
+  if (family == 5u) { colour = (at.y >> 1u) & 1; }
+  if (u32(colour) != batch.colour) { return; }
+  let restLength = rest[6u * v + family];
+  if (restLength <= 0.0) { return; }
+
+  var offsets = array<vec2i, 6>(
+    vec2i(1, 0), vec2i(0, 1), vec2i(1, 1), vec2i(1, -1), vec2i(2, 0), vec2i(0, 2),
+  );
+  // A constraint that would leave an open grid has no rest length, so wrapping is safe here.
+  let to = (at + offsets[family] + size) % size;
+  let other = u32(to.y * size.x + to.x);
+
+  var alpha = params.compliance.x;
+  if (family == 2u || family == 3u) { alpha = params.compliance.y; }
+  if (family >= 4u) { alpha = params.compliance.z; }
+
+  let a = position[v];
+  let b = position[other];
+  let weight = a.w + b.w;
+  let d = a.xyz - b.xyz;
+  let l = length(d);
+  if (weight == 0.0 || l < 1e-7) { return; }
+  let correction = d * ((restLength - l) / (l * (weight + alpha)));
+  position[v] = vec4f(a.xyz + correction * a.w, a.w);
+  position[other] = vec4f(b.xyz - correction * b.w, b.w);
+}
+
+// Keeps the fabric at its distance from the object, with a little friction along it.
+@compute @workgroup_size(64)
+fn collide(@builtin(global_invocation_id) id: vec3u) {
+  let v = id.x;
+  if (v >= vertexCount() || anchor[v].w == 0.0) { return; }
+  let x = position[v];
+  let field = textureSampleLevel(sdfTexture, sdfSampler, (x.xyz - params.sdf.xyz) / params.sdf.w, 0.0);
+  if (field.w >= params.motion.z) { return; }
+  let n = field.xyz / max(length(field.xyz), 1e-6);
+  let out = x.xyz + n * (params.motion.z - field.w);
+  position[v] = vec4f(out, x.w);
+  let old = previous[v];
+  let shift = out - old.xyz;
+  previous[v] = vec4f(old.xyz + (shift - n * dot(shift, n)) * 0.05, old.w);
+}
+
+// Keeps the velocity when the inner step changes its length, as slow motion and the iteration budget do.
+@compute @workgroup_size(64)
+fn rescale(@builtin(global_invocation_id) id: vec3u) {
+  let v = id.x;
+  if (v >= vertexCount()) { return; }
+  let x = position[v].xyz;
+  previous[v] = vec4f(x - (x - previous[v].xyz) * params.motion.w, previous[v].w);
+}
+
+// The shape that the fabric has settled into becomes the place that it is held to and returns to.
+@compute @workgroup_size(64)
+fn adopt(@builtin(global_invocation_id) id: vec3u) {
+  let v = id.x;
+  if (v >= vertexCount()) { return; }
+  let x = position[v].xyz;
+  anchor[v] = vec4f(x, anchor[v].w);
+  previous[v] = vec4f(x, 0.0);
+}
+
+@compute @workgroup_size(64)
+fn restore(@builtin(global_invocation_id) id: vec3u) {
+  let v = id.x;
+  if (v >= vertexCount()) { return; }
+  let home = anchor[v].xyz;
+  position[v] = vec4f(home, position[v].w);
+  previous[v] = vec4f(home, 0.0);
+}

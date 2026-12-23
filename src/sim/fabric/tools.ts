@@ -1,0 +1,129 @@
+// The held pointers of the fabric tools: grab, poke and blow. No GPU here.
+
+import type { PointerSample, SimTool, Vec3 } from '../../contracts/simulation';
+import type { Settings } from '../../contracts/settings';
+import { MAX_TOOLS, type ToolUniform } from './params';
+import type { FabricHit, PickRay } from './picking';
+
+export const FABRIC_TOOLS: ReadonlySet<SimTool> = new Set(['grab', 'poke', 'blow']);
+/** Farthest that a pinched point follows the pointer. */
+const MAX_PULL = 1.2;
+/** Vertices within this distance on the rest shape move with the pinched one, so that the tip stays round. */
+const PINCH_RADIUS = 0.045;
+/** Acceleration of the air at full strength, in units per second squared. */
+const AIR = 60;
+
+interface Held {
+  sample: PointerSample;
+  /** `cameraForward` at the moment of the down, which the drag plane faces. */
+  readonly facing: Vec3;
+  /** The pinched vertex and where it was; 'pending' until the pick of the down has arrived. */
+  grab: { readonly vertex: number; readonly point: Vec3 } | 'pending' | null;
+  /** The place on the rest shape that a poke pushes into. */
+  poke: Vec3 | null;
+}
+
+/** A ray to pick, and what the answer is for. */
+export interface PickRequest {
+  readonly ray: PickRay;
+  readonly pointerId: number;
+  /** hit: the pointerHit event. grab: the vertex to pinch. poke: the place to push. */
+  readonly purpose: 'hit' | 'grab' | 'poke';
+  readonly held: Held | null;
+}
+
+export class FabricTools {
+  private readonly held = new Map<number, Held>();
+  /** Picks that wait for a frame with room. */
+  private requests: PickRequest[] = [];
+
+  /** Takes the samples of one frame. */
+  handle(samples: readonly PointerSample[], cameraForward: Vec3): void {
+    const latest = new Map<number, PointerSample>();
+    for (const sample of samples) {
+      const { pointerId, phase, tool } = sample;
+      latest.set(pointerId, sample);
+      if (phase === 'up' || phase === 'cancel') {
+        this.held.delete(pointerId);
+        continue;
+      }
+      if (phase === 'hover') continue;
+      if (phase === 'down') {
+        const held: Held = { sample, facing: cameraForward, grab: tool === 'grab' ? 'pending' : null, poke: null };
+        this.held.set(pointerId, held);
+        if (held.grab) this.request(sample, 'grab', held);
+      }
+      // A move without a down belongs to a pointer that a reset has let go.
+      const held = this.held.get(pointerId);
+      if (held) held.sample = sample;
+    }
+    for (const sample of latest.values()) {
+      this.request(sample, 'hit', null);
+      const held = this.held.get(sample.pointerId);
+      if (held && sample.tool === 'poke') this.request(sample, 'poke', held);
+    }
+  }
+
+  private request(sample: PointerSample, purpose: PickRequest['purpose'], held: Held | null): void {
+    const { pointerId, origin, direction } = sample;
+    // A newer request replaces the waiting one, except the down of a grab, which keeps its own ray.
+    this.requests = this.requests.filter((r) => r.pointerId !== pointerId || r.purpose !== purpose);
+    this.requests.push({ ray: { origin, direction, atRest: purpose === 'poke' }, pointerId, purpose, held });
+  }
+
+  /** Up to `count` waiting requests, oldest first. */
+  takeRequests(count: number): PickRequest[] {
+    return this.requests.splice(0, count);
+  }
+
+  /** Gives back requests that found no room. */
+  putBack(requests: readonly PickRequest[]): void {
+    this.requests.unshift(...requests);
+  }
+
+  /** The answer to a grab or poke request. It is dropped when the pointer was let go in the meantime. */
+  answer({ pointerId, purpose, held }: PickRequest, hit: FabricHit | null): void {
+    if (!held || this.held.get(pointerId) !== held) return;
+    if (purpose === 'grab') held.grab = hit && { vertex: hit.vertex, point: hit.vertexPosition };
+    if (purpose === 'poke') held.poke = hit && hit.rest;
+  }
+
+  /** What the integrate kernel gets this frame. */
+  uniforms(settings: Readonly<Settings>): ToolUniform[] {
+    const tools: ToolUniform[] = [];
+    for (const { sample, facing, grab, poke } of this.held.values()) {
+      const { tool, origin, direction, pressure } = sample;
+      const strength = settings['tool.strength'] * pressure;
+      const radius = settings['tool.radius'];
+      if (tool === 'grab' && grab && grab !== 'pending') {
+        const target = dragTarget(sample, grab.point, facing);
+        tools.push({ kind: 'grab', centre: target, radius: PINCH_RADIUS, vector: [0, 0, 0], strength: 1, vertex: grab.vertex });
+      } else if (tool === 'poke' && poke) {
+        // The ball sits in front of the surface and reaches into it by up to three quarters of its radius.
+        const back = radius * (1 - 0.75 * strength);
+        const centre = poke.map((p, k) => p - direction[k]! * back) as unknown as Vec3;
+        tools.push({ kind: 'poke', centre, radius, vector: direction, strength, vertex: 0 });
+      } else if (tool === 'blow') {
+        tools.push({ kind: 'blow', centre: origin, radius, vector: direction, strength: AIR * strength, vertex: 0 });
+      }
+    }
+    return tools.slice(0, MAX_TOOLS);
+  }
+
+  clear(): void {
+    this.held.clear();
+    this.requests = [];
+  }
+}
+
+/** Where the pointer ray meets the plane through `point` that faces `facing`, at most MAX_PULL from the point. */
+export function dragTarget({ origin, direction }: PointerSample, point: Vec3, facing: Vec3): Vec3 {
+  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const along = dot(direction, facing);
+  if (Math.abs(along) < 1e-6) return point;
+  const t = dot([point[0] - origin[0], point[1] - origin[1], point[2] - origin[2]], facing) / along;
+  const offset = origin.map((o, k) => o + direction[k]! * t - point[k]!);
+  const length = Math.hypot(...offset);
+  const share = length > MAX_PULL ? MAX_PULL / length : 1;
+  return point.map((p, k) => p + offset[k]! * share) as unknown as Vec3;
+}
