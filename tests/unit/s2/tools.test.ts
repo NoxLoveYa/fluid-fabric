@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultSettings } from '../../../src/contracts/settings';
 import type { PointerPhase, PointerSample, SimTool, Vec3 } from '../../../src/contracts/simulation';
 import type { FabricHit } from '../../../src/sim/fabric/picking';
-import { dragTarget, FabricTools } from '../../../src/sim/fabric/tools';
+import { dragTarget, FabricTools, tent } from '../../../src/sim/fabric/tools';
 
 const FORWARD: Vec3 = [0, 0, -1];
 const SETTINGS = defaultSettings();
@@ -72,6 +72,34 @@ describe('FabricTools', () => {
     tools.clear();
     tools.handle([sample('move', 'blow')], FORWARD);
     expect(tools.uniforms(SETTINGS)).toEqual([]);
+  });
+});
+
+describe('tent', () => {
+  const picked = { point: [0, 0, 0.5] as Vec3, normal: [0, 0, 1] as Vec3 };
+  const shape = (target: Vec3, radius = 0.08, stretch = 0.6) => tent(picked, target, radius, stretch);
+
+  it('reaches farther for a longer pull and a larger tool, and less far on stretchy fabric', () => {
+    const { reach } = shape([0, 0, 0.9]);
+    expect(shape([0, 0, 1.3]).reach).toBeGreaterThan(reach);
+    expect(shape([0, 0, 0.9], 0.2).reach).toBeGreaterThan(reach);
+    expect(shape([0, 0, 0.9], 0.08, 1).reach).toBeLessThan(reach);
+  });
+
+  it('has a blunter tip for a larger tool, within bounds', () => {
+    expect(shape([0, 0, 0.9], 0.2).tip).toBeGreaterThan(shape([0, 0, 0.9]).tip);
+    expect(shape([0, 0, 0.9], 0.001).tip).toBe(0.012);
+    expect(shape([0, 0, 0.9], 1).tip).toBe(0.16);
+  });
+
+  it('guides a pull outward or along the object, and not one into it', () => {
+    expect(shape([0, 0, 0.9]).guide).toBe(1);
+    expect(shape([0.4, 0, 0.5]).guide).toBe(1);
+    expect(shape([0, 0, 0.1]).guide).toBe(0);
+    const slight = shape([0.4, 0, 0.38]).guide;
+    expect(slight).toBeGreaterThan(0);
+    expect(slight).toBeLessThan(1);
+    expect(shape([0, 0, 0.5]).guide).toBe(1);
   });
 });
 

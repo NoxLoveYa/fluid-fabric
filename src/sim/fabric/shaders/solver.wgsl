@@ -17,6 +17,30 @@ struct Batch {
 /** How many times stronger than usual the anchor of a fully slack vertex is, less one. */
 const SLACK_ANCHOR = 5.0;
 
+/** Above 1 the flanks of a pulled tent curve inward, as stretched fabric does. */
+const CONE_POWER = 1.6;
+/** Height of the cone above which the guide grows toward a hard one. */
+const FIRM = 0.88;
+/** Depth behind the picked point, against its normal, over which the guide of a pull fades out. */
+const BEHIND = vec2f(0.02, 0.18);
+// The cone that a pull is guided into: how far vertex v follows the pinched one, and how firmly. 1 at the pinched
+// vertex and 0 at the reach, with a rounded tip. Threads alone would give a needle, as any membrane under a point load.
+fn cone(tool: Tool, v: u32, home: vec3f, pinched: vec3f) -> vec2f {
+  let reach = tool.centre.w;
+  let tip = tool.surface.w;
+  let height = 1.0 - (length(vec2f(distance(home, pinched), tip)) - tip) / (length(vec2f(reach, tip)) - tip);
+  if (height <= 0.0) { return vec2f(0.0); }
+  // Another strand of the object may be near in space but is far along the cloth, and does not follow.
+  var rows = abs(i32(v / params.grid.x) - i32(tool.info.y / params.grid.x));
+  if (params.grid.z == 1u) { rows = min(rows, i32(params.grid.y) - rows); }
+  let near = 1.0 - smoothstep(1.0, 1.6, f32(rows) * params.cloth.x / reach);
+  // Fabric on the far side of the object, behind the picked point, would be taken into it.
+  let front = 1.0 - smoothstep(BEHIND.x, BEHIND.y, dot(pinched - home, tool.surface.xyz));
+  // The vertices next to the pinched one follow almost as it does, so that it does not stick out of the tip.
+  let firm = mix(params.cloth.z, 1.0, smoothstep(FIRM, 1.0, height));
+  return vec2f(pow(height, CONE_POWER), firm * tool.vector.w * near * front * smoothstep(0.0, 0.5, height));
+}
+
 // Verlet step with the anchor spring and the tools. A grabbed vertex loses its mass, so the constraints cannot move it.
 @compute @workgroup_size(64)
 fn integrate(@builtin(global_invocation_id) id: vec3u) {
@@ -45,12 +69,16 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
     for (var t = 0u; t < params.counts.x; t++) {
       let tool = params.tools[t];
       if (tool.info.x == GRAB) {
-        // The neighbours of the grabbed vertex, by their rest places, so that the tip of the tent is not a needle.
-        let pinched = anchor[tool.info.y].xyz;
-        let weight = 1.0 - smoothstep(0.25, 1.0, distance(home.xyz, pinched) / tool.centre.w);
-        if (weight > 0.0) {
-          next = mix(next, home.xyz + tool.centre.xyz - pinched, select(weight * weight * 0.25, 1.0, v == tool.info.y));
-          if (v == tool.info.y) { mass = 0.0; }
+        if (v == tool.info.y) {
+          next = tool.centre.xyz;
+          mass = 0.0;
+        } else {
+          let pinched = anchor[tool.info.y].xyz;
+          let follow = cone(tool, v, home.xyz, pinched);
+          // Only the height along the pull is guided. Sideways the threads are free to draw in, as they do on a cone.
+          let pull = tool.centre.xyz - pinched;
+          let axis = pull / max(length(pull), 1e-6);
+          next += axis * (dot(home.xyz + pull * follow.x - next, axis) * follow.y);
         }
       } else if (tool.info.x == POKE) {
         let away = next - tool.centre.xyz;

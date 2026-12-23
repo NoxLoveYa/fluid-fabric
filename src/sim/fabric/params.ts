@@ -1,10 +1,11 @@
 // The Params uniform of shaders/params.wgsl, and the physical constants of the solver.
 
 import { HALF_EXTENT } from '../../geometry/distanceField';
-import { FABRIC_OFFSET } from '../../geometry/fabricGrid';
+import type { FabricGrid } from '../../geometry/fabricGrid';
+import { FABRIC_OFFSET, PRETENSION } from '../../geometry/fabricGrid';
 import type { Vec3 } from '../../contracts/simulation';
 
-export const PARAMS_BYTES = 6 * 16 + 4 * 48;
+export const PARAMS_BYTES = 7 * 16 + 4 * 64;
 export const MAX_TOOLS = 4;
 export const TOOL_KIND = { grab: 1, poke: 2, blow: 3 } as const;
 
@@ -13,18 +14,24 @@ export interface ToolUniform {
   readonly kind: keyof typeof TOOL_KIND;
   /** grab: target of the grabbed vertex; poke: centre of the ball; blow: origin of the air. */
   readonly centre: Vec3;
+  /** grab: how far around the pinched vertex the fabric follows, on the rest shape. */
   readonly radius: number;
   /** blow: direction and acceleration. poke: direction of the push. */
   readonly vector: Vec3;
   readonly strength: number;
   /** grab: the grabbed vertex. */
   readonly vertex: number;
+  /** grab: the outward normal where the fabric was picked, and how blunt the tip of the tent is. */
+  readonly normal?: Vec3;
+  readonly tip?: number;
 }
 
 /** Structural compliance over dt squared, at the inner step that it was tuned at. */
 const TUNED_STEP = 1 / 720;
 const DAMPING = 3;
 const ANCHOR_FREQUENCY = 10;
+/** How firmly the fabric around a pinched point is guided into the shape of a tent, as a spring like the anchor. */
+const GUIDE_FREQUENCY = 400;
 /** Damping while a new fabric settles into its shape, without anchors. More than this, and slow waves creep instead of settling. */
 const SETTLE_DAMPING = 2;
 /** Longest move of one substep in particle spacings, so that contact of part S4 is found before a crossing. */
@@ -44,7 +51,8 @@ export interface Step {
 }
 
 export function writeParams(
-  device: GPUDevice, buffer: GPUBuffer, grid: { readonly cells: readonly [number, number]; readonly rows: number; readonly closedV: boolean },
+  device: GPUDevice, buffer: GPUBuffer,
+  grid: Pick<FabricGrid, 'cells' | 'rows' | 'closedV' | 'uvWorldSize'>,
   step: Step, tools: readonly ToolUniform[],
 ): void {
   const data = new ArrayBuffer(PARAMS_BYTES);
@@ -61,11 +69,14 @@ export function writeParams(
   floats.set([alpha, 2 * alpha, 30 * alpha, dt], 12);
   floats.set([-HALF_EXTENT, -HALF_EXTENT, -HALF_EXTENT, 2 * HALF_EXTENT], 16);
   words[20] = tools.length;
+  const guide = GUIDE_FREQUENCY ** 2 * squared;
+  floats.set([(grid.uvWorldSize[1] * PRETENSION) / grid.cells[1], 0, guide / (1 + guide)], 24);
   tools.forEach((tool, i) => {
-    const at = 24 + i * 12;
+    const at = 28 + i * 16;
     floats.set([...tool.centre, tool.radius], at);
     floats.set([...tool.vector, tool.strength], at + 4);
     words.set([TOOL_KIND[tool.kind], tool.vertex], at + 8);
+    floats.set([...(tool.normal ?? [0, 0, 0]), tool.tip ?? 0], at + 12);
   });
   device.queue.writeBuffer(buffer, 0, data);
 }
