@@ -9,6 +9,8 @@ export const TRAY = { min: [-0.6, -1.02, -0.3], max: [0.6, 1.6, 0.3] } as const;
 export const DEATH_Y = -1.8;
 /** Particle mass over fabric vertex mass at density 1. */
 const MASS_RATIO = 0.5;
+// Tuned for gate G3 (ARCHITECTURE.md section 6): at 1 the 0.085 net let 93% reach the object, at 2 it lets 78%.
+const PASS_SCALE = 2;
 /** Structural compliance over dt squared at an inner step of 1/720 s, from the stretch setting. */
 const COMPLIANCE = 0.5 + 2 * FABRIC_DEFAULTS.stretch;
 const ANCHOR_FREQUENCY = 10;
@@ -64,7 +66,7 @@ export function simParams(config: SceneConfig, grid: FabricGrid): SimParams {
   const words = new Uint32Array(uniform);
   floats.set([spacing, 2.2 * spacing, radius, Math.min(radius, 0.5 * FABRIC_OFFSET)], 0);
   floats.set([dtSub, dtInner, GRAVITY, clamp * spacing], 4);
-  floats.set([density, (0.2 * gradients) / density ** 2, MASS_RATIO * INK.density, radius * (1 + INK.surfaceTension)], 8);
+  floats.set([density, (0.2 * gradients) / density ** 2, MASS_RATIO * INK.density, PASS_SCALE * radius * (1 + INK.surfaceTension)], 8);
   floats.set([
     1 - Math.exp(-(0.5 + 600 * INK.viscosity ** 3) * dtSub),
     1.2 * INK.surfaceTension * 3,

@@ -194,6 +194,11 @@ test('G2 no leaks through closed latex while dragged', async ({ page }) => {
     flags = state.flags;
     inside.push(countInside(now, triangles, state.alive));
   }
+  // The nozzle emits whole layers, so the last few of the 20,000 leave just after the tenth second.
+  await advance(page, 1);
+  const last = await particles(page);
+  flags = last.flags;
+  inside.push(countInside(await fabric(page), triangles, last.alive));
   const emitted = await page.evaluate(() => window.__proto!.emitted());
   const result = {
     adapter, emitted, insideEachSecond: inside, finalShare: inside.at(-1)! / emitted, worstShare: Math.max(...inside) / emitted,
