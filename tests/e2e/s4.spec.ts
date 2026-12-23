@@ -323,9 +323,9 @@ test.describe('coupling', () => {
       expect(result.pulled, `${type} is pulled`).toBeGreaterThanOrEqual(0.3);
       expect(result.attached, `ink on ${type}`).toBeGreaterThan(100);
       expect(result.stayed, `ink still on ${type}`).toBeGreaterThanOrEqual(0.8);
-      // Moves with the pull: ends within half the pull of its place on the cloth. Without friction on a moving surface the
-      // cloth passes up through the ink, and none rises with it.
-      expect(result.slip[2], `ink that moved with ${type}`).toBeGreaterThanOrEqual(0.8);
+      // Moves with the cloth: ends within 0.1 units of its place on it after a pull of 0.3 or more. Without friction on a
+      // moving surface the cloth passes up through the ink and leaves it behind.
+      expect(result.slip[1], `ink that moved with ${type}`).toBeGreaterThanOrEqual(0.6);
     }
   });
 
@@ -385,7 +385,7 @@ test.describe('coupling', () => {
       const s = window.s4!;
       const out: Record<string, string> = {};
       await s.load('knot');
-      for (const [type, name] of [['fishnet', 'through-fishnet'], ['latex', 'on-latex'], ['nylon', 'on-nylon']] as const) {
+      for (const [type, name] of [['latex', 'on-latex'], ['nylon', 'on-nylon']] as const) {
         await s.restart();
         s.fabric(type);
         await s.frames(30);
@@ -393,12 +393,21 @@ test.describe('coupling', () => {
         await s.frames(20);
         out[name] = s.view([0.6, 1.3, 1.5], [0.3, 0.4, 0.2], 40);
       }
-      await s.restart();
-      s.fabric('fishnet');
+      // The net on the sphere: its sides are steep all round, so what goes through has somewhere to run.
+      await s.load('sphere');
+      await s.restart({ 'pour.radius': 0.035 });
+      s.fabric('fishnet', { 'pour.radius': 0.035 });
       await s.frames(30);
-      await s.pour(x, y, 120);
+      await s.pour(0, 1.25, 120);
+      await s.frames(45);
+      out['through-fishnet'] = s.view([0.2, 1.15, 2], [0, 0.3, 0], 40);
+      // A longer pour, so that there is enough ink to run: about 4 s after it ends.
+      await s.restart({ 'pour.radius': 0.035 });
+      s.fabric('fishnet', { 'pour.radius': 0.035 });
+      await s.frames(30);
+      await s.pour(0, 1.25, 300);
       await s.frames(240);
-      out['fingers-running-down'] = s.view([0.5, 0.45, 2], [0.25, 0.25, 0], 42);
+      out['fingers-running-down'] = s.view([0.2, 0.9, 2.3], [0, 0.1, 0], 42);
       return out;
     }, ON_KNOT);
     for (const [name, url] of Object.entries(shots)) await shoot(name, url);

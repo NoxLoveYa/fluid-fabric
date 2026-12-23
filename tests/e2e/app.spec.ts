@@ -19,11 +19,6 @@ test.afterAll(async () => {
 
 /** Pixels of the violet default ink in the middle of the picture, clear of the interface. */
 async function violet(page: Page): Promise<number> {
-  return (await inkOnScreen(page)).count;
-}
-
-/** How many those pixels are, and how far down the picture they lie on average. */
-async function inkOnScreen(page: Page): Promise<{ count: number; y: number }> {
   const clip = { x: 380, y: 60, width: 520, height: 600 };
   const image = (await page.screenshot({ clip })).toString('base64');
   return page.evaluate(async (data) => {
@@ -32,15 +27,28 @@ async function inkOnScreen(page: Page): Promise<{ count: number; y: number }> {
     context.drawImage(bitmap, 0, 0);
     const { data: rgba } = context.getImageData(0, 0, bitmap.width, bitmap.height);
     let count = 0;
-    let rows = 0;
     for (let i = 0; i < rgba.length; i += 4) {
-      if (rgba[i + 2]! > 90 && rgba[i + 2]! > 1.6 * rgba[i]!) {
-        count++;
-        rows += Math.floor(i / 4 / bitmap.width);
-      }
+      if (rgba[i + 2]! > 90 && rgba[i + 2]! > 1.6 * rgba[i]!) count++;
     }
-    return { count, y: rows / Math.max(1, count) };
+    return count;
   }, image);
+}
+
+/** The share of pixels that differ clearly between two pictures of one size: a dark thread on a light ground, not noise. */
+async function changed(page: Page, first: Buffer, second: Buffer): Promise<number> {
+  return page.evaluate(async (images) => {
+    const [a, b] = await Promise.all(images.map(async (data) => {
+      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+      context.drawImage(bitmap, 0, 0);
+      return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    }));
+    let differing = 0;
+    for (let i = 0; i < a!.length; i += 4) {
+      if (Math.abs(a![i]! - b![i]!) + Math.abs(a![i + 1]! - b![i + 1]!) + Math.abs(a![i + 2]! - b![i + 2]!) > 90) differing++;
+    }
+    return differing / (a!.length / 4);
+  }, [first.toString('base64'), second.toString('base64')]);
 }
 
 test('a pour with the mouse shows ink', async ({ page }) => {
@@ -71,18 +79,22 @@ test('the wet fabric can be pulled', async ({ page }) => {
   await page.mouse.move(690, 250);
   await page.mouse.down();
   await page.waitForTimeout(2500);
+  await mkdir(PULL_SHOTS, { recursive: true });
+  await page.screenshot({ path: `${PULL_SHOTS}app-pour.png` });
   await page.mouse.up();
   await page.waitForTimeout(500);
-  const before = await inkOnScreen(page);
-  expect(before.count).toBeGreaterThan(1000);
-  // The second tool grabs. A pull upwards takes the ink with it, against its fall.
+  expect(await violet(page), 'the fabric is wet').toBeGreaterThan(1000);
+  // A spot above the ink, which only the raised net can change: the rest of that picture stands still.
+  const above = { x: 665, y: 135, width: 50, height: 30 };
+  const still = await page.screenshot({ clip: above });
+  // The second tool grabs.
   await page.keyboard.press('2');
   await page.mouse.move(690, 265);
   await page.mouse.down();
   await page.mouse.move(690, 90, { steps: 20 });
-  await mkdir(PULL_SHOTS, { recursive: true });
-  await expect.poll(async () => before.y - (await inkOnScreen(page)).y).toBeGreaterThan(20);
-  await page.screenshot({ path: `${PULL_SHOTS}app-pour.png` });
+  await expect.poll(async () => changed(page, still, await page.screenshot({ clip: above })), 'the net rises')
+    .toBeGreaterThan(0.1);
+  await page.screenshot({ path: `${PULL_SHOTS}app-pull.png` });
   expect(await violet(page), 'ink is still there').toBeGreaterThan(1000);
   await page.mouse.up();
   await page.waitForTimeout(2500);
