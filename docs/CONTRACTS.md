@@ -13,7 +13,7 @@ These are the exact TypeScript interfaces between the simulation (dev) and the r
 
 ## Settings schema
 
-Settings are one flat record. The same schema drives validation, the panel, randomise, presets, the share link and local saves. Every number is a normalised artist value unless its label names a unit; the mapping to physical values is in [ARCHITECTURE.md, "One solver, four fluids"](ARCHITECTURE.md#one-solver-four-fluids).
+Settings are one flat record. The same schema drives validation, the panel, randomise, presets, the share link and local saves. Every number is a normalised artist value unless its label names a unit; the mapping to physical values is in [SIMULATION.md, "One solver, four fluids"](SIMULATION.md#one-solver-four-fluids).
 
 ```ts
 // file: src/contracts/settings.ts
