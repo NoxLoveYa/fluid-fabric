@@ -1,6 +1,6 @@
 // Fine warp knit: wavy courses in turn that almost touch, which leaves rows of small hexagonal openings.
 
-import { FINENESS } from './fineness';
+import { FINENESS } from '../../contracts/weave';
 import { curve, ThreadField } from './threadField';
 
 export function nylon(): Uint8Array {

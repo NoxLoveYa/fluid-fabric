@@ -1,6 +1,6 @@
 // Plain weft knit: one yarn per course, bent into loops that reach through the loops of the next course.
 
-import { FINENESS } from './fineness';
+import { FINENESS } from '../../contracts/weave';
 import { curve, ThreadField } from './threadField';
 
 /** Stitches across and courses along one repeat, which makes a stitch half again as wide as a course is high. */

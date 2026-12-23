@@ -41,7 +41,7 @@ describe('contracts', () => {
 });
 
 // The expected values were worked out by hand from the formulas in the contract.
-describe('weave functions at ten fixed points', () => {
+describe('weave functions at fixed points', () => {
   it.each([
     [[0.87, 9.2], 0.085, [10, 108]],
     [[0.87, 9.2], 0.2, [4, 46]],
@@ -61,6 +61,7 @@ describe('weave functions at ten fixed points', () => {
 
   it.each([
     [0.7, 0, 'fishnet', 0.1, 0.1, 1, 1.5, 0.03],
+    [0.7, 0, 'lace', 0.1, 0.1, 1, 1.5, 0.006],
     [0.7, 0.8, 'lace', 0.1, 0.1, 1, 1.5, -0.05],
     [1, 0, 'latex', 0.05, 0.1, 2, 2, -0.025],
   ] as const)('openingClearance(%d, %d, %s, ...)', (tileR, tileA, type, netSize, halfWidth, strainU, strainV, expected) => {

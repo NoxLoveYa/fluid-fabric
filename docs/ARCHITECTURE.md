@@ -267,7 +267,7 @@ The G1 limit is 4.0 ms although the budget is 4.5 ms, because the maps are missi
 
 ## Data layouts inside the simulation
 
-N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cells[1]`. Outputs for the renderer are listed in [CONTRACTS.md](CONTRACTS.md#simulation).
+N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cells[1]` for a tube and `cells[0] * (cells[1] + 1)` for a sleeve. Outputs for the renderer are listed in [CONTRACTS.md](CONTRACTS.md#simulation).
 
 | Buffer | Element | Count | Content |
 |---|---|---|---|

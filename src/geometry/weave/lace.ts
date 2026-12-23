@@ -2,7 +2,7 @@
 // corners, curved stems with leaves between them, and a scalloped cord with picots.
 
 import { WEAVE_TILE_SIZE } from '../../contracts/weave';
-import { FINENESS } from './fineness';
+import { FINENESS } from '../../contracts/weave';
 import { curve, ThreadField, type ThreadPoint } from './threadField';
 
 /** The net looks thinner than the cords of the motifs by this distance. */
