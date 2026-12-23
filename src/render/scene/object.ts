@@ -130,13 +130,16 @@ export function createObjectLayer(decal: Decal, openness: Openness, toon: ToonLo
   const opacity = opacityOf(fluids, pigment).toVar();
   const hue = pigment.div(max(max(pigment.x, pigment.y), max(pigment.z, 0.02))).max(0.03);
   // A pale fluid on pale paint must not get darker than both.
-  const glass = max(base.mul(hue.pow(vec3(cover.mul(opacity.mul(1.6).min(1)).mul(0.75)))), min(base, pigment));
+  // Clear water leaves a wet place: a little deeper in colour, with a dark line where it ends.
+  const clear = smoothstep(0.25, 0.05, opacity).toVar();
+  const glass = max(base.mul(hue.pow(vec3(cover.mul(max(opacity.mul(1.6).min(1), clear.mul(0.7))).mul(0.75)))), min(base, pigment))
+    .mul(cover.mul(0.1).add(bank.mul(0.22)).mul(clear).oneMinus());
   const hides = cover.mul(cover).mul(smoothstep(0.15, 0.7, opacity)).mul(0.96).toVar();
   const colored = mix(glass, pigment, hides);
   const mirrored = positionWorldDirection.reflect(normalWorld);
   const open = openness.toward(positionLocal, normal, mirrored).toVar();
   // The colour of a metal is its reflection.
-  const metal = metalness.mul(printed.mul(0.85).oneMinus()).mul(cover.oneMinus()).toVar();
+  const metal = metalness.mul(printed.mul(0.85).oneMinus()).mul(hides.oneMinus()).toVar();
   material.colorNode = vec4(colored.mul(mix(1, open.mul(0.8).add(0.2), metal)), 1);
   material.roughnessNode = mix(mix(roughness, max(roughness, 0.3), printed), 0.12, cover);
   material.metalnessNode = metal;

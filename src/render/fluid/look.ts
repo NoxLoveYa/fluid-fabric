@@ -71,6 +71,9 @@ export function opacityOf(fluids: Fluids, color: Node<'vec3'>): Node<'float'> {
 /** How dark the shadow of a fluid is that scatters this much. */
 export const shadeOf = (scatter: Node<'float'>) => scatter.div(-90).exp().oneMinus().mul(0.8).add(0.2);
 
+/** 1 for a fluid that hides nothing, such as water, and 0 from jelly on. */
+export const glassOf = (look: FluidLook, body: Node<'vec4'>) => body.w.mul(look.spacing).mul(-9).exp();
+
 /** How much a strand of this fluid hides of what is behind it. */
 export const hidesOf = (look: FluidLook, fluid: Node<'int'>) => look.body.element(fluid).w.mul(look.spacing).mul(-2).exp().oneMinus();
 
@@ -83,9 +86,9 @@ export function setFluidLook(look: FluidLook, settings: Readonly<Settings>): voi
     (look.body.array![i] as Vector4).set(r, g, b, 2300 * (1 - clear) ** 5.5);
     // Nearly clear fluid keeps only a hint of its colour.
     const tint = 34 * (0.12 + 0.88 * Math.min(1, 2.6 * (1 - clear)));
-    const core = 1 - Math.max(0, (clear - 0.55) / 0.45) ** 1.5;
+    const core = 1 - 0.72 * Math.max(0, (clear - 0.55) / 0.45) ** 1.5;
     const part = Math.min(1, Math.max(0, (clear - 0.4) / 0.15));
-    (look.drawn.array![i] as Vector4).set(core, core + (0.66 - 0.46 * Math.max(0, (clear - 0.6) / 0.4) - core) * part * part * (3 - 2 * part), settings[`fluid.${id}.gloss`], Math.max(0, (clear - 0.6) / 0.4));
+    (look.drawn.array![i] as Vector4).set(core, core + (0.72 - 0.12 * Math.max(0, (clear - 0.6) / 0.4) - core) * part * part * (3 - 2 * part), settings[`fluid.${id}.gloss`], Math.max(0, (clear - 0.6) / 0.4));
     const taken = (share: number) => -Math.log(Math.max(share, 0.004)) * tint;
     (look.filter.array![i] as Vector4).set(taken(r), taken(g), taken(b), 0.03 + 0.5 * (1 - settings[`fluid.${id}.gloss`]) ** 1.3);
   });

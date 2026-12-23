@@ -3,7 +3,7 @@
 import { HalfFloatType, NodeMaterial, QuadMesh, RenderTarget, type Euler, type Material, type Node, type Texture, type WebGPURenderer } from 'three/webgpu';
 import { exp, float, Fn, fwidth, If, ivec2, max, min, mix, normalize, screenCoordinate, screenUV, smoothstep, texture, vec2, vec3, vec4 } from 'three/tsl';
 import type { FluidLayer } from './fluid';
-import { shadeOf } from './fluid/look';
+import { glassOf, shadeOf } from './fluid/look';
 import { shadeFluid } from './fluid/shading';
 import { distanceAt, within } from './fluid/shapes';
 import type { Openness } from './scene/object';
@@ -78,13 +78,18 @@ export function createComposite(input: CompositeInput): Composite {
   };
 }
 
+/** How far clear fluid leans outward along its outline, as the sine of the angle, and how much farther it bends what is behind it. */
+const MENISCUS = 0.62;
+const LENS = 1.9;
+
 /**
- * Share of the light that a place on the object loses to fluid right above it. The shadow map is too coarse for a drop
+ * Share of the light that a place on the object loses to fluid right above it, and what clear fluid gathers there. The shadow map is too coarse for a drop
  * that lies on the surface, so this looks a few steps towards the light in the picture itself. The higher the fluid, the
  * softer and lighter its shadow, so it is darkest right at the fluid.
  */
-function contactShadow({ look, thickness, coarse }: FluidLayer, position: Node<'vec3'>): Node<'float'> {
+function contactShadow({ look, thickness, coarse }: FluidLayer, position: Node<'vec3'>): Node<'vec2'> {
   const dark = [0, 1, 2, 3].map((i) => shadeOf(look.body.element(i).w));
+  const glass = [0, 1, 2, 3].map((i) => glassOf(look, look.body.element(i)));
   const steps = [0.5, 1.1, 1.8, 2.6].map((height) => {
     const seen = look.cameraView.mul(vec4(position.add(look.toLight.mul(look.spacing.mul(height))), 1)).toVar();
     const distance = seen.z.negate();
@@ -93,11 +98,13 @@ function contactShadow({ look, thickness, coarse }: FluidLayer, position: Node<'
     const thick = way.x.mul(dark[0]!).add(way.y.mul(dark[1]!)).add(way.z.mul(dark[2]!)).add(way.w.mul(dark[3]!));
     const above = texture(coarse, at).level(look.level).toVar();
     const near = smoothstep(9, 4, above.x.div(max(above.w, 1e-6)).sub(distance).abs().div(look.spacing));
-    return exp(thick.div(look.spacing).mul(-2.4)).oneMinus().mul(near).mul(1.1 - height * 0.3)
-      // A speck is smaller than a texel here, and would throw a dark dot larger than itself.
-      .mul(smoothstep(0.08, 0.4, above.w));
+    // A speck is smaller than a texel here, and would throw a dark dot larger than itself.
+    const sure = near.mul(1.1 - height * 0.3).mul(smoothstep(0.08, 0.4, above.w));
+    const clear = way.x.mul(glass[0]!).add(way.y.mul(glass[1]!)).add(way.z.mul(glass[2]!)).add(way.w.mul(glass[3]!)).div(look.spacing);
+    // Thin at its edge, clear fluid throws a shadow, and where it is thick it gathers the light into a spot.
+    return vec2(exp(thick.div(look.spacing).mul(-2.4)).oneMinus(), smoothstep(1.1, 3, clear)).mul(sure).toVar();
   });
-  return steps.reduce((a, b) => max(a, b)).mul(0.78);
+  return vec2(steps.map(({ x }) => x).reduce((a, b) => max(a, b)).mul(0.78), steps.map(({ y }) => y).reduce((a, b) => max(a, b)));
 }
 
 const over = (front: Node<'vec4'>, back: Node<'vec3'>) => front.rgb.add(back.mul(front.a.oneMinus()));
@@ -146,15 +153,18 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
     const placeAt = (distance: Node<'float'>) => look.cameraWorld.mul(vec4(onScreen.mul(distance), distance.negate(), 1)).xyz;
     const objectAt = distanceAt(base.depthTexture!, pixel, look.planes).toVar();
     const contact = float(0).toVar();
+    const gathered = float(0).toVar();
     // Three levels up, a pixel covers more than the longest shadow.
     If(texture(fluid.coarse, screenUV).level(look.level.add(3)).w.greaterThan(1e-4), () => {
-      contact.assign(contactShadow(fluid, placeAt(objectAt)));
+      const found = contactShadow(fluid, placeAt(objectAt)).toVar();
+      contact.assign(found.x);
+      gathered.assign(found.y);
     });
     const plain = drawn ? drawnBase(input) : texture(base.texture, screenUV).level(float(0)).rgb;
     // In a drawing, fluid throws a small hard shadow on what it lies on.
     const behind = (drawn
       ? mix(plain, toned(toon, plain, float(0.75)), smoothstep(0.22, 0.4, contact))
-      : plain.mul(contact.oneMinus())).toVar();
+      : plain.mul(contact.oneMinus()).mul(gathered.mul(0.55).add(1))).toVar();
     const result = over(fabric, behind).toVar();
 
     // Enlarges the surface to the size of the picture. The outline is blended evenly and cut afterwards, so its edge is
@@ -272,17 +282,31 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
         const most = max(max(shares.x, shares.y), max(shares.z, shares.w)).max(1e-9);
         const strong = shares.div(most).pow(vec4(6)).toVar();
         const way = strong.div(max(strong.dot(vec4(1)), 1e-6)).mul(whole).toVar();
+        // Clear fluid shows only by what it bends and mirrors, and the blur has made its edge flat. It gets the round edge of
+        // a drop back, which leans outward along the outline.
+        const glassy = drawn ? float(0) : [way.x, way.y, way.z, way.w]
+          .map((part, i) => part.mul(glassOf(look, look.body.element(i)))).reduce((a, b) => a.add(b)).div(whole).toVar();
+        const border = smoothstep(0.95, 0.5, outline).toVar();
+        if (!drawn) {
+          const [a, b, c, d] = taps.map(({ value }) => value.z) as [Node<'float'>, Node<'float'>, Node<'float'>, Node<'float'>];
+          const slope = vec2(a.add(c).sub(b).sub(d), c.add(d).sub(a).sub(b)).toVar();
+          const outward = slope.div(max(slope.length(), 1e-3)).toVar();
+          // A thread is round already.
+          tilt.addAssign(outward.mul(max(border.mul(MENISCUS).sub(tilt.dot(outward)), 0)).mul(glassy));
+          tilt.divAssign(max(tilt.length().div(0.96), 1));
+          normal.assign(normalize(look.cameraWorld.mul(vec4(tilt, max(tilt.dot(tilt).oneMinus(), 1e-4).sqrt(), 0)).xyz));
+        }
         const { light, passes } = drawn
           ? drawFluid(look, toon, {
             normal: vec3(tilt, max(tilt.dot(tilt).oneMinus(), 1e-4).sqrt()), way, bend, lit: smoothstep(0.24, 0.3, openness.toward(position, normal, look.toLight)),
             ...rims(input, last, distance, large),
           })
-          : shadeFluid(look, environment, openness, { position, normal, ray, way, bend });
+          : shadeFluid(look, environment, openness, { position, normal, ray, way, bend, glassy, border });
 
         // What is behind, seen through a curved surface. Things in front of the fluid must not be pulled into it.
         // In a drawing the threads bend, but stay whole.
         const full = min(whole.mul(1.1).add(look.spacing.mul(0.6)), 0.16);
-        const reach = drawn ? full.mul(0.4) : full;
+        const reach = drawn ? full.mul(0.4) : full.mul(glassy.mul(LENS - 1).add(1));
         const bent = screenUV.sub(tilt.mul(vec2(1, -1)).mul(reach).div(look.tangent.mul(2).mul(distance))).clamp(0.001, 0.999).toVar();
         const margin = look.spacing.mul(2);
         const from = distanceAt(base.depthTexture!, ivec2(bent.mul(look.picture)), look.planes).greaterThan(distance.sub(margin)).select(bent, screenUV).toVar();
