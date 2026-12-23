@@ -33,8 +33,10 @@ export interface FluidChecks {
   drawFabric(shown: boolean): void;
   /** GPU time of each frame in milliseconds, from the first pass to the last. */
   frameTimes(frames: number): Promise<number[]>;
-  counts(): { readonly textures: number; readonly geometries: number };
+  counts(): { readonly textures: number; readonly geometries: number; readonly programs: number };
   live(): number;
+  /** Where the camera stands. */
+  eye(): readonly [number, number, number];
   /** What the simulation tells about a pointer at this place on the screen, 0 to 1. Fluid counts as a surface too. */
   pick(x: number, y: number): PointerHit | null;
   hit(hit: PointerHit | null, toolRadius: number): void;
@@ -246,10 +248,11 @@ window.fluidChecks = {
     return (await Promise.all(times)).flatMap((time) => (time ? [time.delta] : []));
   },
   counts() {
-    const { textures, geometries } = context.renderer.info.memory;
-    return { textures, geometries };
+    const { textures, geometries, programs } = context.renderer.info.memory;
+    return { textures, geometries, programs };
   },
   live: () => liquid.fluid.count,
+  eye: () => stage.camera.position.toArray(),
   pick(x, y) {
     const ray = new Raycaster();
     stage.camera.updateMatrixWorld();

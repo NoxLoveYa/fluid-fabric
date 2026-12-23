@@ -33,7 +33,8 @@ export function createRing(look: FluidLook) {
         const from = look.eye.add(ray.mul(away)).sub(centre).length().toVar();
         const pixels = max(screenSize.y.div(1080), 1);
         const off = abs(from.sub(radius)).div(max(fwidth(from), 1e-6)).div(pixels).toVar();
-        If(across.lessThan(-1e-3).and(off.lessThan(BORDER + 1)), () => {
+        // Far away on the plane of the ring, one pixel is wider than the ring, and would draw a line there.
+        If(across.lessThan(-1e-3).and(from.lessThan(radius.mul(3))).and(off.lessThan(BORDER + 1)), () => {
           const shown = mix(HIDDEN, 1, smoothstep(0.05, 0.02, away.sub(distance()))).toVar();
           result.assign(mix(result, vec3(0.05, 0.045, 0.055), smoothstep(BORDER + 0.7, LINE, off).mul(0.78).mul(shown)));
           result.assign(mix(result, vec3(1), smoothstep(LINE + 0.5, LINE - 0.5, off).mul(shown)));
