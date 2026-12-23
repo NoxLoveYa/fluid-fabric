@@ -142,6 +142,8 @@ for (const fluid of ['ink', 'glue'] as const) {
       await s3.load(slab);
       s3.set({ 'pour.fluid': id });
       const top = s3.surface(0, 0, 1)!;
+      const look = [[0, top + 0.25, 1], [0, top + 0.22, 0], 40, [[-0.1, top + 0.45, 0], [0.1, top + 0.09, 0]]] as const;
+      s3.remember(...look);
       const pointer = (phase: 'down' | 'move') => ({ tool: 'pour' as const, phase, origin: [0, top + 0.45, 4] as const, direction: [0, 0, -1] as const });
       s3.step(pointer('down'));
       for (let i = 0; i < 30; i++) s3.step(pointer('move'));
@@ -151,9 +153,7 @@ for (const fluid of ['ink', 'glue'] as const) {
       for (let frame = 0; frame < 60; frame++) {
         s3.step(pointer('move'));
         await s3.settle();
-        frames.push(await s3.rowsCovered(
-          [0, top + 0.25, 1], [0, top + 0.22, 0], 40, [[-0.1, top + 0.45, 0], [0.1, top + 0.09, 0]],
-        ));
+        frames.push(await s3.rowsCovered(...look));
       }
       // The fall ends on top of the pile that the stream has built by then: what lies beside the stream shows it.
       const nozzle = s3.nozzle()!;

@@ -1,18 +1,20 @@
 // The stage: backdrop, light and object from src/render/scene/, then the fabric and fluid layers.
 //
-// Every layer is a group of its own, in the order that ARCHITECTURE.md section 4 gives, so that the composite of part F3
-// can draw each one into its own target.
+// Every layer is drawn into its own target, in the order that ARCHITECTURE.md section 4 gives. src/render/composite.ts
+// then sorts them at every pixel.
 
 import {
-  ACESFilmicToneMapping, AgXToneMapping, Color, GPUTimer, Group, HemisphereLight, NeutralToneMapping, NoToneMapping,
-  PerspectiveCamera, Scene, type Material, type ToneMapping,
+  ACESFilmicToneMapping, AgXToneMapping, Color, DepthTexture, FloatType, GPUTimer, Group, HalfFloatType, HemisphereLight, Mesh, MeshBasicNodeMaterial,
+  NeutralToneMapping, NoToneMapping, PerspectiveCamera, RenderPipeline, RenderTarget, Scene, type ToneMapping,
 } from 'three/webgpu';
+import { texture, vec4 } from 'three/tsl';
 import type { ObjectMeshData } from '../contracts/geometry';
-import { defaultSettings, FLUID_IDS, type SettingKey, type Settings } from '../contracts/settings';
-import type { GpuContext, InstancedOutputs, Simulation } from '../contracts/simulation';
+import { defaultSettings, type SettingKey, type Settings } from '../contracts/settings';
+import type { GpuContext, Simulation } from '../contracts/simulation';
 import type { Stage } from '../contracts/stage';
+import { createComposite } from './composite';
 import { createFabricLayer } from './fabric';
-import { createLook, particleMesh, stringMesh, type InstancedMesh } from './placeholder';
+import { createFluidLayer } from './fluid';
 import { createBackdrop } from './scene/backdrop';
 import { createDecal } from './scene/decal';
 import { createEnvironment } from './scene/environment';
@@ -28,6 +30,9 @@ const REFLECTION_SIZE = { webgpu: 512, webgl2: 256 } as const;
 const BOUNCE = 0.3;
 /** Brightness of the environment light next to a key light of strength 1. */
 const SOFT_LIGHT = 0.55;
+/** Bits of `layers`. The shadow camera sees all of them, the camera one at a time. */
+const LAYER = { base: 0, cloth: 1, fluidShadow: 2 } as const;
+const SAMPLES = 4;
 const TONE_MAPPING: Readonly<Record<Settings['post.toneMapping'], ToneMapping>> = {
   neutral: NeutralToneMapping, agx: AgXToneMapping, aces: ACESFilmicToneMapping, none: NoToneMapping,
 };
@@ -51,33 +56,46 @@ export function createStage(context: GpuContext): Stage {
   const object = createObjectLayer(objectDecal, openness);
 
   const fabric = createFabricLayer(openness);
-  const layers = { object: new Group(), fabric: fabric.group, fluid: new Group() };
+  const layers = { object: new Group(), fabric: fabric.group, fluidShadow: new Group() };
   // The fine shadow of the threads lies on the object, below the fluid that touches it.
   layers.object.add(object.mesh, backdrop.mesh, fabric.contact);
-  scene.add(key.light, key.light.target, bounce, layers.object, layers.fabric, layers.fluid);
+  scene.add(key.light, key.light.target, bounce, layers.object, layers.fabric, layers.fluidShadow);
+  // The fabric has a target of its own, where the object only hides what is behind it.
+  const hole = new MeshBasicNodeMaterial();
+  hole.outputNode = vec4(0);
+  const occluder = new Mesh(object.mesh.geometry, hole);
+  occluder.layers.set(LAYER.cloth);
+  scene.add(occluder);
+  for (const light of [key.light, bounce]) light.layers.enable(LAYER.cloth);
+  key.light.shadow.camera.layers.enableAll();
+  // One shadow map serves both targets.
+  key.light.shadow.autoUpdate = false;
 
   const camera = new PerspectiveCamera(40, 1, 0.05, 20);
   camera.position.set(0.7, 0.9, 2.9);
   camera.lookAt(0, 0, 0);
 
-  const look = createLook();
-  let instanced: readonly (readonly [InstancedMesh, InstancedOutputs])[] = [];
+  const layerTarget = () => {
+    const target = new RenderTarget(1, 1, { type: HalfFloatType, samples: SAMPLES, depthTexture: new DepthTexture(1, 1, FloatType) });
+    target.texture.generateMipmaps = false;
+    return target;
+  };
+  const targets = { base: layerTarget(), cloth: layerTarget() };
+  const fluid = createFluidLayer(targets.base.depthTexture!);
+  const composite = createComposite({
+    ...targets, fluid, openness, environment: environment.texture, environmentRotation: scene.environmentRotation,
+  });
+  // Part F4 adds its effects here.
+  const pipeline = new RenderPipeline(renderer, texture(composite.target.texture));
   let occlusion: { readonly of: ObjectMeshData; readonly baked: Occlusion } | null = null;
 
+  const clearColor = new Color();
   const timer = new GPUTimer(renderer);
   const times: Promise<number | null>[] = [];
 
   function release(): void {
     fabric.release();
-    layers.fluid.clear();
-    for (const [mesh] of instanced) {
-      // Disposing a geometry destroys the GPU buffers of its attributes, and most of these belong to the simulation.
-      mesh.geometry.setIndex(null);
-      for (const name of Object.keys(mesh.geometry.attributes)) mesh.geometry.deleteAttribute(name);
-      mesh.geometry.dispose();
-      (mesh.material as Material).dispose();
-    }
-    instanced = [];
+    fluid.release();
   }
 
   function occlusionOf(mesh: ObjectMeshData): Occlusion {
@@ -97,7 +115,9 @@ export function createStage(context: GpuContext): Stage {
     backdrop.set(settings, rig);
     object.set(settings);
     const strength = settings['light.key'];
-    fabric.set(settings, key.light.position.clone().normalize().toArray(), strength / (strength + SOFT_LIGHT * settings['light.intensity'] + 1e-3));
+    const toLight = key.light.position.clone().normalize().toArray();
+    fluid.set(settings, toLight, new Color(...rig.key.color).multiplyScalar(strength));
+    fabric.set(settings, toLight, strength / (strength + SOFT_LIGHT * settings['light.intensity'] + 1e-3));
 
     outside.set(settings['background.colorA']).multiplyScalar(rig.backdrop.fill[1] * settings['light.intensity']);
     const upward = Math.sin((rig.key.elevation * Math.PI) / 180) * settings['light.key'];
@@ -111,23 +131,17 @@ export function createStage(context: GpuContext): Stage {
 
     bind({ outputs }: Simulation, mesh: ObjectMeshData) {
       release();
-      const { fluid, strings, objectFilm } = outputs;
       const baked = occlusionOf(mesh);
       openness.bind(baked);
       backdrop.bind(baked);
-      object.bind(mesh, objectFilm, baked);
+      object.bind(mesh, outputs.objectFilm, baked);
+      occluder.geometry = object.mesh.geometry;
 
-      instanced = [
-        [particleMesh(fluid, look), fluid],
-        [stringMesh(strings, look), strings],
-      ];
-      for (const [part] of instanced) {
-        // Three.js cannot see bounds that the simulation writes.
-        part.frustumCulled = false;
-        part.receiveShadow = part.castShadow = true;
-        layers.fluid.add(part);
-      }
       fabric.bind(outputs.fabric, outputs.threads);
+      for (const part of layers.fabric.children) part.layers.set(LAYER.cloth);
+      fluid.bind(outputs);
+      for (const part of fluid.shadow) part.layers.set(LAYER.fluidShadow);
+      layers.fluidShadow.add(...fluid.shadow);
     },
 
     setWeaveTile: (tile) => fabric.setWeave(tile),
@@ -146,27 +160,45 @@ export function createStage(context: GpuContext): Stage {
       if (changed.has('light.environment')) environment.show(settings['light.environment']);
       applyScene();
 
-      FLUID_IDS.forEach((id, i) => (look.fluidColors.array![i] as Color).set(settings[`fluid.${id}.color`]));
-
       // Part F4 moves these two into its own pipeline.
       renderer.toneMapping = TONE_MAPPING[settings['post.toneMapping']];
       renderer.toneMappingExposure = 2 ** settings['post.exposure'];
     },
 
-    // The fluid has no passes of its own yet, so there is nothing for fluidScale to act on.
-    setResolution(width, height, pixelRatio) {
+    setResolution(width, height, pixelRatio, fluidScale) {
       renderer.setPixelRatio(pixelRatio);
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
+      const [across, down] = [renderer.domElement.width, renderer.domElement.height];
+      for (const target of Object.values(targets)) target.setSize(across, down);
+      composite.resize(across, down);
+      fluid.resize([Math.max(1, Math.round(across * fluidScale)), Math.max(1, Math.round(down * fluidScale))], [across, down]);
     },
 
     render() {
-      // drawArgs are for quads; these meshes draw `count`, whose extra instances have no size.
-      for (const [mesh, { count }] of instanced) mesh.geometry.instanceCount = count;
       fabric.update();
       timer.begin();
+      const { mask } = camera.layers;
+      const { background } = scene;
+      const [clear, clearAlpha] = [renderer.getClearColor(clearColor), renderer.getClearAlpha()];
+      key.light.shadow.needsUpdate = true;
+      camera.layers.set(LAYER.base);
+      renderer.setRenderTarget(targets.base);
       renderer.render(scene, camera);
+      scene.background = null;
+      renderer.setClearColor('#000000', 0);
+      camera.layers.set(LAYER.cloth);
+      renderer.setRenderTarget(targets.cloth);
+      renderer.render(scene, camera);
+      camera.layers.set(LAYER.base);
+      if (fluid.present) fluid.render(renderer, camera);
+      composite.render(renderer);
+      camera.layers.mask = mask;
+      scene.background = background;
+      renderer.setClearColor(clear, clearAlpha);
+      renderer.setRenderTarget(null);
+      pipeline.render();
       times.push(timer.end().then((result) => result?.delta ?? null));
       if (times.length > TIMED_FRAMES) times.shift();
     },
@@ -187,6 +219,14 @@ export function createStage(context: GpuContext): Stage {
       key.light.dispose();
       environment.dispose();
       fabric.dispose();
+      fluid.dispose();
+      composite.dispose();
+      pipeline.dispose();
+      hole.dispose();
+      for (const target of Object.values(targets)) {
+        target.depthTexture!.dispose();
+        target.dispose();
+      }
     },
   };
 }

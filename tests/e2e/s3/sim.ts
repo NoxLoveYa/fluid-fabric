@@ -1,10 +1,7 @@
-// Drives the real simulation with exact world rays, and draws the object and the fluid without the fabric, which the
+// Drives the real simulation with exact world rays, and draws it with the real stage, without the fabric, which the
 // fluid does not touch before part S4.
 
-import {
-  BufferAttribute, BufferGeometry, Color, DirectionalLight, HemisphereLight, Mesh, MeshStandardNodeMaterial,
-  PerspectiveCamera, Raycaster, Scene, Vector3, type Data3DTexture,
-} from 'three/webgpu';
+import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3, type Data3DTexture } from 'three/webgpu';
 import { gravityOf } from '../../../src/app/frameInput';
 import { createGpuContext } from '../../../src/app/gpuContext';
 import { SettingsStore } from '../../../src/app/settingsStore';
@@ -13,7 +10,7 @@ import type { ObjectMeshData, ObjectSource } from '../../../src/contracts/geomet
 import { FLUID_IDS, type SettingKey, type Settings, type TierId } from '../../../src/contracts/settings';
 import type { PointerPhase, SimTool, Simulation, Vec3 } from '../../../src/contracts/simulation';
 import { buildObject } from '../../../src/geometry';
-import { createLook, particleMesh, stringMesh, type InstancedMesh } from '../../../src/render/placeholder';
+import { createStage } from '../../../src/render';
 import { createSimulation } from '../../../src/sim';
 import type { Fluid } from '../../../src/sim/fluid/fluid';
 import { readBuffer } from '../../../src/gpu/readback';
@@ -31,30 +28,37 @@ let simulation: Simulation | undefined;
 let mesh: ObjectMeshData;
 const sim = () => simulation!;
 
-const scene = new Scene();
-scene.background = new Color('#22262c');
-const sky = new HemisphereLight(0xffffff, 0x404048, 1.4);
-const sun = new DirectionalLight(0xffffff, 2.2);
-sun.position.set(2, 3, 2.5);
-scene.add(sky, sun);
-const camera = new PerspectiveCamera(35, WIDTH / HEIGHT, 0.05, 20);
-const look = createLook();
-let drawn: { object: Mesh; particles: InstancedMesh; strings: InstancedMesh } | null = null;
+const stage = createStage(context);
+const camera = stage.camera;
+let target: Mesh;
 
+/**
+ * Binds the stage to the loaded object. The fabric is left out. Only once for each set of output buffers: the stage
+ * destroys the buffers of what it lets go.
+ */
 function bind(): void {
-  if (drawn) for (const part of Object.values(drawn)) scene.remove(part);
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(mesh.positions.slice(), 3));
-  geometry.setAttribute('normal', new BufferAttribute(mesh.normals.slice(), 3));
-  geometry.setIndex(new BufferAttribute(mesh.indices.slice(), 1));
-  const { fluid, strings } = sim().outputs;
-  drawn = {
-    object: new Mesh(geometry, new MeshStandardNodeMaterial({ color: '#8d9096', roughness: 0.6 })),
-    particles: particleMesh(fluid, look),
-    strings: stringMesh(strings, look),
+  const real = sim().outputs;
+  // The renderer takes `count` as the instance count when it binds, also with `drawArgs`, and three.js skips a draw of
+  // no instances. With `drawArgs` the number only has to be above zero.
+  const outputs = {
+    ...real,
+    fluid: { ...real.fluid, count: real.fluid.maxCount },
+    strings: { ...real.strings, count: real.strings.maxCount },
+    fabric: { ...real.fabric, index: new BufferAttribute(new Uint32Array(3), 1) },
   };
-  drawn.particles.frustumCulled = drawn.strings.frustumCulled = false;
-  scene.add(...Object.values(drawn));
+  stage.bind({ outputs } as unknown as Simulation, mesh);
+}
+
+/** Draws one picture from a camera and leaves it on the canvas. */
+function draw(position: Vec3, at: Vec3, fov: number, width: number, height: number): void {
+  stage.setResolution(width, height, 1, 1);
+  stage.applySettings({ ...settings, 'fabric.type': 'latex' }, new Set());
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+  camera.position.set(...position);
+  camera.lookAt(...at);
+  camera.updateMatrixWorld();
+  stage.render();
 }
 
 async function load(object: Exclude<ObjectSource['kind'], 'upload'> | { name: string; bytes: number[] }, tier: TierId = 'high'): Promise<void> {
@@ -67,6 +71,11 @@ async function load(object: Exclude<ObjectSource['kind'], 'upload'> | { name: st
   } else {
     await simulation.loadObject(mesh);
   }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(mesh.positions.slice(), 3));
+  geometry.setIndex(new BufferAttribute(mesh.indices.slice(), 1));
+  target = new Mesh(geometry, new MeshBasicMaterial({ side: DoubleSide }));
+  bind();
 }
 
 function set(patch: Partial<Settings>): void {
@@ -128,24 +137,14 @@ async function particles(): Promise<Particles> {
   return { count: position!.length / 4, position: position!, axis: axis!, velocity: velocity!, contact: contact! };
 }
 
-async function view(position: Vec3, target: Vec3): Promise<string> {
-  bind();
-  FLUID_IDS.forEach((id, i) => (look.fluidColors.array![i] as Color).set(settings[`fluid.${id}.color`]));
-  const { fluid, strings } = sim().outputs;
-  drawn!.particles.geometry.instanceCount = fluid.count;
-  drawn!.strings.geometry.instanceCount = strings.count;
-  camera.position.set(...position);
-  camera.lookAt(...target);
-  context.renderer.setPixelRatio(1);
-  context.renderer.setSize(WIDTH, HEIGHT, false);
-  context.renderer.render(scene, camera);
+async function view(position: Vec3, at: Vec3): Promise<string> {
+  draw(position, at, 35, WIDTH, HEIGHT);
   return canvas.toDataURL('image/png');
 }
 
 /** The height at which a vertical ray from above (1) or below (-1) meets the object at (x, z), or null. */
 function surface(x: number, z: number, side: 1 | -1): number | null {
-  bind();
-  const hit = new Raycaster(new Vector3(x, 3 * side, z), new Vector3(0, -side, 0)).intersectObject(drawn!.object)[0];
+  const hit = new Raycaster(new Vector3(x, 3 * side, z), new Vector3(0, -side, 0)).intersectObject(target)[0];
   return hit ? hit.point.y : null;
 }
 
@@ -227,46 +226,45 @@ async function sortOnly() {
   return { dt, used: f.outputs.fluid.count, position, velocity, predicted, sortedSlot, slotSorted, cells };
 }
 
-/** Renders the fluid alone, white on black, and returns the covered pixels of each row of the rectangle. */
-async function rowsCovered(eye: Vec3, target: Vec3, fov: number, corners: readonly [Vec3, Vec3]): Promise<number[]> {
-  bind();
-  const [width, height] = [1920, 1080];
-  camera.fov = fov;
-  camera.aspect = width / height;
-  camera.updateProjectionMatrix();
-  camera.position.set(...eye);
-  camera.lookAt(...target);
-  camera.updateMatrixWorld();
-  drawn!.object.visible = false;
-  const background = scene.background;
-  scene.background = new Color('#000000');
-  const { fluid: particles, strings } = sim().outputs;
-  drawn!.particles.geometry.instanceCount = particles.count;
-  drawn!.strings.geometry.instanceCount = strings.count;
-  context.renderer.setSize(width, height, false);
-  context.renderer.render(scene, camera);
+/** The picture without fluid that `rowsCovered` compares with. */
+let behind: Uint8ClampedArray;
+
+/** Pixels of the current canvas in the rectangle between two points of the scene. */
+function pixelsBetween(corners: readonly [Vec3, Vec3]): ImageData {
+  const [width, height] = [canvas.width, canvas.height];
   const copy = new OffscreenCanvas(width, height).getContext('2d')!;
   copy.drawImage(canvas, 0, 0);
-  scene.background = background;
-  const [a, b] = corners.map((corner) => {
+  const [[left, top], [right, bottom]] = corners.map((corner) => {
     const clip = new Vector3(...corner).project(camera);
     return [Math.round((clip.x * 0.5 + 0.5) * width), Math.round((0.5 - clip.y * 0.5) * height)] as const;
-  });
-  camera.fov = 35;
-  camera.aspect = WIDTH / HEIGHT;
-  camera.updateProjectionMatrix();
-  const [left, top] = a!;
-  const [right, bottom] = b!;
-  const pixels = copy.getImageData(left, top, right - left, bottom - top).data;
-  return Array.from({ length: bottom - top }, (_, y) => {
+  }) as [readonly [number, number], readonly [number, number]];
+  return copy.getImageData(left, top, right - left, bottom - top);
+}
+
+type Look = readonly [eye: Vec3, at: Vec3, fov: number, corners: readonly [Vec3, Vec3]];
+
+/** Takes the picture behind the fluid: call it before there is any. */
+function remember(...[eye, at, fov, corners]: Look): void {
+  draw(eye, at, fov, 1920, 1080);
+  behind = pixelsBetween(corners).data;
+}
+
+/** For each row of the rectangle, the number of pixels that the fluid changes in the picture. */
+async function rowsCovered(...[eye, at, fov, corners]: Look): Promise<number[]> {
+  draw(eye, at, fov, 1920, 1080);
+  const { data, width, height } = pixelsBetween(corners);
+  return Array.from({ length: height }, (_, y) => {
     let covered = 0;
-    for (let x = 0; x < right - left; x++) if (pixels[(y * (right - left) + x) * 4]! > 40) covered++;
+    for (let i = y * width * 4; i < (y + 1) * width * 4; i += 4) {
+      const change = Math.abs(data[i]! - behind[i]!) + Math.abs(data[i + 1]! - behind[i + 1]!) + Math.abs(data[i + 2]! - behind[i + 2]!);
+      if (change > 24) covered++;
+    }
     return covered;
   });
 }
 
 const api = {
-  errors, settings, load, set, step, frames, settle, hold, pour, particles, view, surface, place, slots, sortOnly, rowsCovered,
+  errors, settings, load, set, step, frames, settle, hold, pour, particles, view, surface, place, slots, sortOnly, remember, rowsCovered,
   stats: () => sim().stats,
   nozzle: () => sim().nozzle,
   counts: () => {
