@@ -10,6 +10,7 @@ import { startProductionServer, type AppServer } from '../helpers/server';
 
 const SHOTS = fileURLToPath(new URL('../../artifacts/shots/app/', import.meta.url));
 const PULL_SHOTS = fileURLToPath(new URL('../../artifacts/shots/s4/', import.meta.url));
+const TEAR_SHOTS = fileURLToPath(new URL('../../artifacts/shots/s6/', import.meta.url));
 
 let server: AppServer;
 test.beforeAll(async () => {
@@ -102,5 +103,37 @@ test('the wet fabric can be pulled', async ({ page }) => {
   await page.mouse.up();
   await page.waitForTimeout(2500);
   await page.screenshot({ path: `${PULL_SHOTS}app-released.png` });
+  expect(errors).toEqual([]);
+});
+
+test('the net rips under the mouse, and one click on Undo mends it', async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto(`${server.url}?tier=high`);
+  await expect.poll(() => violet(page), { timeout: 20_000 }).toBeLessThan(50);
+  await page.waitForTimeout(3000);
+  // Where the pulled net will have been: a whole net looks the same there after it is let go and mended.
+  const middle = { x: 500, y: 150, width: 300, height: 300 };
+  const whole = await page.screenshot({ clip: middle });
+  const undo = page.getByRole('button', { name: /Undo/ });
+  await expect(undo).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('2');
+  await page.mouse.move(690, 265);
+  await page.mouse.down();
+  // The pointer is paced like a hand: all at once it would be a flick before the pinch is found.
+  for (const [x, y] of [[800, 215], [900, 170], [1000, 125], [1100, 80]] as const) {
+    await page.mouse.move(x, y, { steps: 10 });
+    await page.waitForTimeout(250);
+  }
+  await expect(undo).toHaveAttribute('aria-disabled', 'false', { timeout: 10_000 });
+  await page.waitForTimeout(1200);
+  await mkdir(TEAR_SHOTS, { recursive: true });
+  await page.screenshot({ path: `${TEAR_SHOTS}app-tear.png` });
+  await page.mouse.up();
+  await page.waitForTimeout(2500);
+  expect(await changed(page, whole, await page.screenshot({ clip: middle })), 'the hole stays').toBeGreaterThan(0.01);
+  await undo.click();
+  await expect(undo).toHaveAttribute('aria-disabled', 'true');
+  await expect.poll(async () => changed(page, whole, await page.screenshot({ clip: middle })), { message: 'the net is whole', timeout: 10_000 })
+    .toBeLessThan(0.01);
   expect(errors).toEqual([]);
 });

@@ -1,5 +1,8 @@
 // Part S6: tearing, cutting and undo, through the real interface.
 
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { FABRIC_TYPES } from '../../src/contracts/settings';
 import type { AppServer } from '../helpers/server';
@@ -8,6 +11,20 @@ import { startTearingServer } from './s6/server';
 const PULL = { direction: [1, 0.15, 0.6], ramp: 45, hold: 30 } as const;
 /** Pull lengths that are tried until the fabric gives. */
 const UNTIL = [0.6, 1, 1.5, 2.2, 3];
+
+const SHOTS = fileURLToPath(new URL('../../artifacts/shots/s6/', import.meta.url));
+/** A second copy of the pictures, when the caller names a folder. */
+const COPIES = process.env.SHOTS_COPY;
+
+async function shoot(name: string, url: string): Promise<void> {
+  await mkdir(SHOTS, { recursive: true });
+  const path = join(SHOTS, `${name}.png`);
+  await writeFile(path, Buffer.from(url.split(',')[1]!, 'base64'));
+  if (COPIES) {
+    await mkdir(COPIES, { recursive: true });
+    await copyFile(path, join(COPIES, `${name}.png`));
+  }
+}
 
 test.describe('tearing', () => {
   let server: AppServer;
@@ -162,6 +179,74 @@ test.describe('tearing', () => {
     expect(result.frames).toBeGreaterThanOrEqual(18_000);
     expect(result.most, 'most dead cells at once').toBeGreaterThan(100);
     expect(result.finite).toBe(true);
+    await noErrors();
+  });
+
+  test('pictures of a rip, a cut and a pour into a hole', async ({ page }) => {
+    test.setTimeout(600_000);
+    const noErrors = await open(page);
+    // One pull on the net over time, from a camera that looks at where it will rip.
+    const camera = await page.evaluate(async (pull) => {
+      const s = window.s6!;
+      await s.pull({ ...pull, amount: 1 }, 90);
+      const camera = await s.aim(2.1, 0.5);
+      s.reset();
+      await s.frames(60);
+      return camera;
+    }, PULL);
+    await page.evaluate((pull) => window.s6!.grab({ ...pull, amount: 1 }), PULL);
+    for (const [index, frames] of [40, 14, 21].entries()) {
+      await shoot(`tear-${index + 1}`, await page.evaluate(async ([frames, camera]) => {
+        await window.s6!.pullFrames(frames);
+        return window.s6!.view(...camera);
+      }, [frames, camera] as const));
+    }
+    await shoot('tear-4', await page.evaluate(async (camera) => {
+      await window.s6!.release(90);
+      return window.s6!.view(...camera);
+    }, camera));
+
+    // Each of the other fabrics after its own rip, and a rim from close by.
+    for (const type of ['latex', 'nylon', 'knit', 'lace'] as const) {
+      const [wide, close] = await page.evaluate(async ({ type, pull }) => {
+        const s = window.s6!;
+        s.fabric(type);
+        await s.restart();
+        s.fabric(type);
+        await s.pull({ ...pull, amount: 1.2 }, 90);
+        return [s.view(...(await s.aim(1.6, 0))), s.view(...(await s.aim(0.65, 0.5)))] as const;
+      }, { type, pull: PULL });
+      await shoot(`tear-${type}`, wide);
+      if (type === 'latex') await shoot('curl-and-threads', close);
+      else await shoot(`rim-${type}`, close);
+    }
+
+    const [cut, open_] = await page.evaluate(async () => {
+      const s = window.s6!;
+      s.fabric('latex');
+      await s.restart();
+      s.fabric('latex');
+      await s.frames(30);
+      const eye = [1.5, 0.15, 1.5] as const;
+      const at = [0.75, -0.1, 0.2] as const;
+      await s.cut([0.7, -0.12], [0.98, -0.08], 16);
+      const cut = s.view(eye, at);
+      await s.frames(60);
+      return [cut, s.view(eye, at)] as const;
+    });
+    await shoot('cut', cut);
+    await shoot('cut-open', open_);
+
+    await shoot('pour-into-hole', await page.evaluate(async () => {
+      const s = window.s6!;
+      await s.restart();
+      s.fabric('latex');
+      await s.frames(30);
+      const top = await s.outermost([0, 1, 0]);
+      for (let k = -3; k <= 3; k++) await s.cutDown([top[0] - 0.14, top[2] + 0.02 * k], [top[0] + 0.14, top[2] + 0.02 * k]);
+      await s.pourDown(top[0], top[2], 90, 12);
+      return s.view([top[0] + 0.7, top[1] + 0.85, top[2] + 1], [top[0], top[1] - 0.15, top[2]]);
+    }));
     await noErrors();
   });
 });

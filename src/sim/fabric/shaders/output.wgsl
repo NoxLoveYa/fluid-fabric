@@ -9,8 +9,6 @@
 @group(0) @binding(7) var<storage, read> fabricState: array<u32>;
 @group(0) @binding(8) var cellMap: texture_storage_2d<rgba8unorm, write>;  // alive, damage
 
-const BESIDE_BRIDGE = 0.6;
-
 fn index(i: i32, j: i32) -> u32 {
   let size = vec2i(params.grid.xy);
   let row = select(clamp(j, 0, size.y - 1), (j + size.y) % size.y, params.grid.z == 1u);
@@ -54,17 +52,17 @@ fn bridge(i: i32, j: i32) -> bool {
   return (word & DEAD) != 0u && (others & FREE) != 0u;
 }
 
-// What cellMap says of a live cell. The renderer draws a ragged fringe some way into a dead neighbour; beside a bridge
-// that fringe would be a long streak, so there the live cell counts as less than whole and the fringe stays inside it.
-fn aliveness(i: i32, j: i32) -> f32 {
+// The renderer draws a ragged fringe some way into a dead neighbour of a live cell. Beside a bridge that fringe would
+// be a long streak, so cellMap calls the live cell there gone too, and the fringe stays inside it.
+fn besideBridge(i: i32, j: i32) -> bool {
   let open = fabricState[index(i, j)] | fabricState[index(i + 1, j)] | fabricState[index(i, j + 1)] | fabricState[index(i + 1, j + 1)];
-  if ((open & OPEN) == 0u) { return 1.0; }
+  if ((open & OPEN) == 0u) { return false; }
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
-      if (bridge(i + x, j + y)) { return BESIDE_BRIDGE; }
+      if (bridge(i + x, j + y)) { return true; }
     }
   }
-  return 1.0;
+  return false;
 }
 
 @compute @workgroup_size(64)
@@ -121,6 +119,6 @@ fn renderVertices(@builtin(global_invocation_id) id: vec3u) {
   outTangent[id.x] = vec4f(t / max(length(t), 1e-12), f32((word >> 16u) & 255u) / 255.0);
   outStrain[id.x] = vec4f(select(vec2f(1.0), along / max(sides, vec2f(1.0)), sides > vec2f(0.0)), asin(clamp(cosine, -1.0, 1.0)), 0.0);
   if (i < i32(params.grid.x) && j < last) {
-    textureStore(cellMap, vec2i(i, j), vec4f(select(aliveness(i, j), 0.0, (word & DEAD) != 0u), damage, 0.0, 1.0));
+    textureStore(cellMap, vec2i(i, j), vec4f(select(1.0, 0.0, (word & DEAD) != 0u || besideBridge(i, j)), damage, 0.0, 1.0));
   }
 }
