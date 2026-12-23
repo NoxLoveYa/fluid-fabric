@@ -93,7 +93,7 @@ export async function createCoupling(context: CouplingContext, fabric: Fabric, f
   const ofContact = (entry: string, bindings: Record<number, GPUBindingResource>) => factory.create(modules.contact, entry, bindings);
   const count = await ofVertices('countVertices', { 0: p, 1: position, 5: cells });
   const scatter = await ofVertices('scatterVertices', { 0: p, 1: position, 5: cells, 6: sorted });
-  const describe = await ofVertices('describeVertices', { 0: p, 1: position, 2: previous, 3: data });
+  const describe = await ofVertices('describeVertices', { 0: p, 1: position, 2: previous, 3: data, 7: { buffer: fabric.state.torn } });
   const scanBlocks = await factory.create(modules.scan, 'scanBlocks', { 0: cells, 1: sums });
   const scanSums = await factory.create(modules.scan, 'scanSums', { 1: sums });
   const addSums = await factory.create(modules.scan, 'addSums', { 0: cells, 1: sums });

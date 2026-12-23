@@ -5,7 +5,7 @@ import type { Settings } from '../../contracts/settings';
 import { MAX_TOOLS, type ToolUniform } from './params';
 import type { FabricHit, PickRay } from './picking';
 
-export const FABRIC_TOOLS: ReadonlySet<SimTool> = new Set(['grab', 'poke', 'blow']);
+export const FABRIC_TOOLS: ReadonlySet<SimTool> = new Set(['grab', 'poke', 'blow', 'cut']);
 /** Farthest that a pinched point follows the pointer. */
 const MAX_PULL = 1.2;
 /** Acceleration of the air at full strength, in units per second squared. */
@@ -21,22 +21,30 @@ interface Held {
   grab: { readonly vertex: number; readonly point: Vec3; readonly normal: Vec3 } | 'pending' | null;
   /** The place on the rest shape that a poke pushes into. */
   poke: Vec3 | null;
+  /** Which down this is, so that the cut tool joins the places of one stroke only. */
+  readonly stroke: number;
 }
 
 /** A ray to pick, and what the answer is for. */
 export interface PickRequest {
   readonly ray: PickRay;
   readonly pointerId: number;
-  /** hit: the pointerHit event. grab: the vertex to pinch. poke: the place to push. */
-  readonly purpose: 'hit' | 'grab' | 'poke';
+  /** hit: the pointerHit event. grab: the vertex to pinch. poke: the place to push. cut: a place to cut. */
+  readonly purpose: 'hit' | 'grab' | 'poke' | 'cut';
   readonly held: Held | null;
+  /** cut: the stroke that the place is on. */
+  readonly stroke?: number;
 }
+
+/** Places of the cut tool that may wait for a pick; more than this and the oldest are dropped. */
+const MAX_WAITING_CUTS = 24;
 
 export class FabricTools {
   private readonly held = new Map<number, Held>();
   /** Picks that wait for a frame with room. */
   private requests: PickRequest[] = [];
   private idle = NEVER_HELD;
+  private strokes = 0;
 
   /** Takes the samples of one frame. */
   handle(samples: readonly PointerSample[], cameraForward: Vec3): void {
@@ -44,15 +52,19 @@ export class FabricTools {
     for (const sample of samples) {
       const { pointerId, phase, tool } = sample;
       latest.set(pointerId, sample);
+      // Every place that the cut tool passes is picked, the last one of its stroke included.
+      const cutting = this.held.get(pointerId);
+      if (tool === 'cut' && phase !== 'down' && phase !== 'hover' && phase !== 'cancel' && cutting) this.requestCut(sample, cutting.stroke);
       if (phase === 'up' || phase === 'cancel') {
         this.held.delete(pointerId);
         continue;
       }
       if (phase === 'hover') continue;
       if (phase === 'down') {
-        const held: Held = { sample, facing: cameraForward, grab: tool === 'grab' ? 'pending' : null, poke: null };
+        const held: Held = { sample, facing: cameraForward, grab: tool === 'grab' ? 'pending' : null, poke: null, stroke: ++this.strokes };
         this.held.set(pointerId, held);
         if (held.grab) this.request(sample, 'grab', held);
+        if (tool === 'cut') this.requestCut(sample, held.stroke);
       }
       // A move without a down belongs to a pointer that a reset has let go.
       const held = this.held.get(pointerId);
@@ -63,6 +75,12 @@ export class FabricTools {
       const held = this.held.get(sample.pointerId);
       if (held && sample.tool === 'poke') this.request(sample, 'poke', held);
     }
+  }
+
+  private requestCut({ pointerId, origin, direction }: PointerSample, stroke: number): void {
+    const waiting = this.requests.filter((r) => r.purpose === 'cut');
+    if (waiting.length >= MAX_WAITING_CUTS) this.requests.splice(this.requests.indexOf(waiting[0]!), 1);
+    this.requests.push({ ray: { origin, direction, atRest: false, holes: true }, pointerId, purpose: 'cut', held: null, stroke });
   }
 
   private request(sample: PointerSample, purpose: PickRequest['purpose'], held: Held | null): void {

@@ -1,5 +1,4 @@
-// The WebGPU simulation. The stains and tearing are still to come (parts S5 and S6): their outputs are empty, and their
-// tools and commands do nothing.
+// The WebGPU simulation. The stains and the loose threads are still to come: their outputs are empty.
 
 import { StorageInstancedBufferAttribute } from 'three/webgpu';
 import type { ObjectMeshData } from '../contracts/geometry';
@@ -18,6 +17,7 @@ import { PassTimer, type FrameTime } from '../gpu/timing';
 import { compileCoupling, createCoupling, type Coupling, type CouplingModules } from './coupling/contact';
 import { compileFabricModules, createFabric, type Fabric, type FabricContext } from './fabric/fabric';
 import { MAX_RAYS } from './fabric/picking';
+import { compileTearingModules, createTearing, type Tearing, type TearingModules } from './fabric/tearing/tearing';
 import { pointerHit, raycastField } from './fabric/pointerHit';
 import { FABRIC_TOOLS, FabricTools } from './fabric/tools';
 import type { Stream } from './fluid/emission';
@@ -40,7 +40,7 @@ export const createSimulation: SimulationFactory = async (options) => GpuSimulat
 class GpuSimulation implements Simulation {
   readonly kind = 'gpu';
   readonly capabilities: SimCapabilities = {
-    tools: new Set([...FABRIC_TOOLS, ...FLUID_TOOLS]), tearing: false, undoTear: false, strings: true, looseThreads: false,
+    tools: new Set([...FABRIC_TOOLS, ...FLUID_TOOLS]), tearing: true, undoTear: true, strings: true, looseThreads: false,
   };
   nozzle: Simulation['nozzle'] = null;
   outputs!: SimOutputs;
@@ -49,6 +49,7 @@ class GpuSimulation implements Simulation {
   private fabric!: Fabric;
   private fluid!: Fluid;
   private coupling!: Coupling;
+  private tearing!: Tearing;
   private budget: number;
   private settings: Readonly<Settings>;
   private iterations: number;
@@ -79,7 +80,8 @@ class GpuSimulation implements Simulation {
     };
     const fluidModules = await compileFluidModules(device);
     const couplingModules = await compileCoupling(pool, fluidModules);
-    const simulation = new GpuSimulation(device, context, fluidModules, couplingModules, options);
+    const tearingModules = await compileTearingModules(device);
+    const simulation = new GpuSimulation(device, context, fluidModules, couplingModules, tearingModules, options);
     await simulation.swap(options.object);
     return simulation;
   }
@@ -93,6 +95,7 @@ class GpuSimulation implements Simulation {
     private readonly context: FabricContext,
     private readonly fluidModules: FluidModules,
     private readonly couplingModules: CouplingModules,
+    private readonly tearingModules: TearingModules,
     { tier, settings, seed }: SimulationOptions,
   ) {
     const spec = TIER_SPECS[tier];
@@ -126,8 +129,15 @@ class GpuSimulation implements Simulation {
   }
 
   dispatch(command: SimCommand): void {
-    // Tears belong to part S6 and stains to S5.
-    if (this.disposed || command.type !== 'reset' || command.scope === 'stains') return;
+    if (this.disposed) return;
+    if (command.type === 'undoTear') {
+      if (!this.tearing.undo()) return;
+      this.tools.clear();
+      this.refresh = true;
+      return;
+    }
+    // Stains belong to part S5.
+    if (command.type !== 'reset' || command.scope === 'stains') return;
     if (command.scope !== 'fabric') {
       this.pointers.clear();
       this.fluid.clear();
@@ -140,6 +150,7 @@ class GpuSimulation implements Simulation {
     this.fabric.restore(pass);
     pass.end();
     this.device.queue.submit([encoder.finish()]);
+    this.tearing.reset();
     this.refresh = true;
     this.emit('undoDepth', 0);
   }
@@ -148,8 +159,9 @@ class GpuSimulation implements Simulation {
     if (this.disposed) return;
     for (const hit of this.pendingHits.splice(0)) this.emit('pointerHit', hit);
 
-    const { fabric, fluid, coupling, device, timer } = this;
+    const { fabric, tearing, fluid, coupling, device, timer } = this;
     this.tools.handle(input.pointers, input.cameraForward);
+    if (input.pointers.some(({ phase, tool }) => phase === 'down' && FABRIC_TOOLS.has(tool))) tearing.beginStroke();
     this.pointers.handle(input.pointers);
     const ticks = this.clock.advance(input.deltaSeconds, input.timeScale);
     const substeps = this.spec.substepsPerTick;
@@ -157,10 +169,11 @@ class GpuSimulation implements Simulation {
     const rescale = inner !== this.previousInner;
 
     device.pushErrorScope('validation');
+    tearing.plan(this.settings['fabric.type'], this.settings['fabric.tearStrength'], input.timeScale, input.deltaSeconds);
     fabric.writeStep({
       inner, iterations: this.iterations, particleSpacing: this.spec.particleSpacing, gravity: input.gravity,
       stretch: this.settings['fabric.stretch'], velocityRatio: inner / this.previousInner,
-      released: this.tools.freeFor(ticks * substeps * this.iterations * inner),
+      released: this.tools.freeFor(ticks * substeps * this.iterations * inner), tear: tearing.solver(),
     }, this.tools.uniforms(this.settings));
     this.previousInner = inner;
     const pour = this.pourStream(input.gravity, input.deltaSeconds);
@@ -173,8 +186,8 @@ class GpuSimulation implements Simulation {
     coupling.plan(this.settings, substepSeconds(input.timeScale, substeps), inner);
 
     const encoder = device.createCommandEncoder();
-    const readFluid = recordFrame(
-      encoder, timer, fabric, fluid, coupling,
+    const { readFluid, readTears } = recordFrame(
+      encoder, timer, fabric, tearing, fluid, coupling,
       { ticks, substeps, iterations: this.iterations, rescale, refresh: this.refresh },
     );
     this.refresh = false;
@@ -188,6 +201,7 @@ class GpuSimulation implements Simulation {
     const readTime = timer.finish(encoder);
     device.queue.submit([encoder.finish()]);
     void readFluid?.();
+    void readTears?.();
     void device.popErrorScope().then((error) => {
       if (error && !this.disposed) this.emit('error', { code: 'shader', message: error.message, fatal: true });
     });
@@ -199,11 +213,12 @@ class GpuSimulation implements Simulation {
       if (this.disposed || fabric !== this.fabric) return;
       requests.forEach((request, i) => {
         if (request.purpose === 'hit') this.pendingHits.push(pointerHit(request.pointerId, request.ray, hits[i]!, fabric.field));
+        else if (request.purpose === 'cut') tearing.cut(request.stroke!, hits[i]!);
         else this.tools.answer(request, hits[i]!);
       });
     });
 
-    this.stats = { liveParticles: fluid.live, tornCells: 0, ticksLastFrame: ticks, gpuMsPerTick: this.gpuMs };
+    this.stats = { liveParticles: fluid.live, tornCells: tearing.torn, ticksLastFrame: ticks, gpuMsPerTick: this.gpuMs };
     this.sinceStats += Math.max(0, input.deltaSeconds);
     if (this.sinceStats >= STATS_INTERVAL) {
       this.sinceStats = 0;
@@ -251,6 +266,7 @@ class GpuSimulation implements Simulation {
     this.tools.clear();
     this.pointers.clear();
     this.coupling.destroy();
+    this.tearing.destroy();
     this.fabric.destroy();
     this.fluid.destroy();
     this.context.pool.destroy();
@@ -303,8 +319,10 @@ class GpuSimulation implements Simulation {
     ]);
     const full = await this.device.popErrorScope();
     let joined: Coupling | undefined;
+    let tearable: Tearing | undefined;
     const discard = () => {
       joined?.destroy();
+      tearable?.destroy();
       if (made.status === 'fulfilled') made.value.destroy();
       if (poured.status === 'fulfilled') poured.value.destroy();
     };
@@ -319,6 +337,10 @@ class GpuSimulation implements Simulation {
       joined = await createCoupling(
         { ...this.context, modules: this.couplingModules, tier: this.spec }, fabric, poured.value,
       );
+      tearable = await createTearing({ ...this.context, modules: this.tearingModules }, fabric, this.seed, {
+        torn: (event) => this.emit('tear', event),
+        depth: (steps) => this.emit('undoDepth', steps),
+      });
     } catch (error) {
       discard();
       throw error;
@@ -333,9 +355,11 @@ class GpuSimulation implements Simulation {
     const old = this.fabric as Fabric | undefined;
     const oldFluid = this.fluid as Fluid | undefined;
     const oldCoupling = this.coupling as Coupling | undefined;
+    const oldTearing = this.tearing as Tearing | undefined;
     this.fabric = fabric;
     this.fluid = poured.value;
     this.coupling = joined;
+    this.tearing = tearable;
     this.fluid.setBudget(this.budget);
     this.nozzle = null;
     this.tools.clear();
@@ -357,6 +381,7 @@ class GpuSimulation implements Simulation {
     this.emit('outputsChanged', this.outputs);
     this.emit('undoDepth', 0);
     oldCoupling?.destroy();
+    oldTearing?.destroy();
     old.destroy();
     oldFluid?.destroy();
   }

@@ -16,6 +16,8 @@ struct Batch {
 // What the fluid does to each vertex: a displacement over one substep in fixed point, and the steps for which the vertex
 // still counts as loaded. Filled by src/sim/coupling/.
 @group(0) @binding(9) var<storage, read_write> impulse: array<atomic<i32>>;
+// What is torn. Written by src/sim/fabric/tearing/.
+@group(0) @binding(10) var<storage, read> fabricState: array<u32>;
 
 /** Above 1 the flanks of a pulled tent curve inward, as stretched fabric does. */
 const CONE_POWER = 1.6;
@@ -33,6 +35,10 @@ const BACK = 0.001;
 const HOMING = 6.0;
 /** How long after the last touch of the fluid a vertex counts as loaded, in seconds. */
 const LOADED = 0.25;
+/** Share of the anchor that the rim of a tear loses, so that torn flaps hang. */
+const SLACK = 0.94;
+/** A free piece this far below the object has left the scene and rests. */
+const GONE = -4.0;
 /** A loaded vertex this far from its place is not merely sagging under the fluid. */
 const SAG = 0.25;
 // The cone that a pull is guided into: how far vertex v follows the pinched one, and how firmly. 1 at the pinched
@@ -51,6 +57,25 @@ fn cone(tool: Tool, v: u32, home: vec3f, pinched: vec3f) -> vec2f {
   // The vertices next to the pinched one follow almost as it does, so that it does not stick out of the tip.
   let firm = mix(params.cloth.z, 1.0, smoothstep(FIRM, 1.0, height));
   return vec2f(pow(height, CONE_POWER), firm * tool.vector.w * near * front * smoothstep(0.0, 0.5, height));
+}
+
+// The outward normal of the rest shape at a vertex.
+fn homeNormal(v: u32) -> vec3f {
+  let size = vec2i(params.grid.xy);
+  let at = vec2i(i32(v) % size.x, i32(v) / size.x);
+  var up = at.y + 1;
+  var down = at.y - 1;
+  if (params.grid.z == 1u) {
+    up = (up + size.y) % size.y;
+    down = (down + size.y) % size.y;
+  } else {
+    up = min(up, size.y - 1);
+    down = max(down, 0);
+  }
+  let du = anchor[u32(at.y * size.x + (at.x + 1) % size.x)].xyz - anchor[u32(at.y * size.x + (at.x + size.x - 1) % size.x)].xyz;
+  let dv = anchor[u32(up * size.x + at.x)].xyz - anchor[u32(down * size.x + at.x)].xyz;
+  let n = cross(du, dv);
+  return n / max(length(n), 1e-12);
 }
 
 // Verlet step with the anchor spring and the tools. A grabbed vertex loses its mass, so the constraints cannot move it.
@@ -73,6 +98,13 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
   atomicStore(&impulse[4u * v + 3u], loaded);
   var next = x;
   var mass = select(0.0, 1.0, home.w != 0.0);
+  let word = fabricState[v];
+  let free = (word & FREE) != 0u;
+  var loose = f32(word >> 25u) / 127.0;
+  if (free) {
+    loose = 1.0;
+    if (x.y < GONE) { mass = 0.0; }
+  }
   if (mass > 0.0) {
     let dt = params.compliance.w;
     for (var t = 0u; t < params.counts.x; t++) {
@@ -86,7 +118,11 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
       shift += tool.vector.xyz * (tool.vector.w * exp(-across * across) * dt * dt);
     }
     next = x + clampLength(shift, params.motion.x);
-    next += (home.xyz - next) * min(params.motion.y * abs(home.w), 1.0);
+    let hold = select(1.0 - SLACK * loose, 0.0, free);
+    next += (home.xyz - next) * min(params.motion.y * abs(home.w) * hold, 1.0);
+    if (!free && (word & OPEN) != 0u) {
+      next += homeNormal(v) * (params.tear.y * f32((word >> 16u) & 255u) / 255.0);
+    }
     for (var t = 0u; t < params.counts.x; t++) {
       let tool = params.tools[t];
       if (tool.info.x == GRAB) {
@@ -99,7 +135,8 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
           // Only the height along the pull is guided. Sideways the threads are free to draw in, as they do on a cone.
           let pull = tool.centre.xyz - pinched;
           let axis = pull / max(length(pull), 1e-6);
-          next += axis * (dot(home.xyz + pull * follow.x - next, axis) * follow.y);
+          // The guide lets go where the fabric is torn, or it would hold the hole open like a wire frame.
+          next += axis * (dot(home.xyz + pull * follow.x - next, axis) * follow.y * params.tear.x * (1.0 - loose));
         }
       } else if (tool.info.x == POKE) {
         let away = next - tool.centre.xyz;
@@ -116,7 +153,9 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
     // own shape unless it is too far out for that.
     let released = params.cloth.y;
     let upright = length(params.push.xz) <= 0.01 * abs(params.push.y);
-    if (upright && released > FREE_FROM && released < FREE_UNTIL && (loaded == 0 || distance(x, home.xyz) > SAG)) {
+    // Only fabric with nothing torn near it: a torn flap stays as it hangs, and a free piece falls.
+    let whole = loose == 0.0 && (word & 0xff00u) == 0u;
+    if (upright && whole && released > FREE_FROM && released < FREE_UNTIL && (loaded == 0 || distance(x, home.xyz) > SAG)) {
       next = x + (home.xyz - x) * (HOMING * smoothstep(FREE_FROM, FREE_FROM + 0.5, released) * params.compliance.w);
       mass = 0.0;
     }
@@ -145,7 +184,9 @@ fn solve(@builtin(global_invocation_id) id: vec3u) {
   if (family == 4u) { colour = (at.x >> 1u) & 1; }
   if (family == 5u) { colour = (at.y >> 1u) & 1; }
   if (u32(colour) != batch.colour) { return; }
-  let restLength = rest[6u * v + family];
+  let word = fabricState[v];
+  if ((word & (1u << family)) != 0u) { return; }
+  var restLength = rest[6u * v + family];
   if (restLength <= 0.0) { return; }
 
   var offsets = array<vec2i, 6>(
@@ -154,6 +195,8 @@ fn solve(@builtin(global_invocation_id) id: vec3u) {
   // A constraint that would leave an open grid has no rest length, so wrapping is safe here.
   let to = (at + offsets[family] + size) % size;
   let other = u32(to.y * size.x + to.x);
+  // The threads of a torn rim draw in.
+  if (((word | fabricState[other]) & OPEN) != 0u) { restLength *= 1.0 - params.tear.z; }
 
   var alpha = params.compliance.x;
   if (family == 2u || family == 3u) { alpha = params.compliance.y; }
@@ -179,7 +222,10 @@ fn collide(@builtin(global_invocation_id) id: vec3u) {
   if (v >= vertexCount() || anchor[v].w == 0.0) { return; }
   let x = position[v];
   let home = anchor[v];
-  let released = params.cloth.y;
+  // A free piece has no place to be lost from. One that still lies on the object after a while slips through it.
+  let free = (fabricState[v] & FREE) != 0u;
+  if (free && (fabricState[v] >> 25u) == 127u) { return; }
+  let released = select(params.cloth.y, 0.0, free);
   let field = textureSampleLevel(sdfTexture, sdfSampler, (x.xyz - params.sdf.xyz) / params.sdf.w, 0.0);
   let n = field.xyz / max(length(field.xyz), 1e-6);
   // Lost until home, or through to where the way home no longer leads into the object.

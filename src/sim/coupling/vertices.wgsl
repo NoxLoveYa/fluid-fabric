@@ -5,6 +5,7 @@
 @group(0) @binding(3) var<storage, read_write> vertices: array<Vertex>;
 @group(0) @binding(5) var<storage, read_write> vertexCell: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> vertexSorted: array<u32>;
+@group(0) @binding(7) var<storage, read> fabricState: array<u32>;  // what is torn (src/sim/fabric/tearing/)
 
 fn cellOfVertex(v: u32) -> u32 {
   return hashCell(vec3i(floor(position[v].xyz / coupling.size.w)));
@@ -32,5 +33,7 @@ fn describeVertices(@builtin(global_invocation_id) id: vec3u) {
   let dv = position[vertexAt(at + vec2i(0, 1))].xyz - position[vertexAt(at - vec2i(0, 1))].xyz;
   let n = cross(du, dv);
   let velocity = (position[v].xyz - previous[v].xyz) / coupling.time.y;
-  vertices[v] = Vertex(vec4f(n / max(length(n), 1e-12), 0.0), vec4f(velocity, 0.0));
+  // normal.w: the cell whose lowest corner this is, is torn (bit 6 of fabricState).
+  let torn = select(0.0, 1.0, (fabricState[v] & 64u) != 0u);
+  vertices[v] = Vertex(vec4f(n / max(length(n), 1e-12), torn), vec4f(velocity, 0.0));
 }
