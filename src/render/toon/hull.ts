@@ -15,9 +15,17 @@ import type { ToonLook } from './look';
 /** What the alpha of the base layer holds in the drawn style: 0 for the backdrop, this for a line, and more for the object. */
 export const LINE = 1;
 
+/** The place on the screen with the depth of a place farther away. Moving the place itself would shrink it towards the middle of the screen. */
+export function setBack(world: Node<'vec3'>, back: number): Node<'vec4'> {
+  const seen = cameraViewMatrix.mul(vec4(world, 1)).toVar();
+  const place = cameraProjectionMatrix.mul(seen).toVar();
+  const behind = cameraProjectionMatrix.mul(seen.sub(vec4(0, 0, back, 0))).toVar();
+  return vec4(place.xy, behind.z.div(behind.w).mul(place.w), place.w);
+}
+
 /** The place on the screen, moved along the normal by the width of the line. Pens press harder on the side away from the light. */
 function pushed(look: ToonLook, position: Node<'vec3'>, normal: Node<'vec3'>, back = 0): Node<'vec4'> {
-  const place = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(position, 1)).sub(vec4(0, 0, back, 0))).toVar();
+  const place = setBack(position, back).toVar();
   const across = cameraViewMatrix.mul(vec4(normal, 0)).xy.toVar();
   const way = across.div(max(length(across), 1e-5));
   const shaded = smoothstep(0.3, -0.7, dot(normal, look.toLight)).mul(0.35).add(0.9);
@@ -83,5 +91,5 @@ export function closeSeams(geometry: BufferGeometry): boolean {
 
 /** What the alpha of the object starts at: so much more than a line that any mixture with one shows. */
 export const SOLID = 8;
-/** One number for the direction of a surface, so that a crease shows as a jump. See `objectLines`. */
-export const directionCode = (normal: Node<'vec3'>): Node<'float'> => dot(normal, vec3(0.62, 0.55, 0.56)).mul(0.5).add(SOLID + 0.5);
+/** One number for the direction of a surface, so that a crease shows as a jump. The six sides of a box are equally far apart. See `objectLines`. */
+export const directionCode = (normal: Node<'vec3'>): Node<'float'> => dot(normal, vec3(1, 0.2, 0.6)).mul(0.5).add(SOLID + 0.6);

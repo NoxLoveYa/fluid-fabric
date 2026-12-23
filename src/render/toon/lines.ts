@@ -27,7 +27,7 @@ export function objectLines(look: ToonLook, base: Texture, picture: Node<'vec2'>
     // Next to a line or the backdrop the numbers mix, which is no crease. Single texels show that better than smooth samples.
     const far = look.line.mul(0.45).add(1.5);
     const least = around(8).map(([x, y]) => texture(base).load(pixel.add(ivec2(vec2(x, y).mul(far).round()))).a).reduce<Float>((a, b) => min(a, b), here);
-    crease.assign(smoothstep(0.17, 0.27, jump).mul(least.greaterThanEqual(SOLID - 0.01).select(1, 0)));
+    crease.assign(smoothstep(0.1, 0.17, jump).mul(least.greaterThanEqual(SOLID - 0.01).select(1, 0)));
   });
   return max(silhouette, crease).mul(smoothstep(0, 0.5, look.line));
 }

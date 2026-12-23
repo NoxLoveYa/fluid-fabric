@@ -10,6 +10,7 @@ import {
 } from 'three/tsl';
 import type { Settings } from '../../contracts/settings';
 import { emptyTexture, imageTexture } from './decal';
+import { setBack } from '../toon/hull';
 import { arrives, toned, type ToonLook } from '../toon/look';
 import { KeyLitMaterial } from './keyLit';
 import { FLOOR_EXTENT, type Occlusion } from './occlusion';
@@ -116,6 +117,8 @@ export function createBackdrop(toon: ToonLook): Backdrop {
   drawn.userData.drawn = true;
   // The composite tells the backdrop from the object by its alpha.
   drawn.outputNode = vec4(output.rgb, 0);
+  // The line around an object reaches a little below the floor it stands on.
+  drawn.vertexNode = setBack(positionWorld, 0.25);
   const mesh = new Mesh(sweepGeometry(), material);
   mesh.name = 'backdrop';
   mesh.receiveShadow = true;

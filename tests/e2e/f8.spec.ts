@@ -7,6 +7,7 @@ import { defaultSettings, FABRIC_TYPES, type FabricType, type SettingsPatch } fr
 import { collectErrors } from '../helpers/errors';
 import { startProductionServer, type AppServer } from '../helpers/server';
 import { advance, look, open, patch, show, type Backend, type Place, type TestServer } from './f3/page';
+import { glb, box } from '../unit/s1/testFiles';
 import { startServer } from './f4/page';
 import { drag, save } from './f8/page';
 
@@ -355,6 +356,22 @@ test('picture of a tear', async ({ page }) => {
   await drag(page, 'cut', [[0.3, 0.35], [0.45, 0.47], [0.62, 0.42]], 20);
   await advance(page, 40);
   await save(page, 'toon-tear');
+  await noErrors();
+});
+
+test('picture of an own model with hard edges', async ({ page }) => {
+  await page.setViewportSize(FULL_HD);
+  const { noErrors } = await openApp(page);
+  await patch(page, { 'style.mode': 'toon', 'object.color': '#ffd23c' });
+  await openSection(page, 'object');
+  const chooser = page.waitForEvent('filechooser');
+  await row(page, 'object.kind').locator('[data-value="upload"]').click();
+  await (await chooser).setFiles({ name: 'steps.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(glb([box(1, 1, 1)])) });
+  await expect(row(page, 'object.kind').locator('+ .file-line')).toContainText('steps.glb');
+  await page.evaluate(() => window.__fluidFabric!.advance(120));
+  await look(page, [2.2, 1.7, 2.4], [0, 0, 0]);
+  await page.evaluate(() => window.__fluidFabric!.advance(2));
+  await save(page, 'toon-hard-edges');
   await noErrors();
 });
 

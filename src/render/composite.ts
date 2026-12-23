@@ -116,7 +116,7 @@ function rims({ fluid: { surface, look }, toon }: CompositeInput, last: Node<'iv
   const strip = (width: Node<'float'>, count: number, part: (x: number, y: number) => Node<'float'>) => ringOf(count).map(([x, y]) => {
     const at = screenUV.add(vec2(x, y).mul(width).div(look.picture)).clamp(0, 1).toVar();
     const beyond = texture(surface).load(within(ivec2(at.mul(look.size)), last)).w.add(look.middle).sub(distance).div(look.spacing);
-    return max(smoothstep(0.57, 0.43, texture(surface, at).level(float(0)).z), smoothstep(2.4, 3.6, beyond)).mul(part(x, y));
+    return max(smoothstep(0.57, 0.43, texture(surface, at).level(float(0)).z), smoothstep(5, 7, beyond)).mul(part(x, y));
   }).reduce((a, b) => max(a, b)).toVar();
   return { edge: strip(toon.edge, 12, (x, y) => smoothstep(0.3, 0.55, toward.x.mul(x).add(toward.y.mul(y)))), belt: strip(toon.belt, 14, () => float(1)) };
 }
@@ -169,7 +169,7 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
           const away = texture(fluid.surface).load(within(ivec2(at.mul(look.size)), last)).w.add(look.middle).toVar();
           const edge = texture(fluid.surface, at).level(float(0)).z;
           const free = smoothstep(-0.8, -0.4, solid.sub(away).div(look.spacing));
-          const inner = smoothstep(2.4, 3.6, own.sub(away).abs().div(look.spacing));
+          const inner = smoothstep(5, 7, own.sub(away).abs().div(look.spacing));
           const above = smoothstep(-1, 0, clothHere.sub(away).div(look.spacing));
           const ends = smoothstep(0.43, 0.57, edge).mul(free).mul(above);
           line.assign(max(line, ends));
