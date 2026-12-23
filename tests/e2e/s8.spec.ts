@@ -121,8 +121,7 @@ const onCloth = (page: Page) => page.evaluate(async () => {
   return count;
 });
 
-// Where this pour lands the knot is steep. The solver is not repeatable bit for bit, and in many runs a part of the lump,
-// up to about half, comes off later and falls as a lump of its own. What stays and the lack of beads hold in every run.
+// Where this pour lands the knot is steep.
 test('a pour of jelly lands as a lump, not as beads, and stays up on the knot', async ({ page }) => {
   const noErrors = await open(page);
   const lump = await page.evaluate(async () => {
@@ -132,6 +131,9 @@ test('a pour of jelly lands as a lump, not as beads, and stays up on the knot', 
     app.pointer({ phase: 'down', x: 690 / 1280, y: 215 / 720 });
     await app.advance(60);
     app.pointer({ phase: 'up', x: 690 / 1280, y: 215 / 720 });
+    let poured = 0;
+    const start = await app.simulation.readback('fluid.position');
+    for (let p = 3; p < start.length; p += 4) if (start[p]! > 0) poured++;
     await app.advance(180);
     const particle = await app.simulation.readback('fluid.position');
     // The fourth number of a particle is its radius: 0 for a free slot.
@@ -157,6 +159,8 @@ test('a pour of jelly lands as a lump, not as beads, and stays up on the knot', 
       if (group.length < 30) beads += group.length;
     }
     return {
+      poured,
+      up: live.filter((p) => p[1]! > 0.35).length / Math.max(1, poured),
       live: live.length,
       largest: largest.length,
       beads: beads / Math.max(1, live.length),
@@ -164,8 +168,9 @@ test('a pour of jelly lands as a lump, not as beads, and stays up on the knot', 
     };
   });
   console.log('jelly', JSON.stringify(lump));
-  expect(lump.live, 'particles that have not fallen away').toBeGreaterThan(400);
-  expect(lump.largest, 'particles of the largest lump').toBeGreaterThan(300);
+  expect(lump.poured, 'particles of the pour').toBeGreaterThan(1000);
+  expect(lump.up, 'share of the pour still on the upper strand after 4 s').toBeGreaterThan(0.85);
+  expect(lump.largest, 'particles of the largest lump').toBeGreaterThan(900);
   expect(lump.beads, 'share of them on their own or in small beads').toBeLessThan(0.03);
   expect(lump.height, 'height of the lump, on the upper strand').toBeGreaterThan(0.35);
   noErrors();

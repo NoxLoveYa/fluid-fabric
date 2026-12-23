@@ -68,4 +68,10 @@ describe('fluidNumbers', () => {
       expect(depths[2]).toBeLessThanOrEqual(1.55);
     }
   });
+
+  it('pulls only a firm fluid towards the object after it has touched the net', () => {
+    expect([of('ink').objectGrip, of('water').objectGrip, of('glue').objectGrip]).toEqual([0, 0, 0]);
+    expect(of('jelly').objectGrip).toBeGreaterThan(0);
+    expect(of('jelly', { 'fluid.jelly.stickiness': 0 }).objectGrip).toBe(0);
+  });
 });

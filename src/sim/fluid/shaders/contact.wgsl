@@ -63,7 +63,8 @@ fn computeVelocity(@builtin(global_invocation_id) id: vec3u) {
   if (f.w < params.size.z + params.gravity.w) {
     flags |= ADHERES;
     if ((particle.flags & ON_OBJECT) != 0u) { v -= (v - n * dot(v, n)) * fluid.flow.w; }
-    v -= n * fluid.flow.z * dt;
+    let grip = select(0.0, fluid.lump.x, (particle.flags & TOUCHED_FABRIC) != 0u);
+    v -= n * ((fluid.flow.z + grip) * dt);
   }
   // Judged where the particle ended up: the fabric may have pushed it away from the object again.
   if ((particle.flags & ON_OBJECT) != 0u && f.w < params.size.z + 0.25 * params.size.x) { flags |= REACHED_OBJECT; }

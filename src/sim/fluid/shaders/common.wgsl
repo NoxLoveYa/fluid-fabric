@@ -7,6 +7,7 @@ struct Fluid {
   spring: vec4f,  // elastic stiffness, pull-only stiffness, plastic flow of one substep, breaking stretch
   extra: vec4f,   // mass density, 1 with springs, longest rest length, chance to splash
   thread: vec4f,  // seconds that a thread lasts (0 none), depth at which it breaks at the latest, static friction, firmness
+  lump: vec4f,    // of a firm fluid: added pull towards the object after it has touched the net
 }
 
 struct Params {

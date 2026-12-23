@@ -33,10 +33,15 @@ const HOLD_STICKY = 1;
 const HOLD_MOST = 0.95;
 /**
  * A firm lump peels off the net, or rolls down it, as a whole. So its touching particles are pulled this much harder
- * on top, up to a pull that the contact still settles calmly. Not against the bare object: it flattens a resting ball.
+ * on top, up to a pull that the contact still settles calmly.
  */
-const FIRM_GRIP = 175;
-const FIRM_ADHESION_MOST = 180;
+const FIRM_GRIP = 400;
+const FIRM_ADHESION_MOST = 300;
+/**
+ * The same against the object, but only for what has touched the net on it: where the lump lies on a steep side, the
+ * net alone lets its foot slide off. A ball on a bare object would be flattened by it, and gets none.
+ */
+const FIRM_OBJECT_GRIP = 120;
 /** Stickiness at which the extra hold and pull of a firm fluid are half there; both still rise up to 1. */
 const HOLD_HALF = 0.15;
 const GRIP_HALF = 0.1;
@@ -50,6 +55,8 @@ export interface FluidNumbers {
   readonly adhesion: number;
   /** The same towards the net, which holds a firm fluid harder. */
   readonly netAdhesion: number;
+  /** Added towards the object for a particle of a firm fluid that has touched the net. */
+  readonly objectGrip: number;
   /** Share of the tangential velocity against a surface that one substep removes. */
   readonly friction: number;
   /** Springs are skipped entirely when both settings are low, so water does not pay for them. */
@@ -90,6 +97,7 @@ export function fluidNumbers(settings: Readonly<Settings>, fluid: FluidId, dt: n
     cohesion: 3.6 * of('surfaceTension'),
     adhesion: 60 * stickiness,
     netAdhesion: Math.min(FIRM_ADHESION_MOST, 60 * stickiness + FIRM_GRIP * firm * gripped),
+    objectGrip: FIRM_OBJECT_GRIP * firm * gripped,
     // An elastic lump has to hold on where it lands: its springs carry all of it, the surface drags only its underside.
     friction: 1 - (1 - 0.95 * stickiness) ** (dt * 30) * (1 - elasticity ** 2),
     springs: stringiness >= 0.05 || elasticity >= 0.05,
@@ -106,7 +114,7 @@ export function fluidNumbers(settings: Readonly<Settings>, fluid: FluidId, dt: n
   };
 }
 
-export const FLUID_STRIDE = 16;
+export const FLUID_STRIDE = 20;
 
 /** The `Fluid` structs of shaders/common.wgsl, one for each of FLUID_IDS. */
 export function writeFluids(out: Float32Array, at: number, settings: Readonly<Settings>, dt: number, spacing: number): void {
@@ -117,6 +125,7 @@ export function writeFluids(out: Float32Array, at: number, settings: Readonly<Se
       n.springStiffness, n.stringStiffness, n.springFlow, n.springBreak,
       n.density, n.springs ? 1 : 0, 2.2 * spacing, n.splash,
       n.threadLife, n.threadDepth, n.hold, n.firm,
+      n.objectGrip, 0, 0, 0,
     ], at + i * FLUID_STRIDE);
   });
 }
