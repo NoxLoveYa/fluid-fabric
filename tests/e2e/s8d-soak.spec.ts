@@ -188,14 +188,16 @@ function script(looks: Record<string, SettingsPatch>): void {
         app.simulation.dispatch({ type: 'reset', scope: 'all' });
         await app.advance(1);
         const median = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1] ?? null;
-        return { wallMsPerFrame: median(times)!, gpuMsPerFrame: median(gpu) };
+        const rounds = times.map((t) => +t.toFixed(1));
+        return { wallMsPerFrame: median(times)!, gpuMsPerFrame: median(gpu), rounds };
       },
       counts: () => window.__gpu!.counts(),
       /** How many resources of each label, shape and size are alive. */
       kinds() {
         const kinds: Record<string, number> = {};
         for (const { kind, label, shape, bytes } of window.__gpu!.list()) {
-          const key = `${kind} ${label} ${shape} ${bytes}`;
+          // The renderer numbers its labels.
+          const key = `${kind} ${label.replace(/\d+|undefined/g, '#')} ${shape} ${bytes}`;
           kinds[key] = (kinds[key] ?? 0) + 1;
         }
         return kinds;
@@ -208,7 +210,7 @@ interface Soak {
   home(): Promise<void>;
   kinds(): Record<string, number>;
   cycle(index: number, seed: number, cycle: number): Promise<{ frames: number; msPerFrame: number; faults: string[] }>;
-  bench(): Promise<{ wallMsPerFrame: number; gpuMsPerFrame: number | null }>;
+  bench(): Promise<{ wallMsPerFrame: number; gpuMsPerFrame: number | null; rounds: number[] }>;
   counts(): import('./s8d-resources').GpuCounts;
 }
 declare global {
