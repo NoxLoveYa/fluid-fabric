@@ -15,6 +15,8 @@ import { pickFabric } from './fabric/pick';
 import { FabricSolver } from './fabric/solver';
 import { SurfaceWriter, type SurfaceArrays } from './fabric/surface';
 import { FabricContact } from './coupling/fabric';
+import type { MapArrays } from './coupling/maps/write';
+import { Traces } from './coupling/traces';
 import { CpuTearing, type TearNews } from './fabric/tearing';
 import type { FluidArrays } from './fluid/output';
 import { CpuFluid } from './fluid/solver';
@@ -57,6 +59,7 @@ export class CpuWorld {
   private readonly surface: SurfaceWriter;
   private readonly tools = new FabricTools();
   private readonly contact: FabricContact;
+  readonly traces: Traces;
   private settings: Readonly<Settings>;
   private previousInner: number;
   private refresh = true;
@@ -73,6 +76,7 @@ export class CpuWorld {
     this.surface = new SurfaceWriter(this.fabric);
     this.fluid = new CpuFluid(state.field, tier, seed >>> 0);
     this.contact = new FabricContact(this.fabric, state.grid, this.spec);
+    this.traces = new Traces(this.fabric, state.grid, state.field, this.spec);
     this.previousInner = innerStep(1, this.spec.substepsPerTick, this.spec.fabricIterations);
     this.settle();
   }
@@ -86,8 +90,10 @@ export class CpuWorld {
       if (!this.tearing.undo()) return;
       this.depth = this.tearing.depth;
     } else {
-      // Part S7d: the stain maps and the film of the object are cleared here ('all' and 'stains').
-      if (command.scope === 'all' || command.scope === 'stains') this.contact.clear();
+      if (command.scope === 'all' || command.scope === 'stains') {
+        this.traces.clear();
+        this.refresh = true;
+      }
       if (command.scope === 'stains') return;
       if (command.scope !== 'fabric') {
         this.fluid.clear();
@@ -103,7 +109,7 @@ export class CpuWorld {
   }
 
   frame(input: WorldFrame): WorldResult {
-    const { fabric, tearing, fluid, contact, tools, settings } = this;
+    const { fabric, tearing, fluid, contact, traces, tools, settings } = this;
     const { ticks, timeScale, iterations } = input;
     tools.handle(input.pointers, input.cameraForward);
     fluid.handle(input.pointers);
@@ -125,9 +131,12 @@ export class CpuWorld {
     fluid.setBudget(input.maxParticles ?? this.spec.maxParticles);
     const dt = substepSeconds(timeScale, substeps);
     fluid.plan(settings, input.gravity, dt, ticks * substeps, input.seconds);
-    contact.plan(settings, dt, inner, ticks * substeps * dt);
+    contact.plan(settings, dt, inner);
+    traces.plan(settings, input.gravity, timeScale);
+    const wipe = fluid.brush(settings['tool.radius']);
     const blow = uniforms.find((tool) => tool.kind === 'blow') ?? null;
     for (let tick = 0; tick < ticks; tick++) {
+      if (wipe) fluid.erase(wipe);
       for (let substep = 0; substep < substeps; substep++) {
         const wet = fluid.active;
         // The particles move around the fabric, and push it through fabric.push and fabric.weight.
@@ -136,7 +145,9 @@ export class CpuWorld {
         if (wet) fluid.solve(contact);
       }
       tearing.step(uniforms, released, spacingV);
+      traces.tick(fluid.active ? fluid.particles : null, contact, wipe);
     }
+    if (ticks > 0 || cut) traces.settle();
 
     const hits: PointerHit[] = [];
     for (const request of tools.takeRequests(Infinity)) {
@@ -157,9 +168,11 @@ export class CpuWorld {
     };
   }
 
-  write(out: SurfaceArrays & FluidArrays): void {
+  /** Returns which map was written (coupling/maps/write.ts), or 0. */
+  write(out: SurfaceArrays & FluidArrays & MapArrays): number {
     this.surface.write(out);
     this.fluid.output.write(out);
+    return this.traces.write(out);
   }
 
   private params(

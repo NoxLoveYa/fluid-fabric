@@ -9,13 +9,13 @@ import { sideReach, writeCoupling } from '../../sim/coupling/params';
 import type { FluidNumbers } from '../../sim/fluid/fluidParams';
 import { DEAD, smoothstep, type FabricSolver } from '../fabric/solver';
 import {
-  ADHERES, CROSSED, FLUID_MASK, NEAR_FABRIC, ON_FABRIC, type Particles, random, SEEPING, SIDE_MASK, SIDE_SHIFT, SPLATTER,
+  ADHERES, CROSSED, FLUID_MASK, HIT, NEAR_FABRIC, ON_FABRIC, type Particles, random, SEEPING, SIDE_MASK, SIDE_SHIFT, SPLATTER,
   TOUCHED_FABRIC,
 } from '../fluid/particles';
 import type { FluidContact } from '../fluid/solver';
+import type { Contacts } from './maps/transfer';
 import { NearestFabric } from './nearest';
 import { Openings } from './openings';
-import { Wetness } from './wetness';
 
 // Where writeCoupling puts its numbers, in floats.
 const RADIUS = 4;
@@ -26,10 +26,12 @@ const FLUIDS = 20;
 const PER_FLUID = 8;
 const [ADHESION, FRICTION, PASS, MASS_RATIO, FILM_SHARE, FILM_BREAK, GRIP, SHEAR_OFF] = [0, 1, 2, 3, 4, 5, 6, 7];
 
-export class FabricContact implements FluidContact {
+/** A particle that hits the fabric faster than this may splash. */
+const SPLASH_SPEED = 1.6;
+
+export class FabricContact implements FluidContact, Contacts {
   private readonly nearest: NearestFabric;
   private readonly openings = new Openings();
-  private readonly wetness: Wetness;
   /**
    * By slot, for a particle that has a side: the nearest vertex, and the triangle it was last found at (as
    * NearestFabric.stays takes it).
@@ -40,12 +42,12 @@ export class FabricContact implements FluidContact {
    * By cell order, filled by find for the rest of the substep, in which the fabric does not move: the cell that the
    * particle touches (or -1), the place in it, and the corners, their weights, the point and the normal there.
    */
-  private readonly cell: Int32Array;
-  private readonly u: Float64Array;
-  private readonly v: Float64Array;
+  readonly cell: Int32Array;
+  readonly u: Float64Array;
+  readonly v: Float64Array;
   private readonly corner: Int32Array;
   private readonly weight: Float64Array;
-  private readonly surface: Float64Array;
+  readonly surface: Float64Array;
   private numbers = new Float32Array(0);
   /** Seconds of the inner step of the fabric, whose last movement is its velocity. */
   private inner = 1;
@@ -58,7 +60,6 @@ export class FabricContact implements FluidContact {
   ) {
     const { maxParticles: capacity, particleSpacing: spacing } = tier;
     this.nearest = new NearestFabric(fabric);
-    this.wetness = new Wetness(fabric);
     this.known = new Int32Array(capacity);
     this.last = new Int32Array(capacity);
     this.corner = new Int32Array(capacity * 3);
@@ -70,8 +71,8 @@ export class FabricContact implements FluidContact {
     this.reach = sideReach(spacing);
   }
 
-  /** Once per frame: the numbers of the substeps, and how long the frame simulates. */
-  plan(settings: Readonly<Settings>, dt: number, inner: number, seconds: number): void {
+  /** Once per frame: the numbers of the substeps. */
+  plan(settings: Readonly<Settings>, dt: number, inner: number): void {
     this.type = settings['fabric.type'];
     const netSize = settings['fabric.netSize'];
     this.inner = inner;
@@ -79,11 +80,6 @@ export class FabricContact implements FluidContact {
     this.openings.plan(
       this.type, weaveCells(this.grid.uvWorldSize, netSize), netSize, settings['fabric.threadThickness'],
     );
-    this.wetness.dry(seconds);
-  }
-
-  clear(): void {
-    this.wetness.clear();
   }
 
   /** A particle that has no side yet gets the one it is on now, before either body moves. */
@@ -192,10 +188,8 @@ export class FabricContact implements FluidContact {
         part = numbers[fluid + FILM_SHARE]!;
         through = gap < -radius || random(this.chanceOf(slot[i]!)) < numbers[fluid + FILM_BREAK]!;
       } else if (open > 0 && random(this.chanceOf(slot[i]!)) < numbers[SEEP_CHANCE]!) {
-        // A fine weave soaks through slowly.
-        // shortcut: the whole particle comes out on the other side; with the maps (part S7d) most of it stays in them.
+        // A fine weave soaks through slowly: the maps take most of the particle and put the rest behind it.
         flags |= SEEPING;
-        through = true;
       }
       if (through) {
         side = 3 - side;
@@ -235,7 +229,7 @@ export class FabricContact implements FluidContact {
 
   /** Friction and adhesion against the moving fabric, on the velocity that the object has already had its part of. */
   velocity(particles: Particles, _fluids: readonly FluidNumbers[], dt: number): void {
-    const { numbers, cell, corner, weight, surface, wetness } = this;
+    const { numbers, cell, corner, weight, surface } = this;
     const { bits, share, slot, v, velocity, live } = particles;
     const { position: p, previous: q, push } = this.fabric;
     const rate = 1 / this.inner;
@@ -270,7 +264,6 @@ export class FabricContact implements FluidContact {
         vx -= (rx - nx * along) * grip;
         vy -= (ry - ny * along) * grip;
         vz -= (rz - nz * along) * grip;
-        for (let k = first; k < first + 3; k++) wetness.soak(corner[k]!, weight[k]! * share[i]!, dt);
       }
       // What is sticky does not lift off as fast as it arrived.
       if (away > 0) {
@@ -295,11 +288,14 @@ export class FabricContact implements FluidContact {
       v[i * 3] = vx;
       v[i * 3 + 1] = vy;
       v[i * 3 + 2] = vz;
-      bits[i] = flags | ADHERES;
-      // The fluid limits how much speed a particle at a surface gains over its old one (finalize). A surface that
-      // moves may give it its own speed.
+      // A fall onto the fabric throws specks, which the maps decide (maps/transfer.ts). The fabric's own speed is left
+      // out, so that a release does not.
       const b = slot[i]! * 3;
       const ux = velocity[b]!, uy = velocity[b + 1]!, uz = velocity[b + 2]!;
+      const hit = flags & ON_FABRIC && -s * (ux * nx + uy * ny + uz * nz) > SPLASH_SPEED ? HIT : 0;
+      bits[i] = flags | ADHERES | hit;
+      // The fluid limits how much speed a particle at a surface gains over its old one (finalize). A surface that
+      // moves may give it its own speed.
       if (pace * pace > ux * ux + uy * uy + uz * uz) {
         velocity[b] = sx;
         velocity[b + 1] = sy;

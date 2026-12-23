@@ -4,11 +4,12 @@
 import type { Settings, TierId } from '../contracts/settings';
 import type { SimCommand } from '../contracts/simulation';
 import type { RestState } from '../geometry/restState';
+import type { MapArrays } from './coupling/maps/write';
 import type { SurfaceArrays } from './fabric/surface';
 import type { FluidArrays } from './fluid/output';
 import type { WorldFrame, WorldResult } from './world';
 
-export interface FrameBuffers extends SurfaceArrays, FluidArrays {
+export interface FrameBuffers extends SurfaceArrays, FluidArrays, MapArrays {
   readonly position: Float32Array<ArrayBuffer>;
   readonly normal: Float32Array<ArrayBuffer>;
   readonly tangent: Float32Array<ArrayBuffer>;
@@ -24,13 +25,16 @@ export type ToWorker =
 
 export type FromWorker =
   | { readonly type: 'loaded'; readonly buffers: FrameBuffers }
-  | { readonly type: 'frame'; readonly result: WorldResult; readonly buffers: FrameBuffers }
+  /** `written` names the one map that the buffers bring up to date (coupling/maps/write.ts), or is 0. */
+  | { readonly type: 'frame'; readonly result: WorldResult; readonly written: number; readonly buffers: FrameBuffers }
   | { readonly type: 'failed'; readonly message: string };
 
 export function transferablesOf(buffers: FrameBuffers): ArrayBuffer[] {
   const { position, normal, tangent, strain, cellMap } = buffers;
   const { particlePosition, particleAxis, particleVelocity, particleContact } = buffers;
+  const { stainMap, filmMap, moistureMap, objectFilm } = buffers;
   return [
     position, normal, tangent, strain, cellMap, particlePosition, particleAxis, particleVelocity, particleContact,
+    stainMap, filmMap, moistureMap, objectFilm,
   ].map((array) => array.buffer);
 }
