@@ -12,7 +12,7 @@ import contactCode from './contact.wgsl?raw';
 import impulseCode from './impulse.wgsl?raw';
 import openingCode from './openings.wgsl?raw';
 import type { Contacts } from './maps/maps';
-import { createWeaveLayers } from './openings';
+import { buildWeaveLayers, createWeaveLayers } from './openings';
 import { COUPLING_BYTES, writeCoupling } from './params';
 import triangleCode from './triangles.wgsl?raw';
 import vertexCode from './vertices.wgsl?raw';
@@ -26,12 +26,14 @@ export interface CouplingModules {
   readonly tiles: GPUTexture;
 }
 
-export async function compileCoupling(pool: GpuPool, fluid: FluidModules): Promise<CouplingModules> {
-  const [vertices, contact] = await Promise.all([
+export async function compileCoupling(pool: GpuPool, fluid: Promise<FluidModules>): Promise<CouplingModules> {
+  const [vertices, contact, { scan }, layers] = await Promise.all([
     compileModule(pool.device, 'coupling.vertices', common + vertexCode),
     compileModule(pool.device, 'coupling.contact', common + triangleCode + openingCode + impulseCode + contactCode),
+    fluid,
+    buildWeaveLayers(),
   ]);
-  return { vertices, contact, scan: fluid.scan, tiles: createWeaveLayers(pool) };
+  return { vertices, contact, scan, tiles: createWeaveLayers(pool, layers) };
 }
 
 export interface CouplingContext {
@@ -94,28 +96,27 @@ export async function createCoupling(context: CouplingContext, fabric: Fabric, f
 
   const ofVertices = (entry: string, bindings: Record<number, GPUBindingResource>) => factory.create(modules.vertices, entry, bindings);
   const ofContact = (entry: string, bindings: Record<number, GPUBindingResource>) => factory.create(modules.contact, entry, bindings);
-  const count = await ofVertices('countVertices', { 0: p, 1: position, 5: cells });
-  const scatter = await ofVertices('scatterVertices', { 0: p, 1: position, 5: cells, 6: sorted });
-  const describe = await ofVertices('describeVertices', { 0: p, 1: position, 2: previous, 3: data, 7: { buffer: fabric.state.torn } });
-  const scanBlocks = await factory.create(modules.scan, 'scanBlocks', { 0: cells, 1: sums });
-  const scanSums = await factory.create(modules.scan, 'scanSums', { 1: sums });
-  const addSums = await factory.create(modules.scan, 'addSums', { 0: cells, 1: sums });
-  const locate = await ofContact('locate', {
-    0: p, 1: position, 5: cells, 6: sorted, 7: contact, 8: nearest, 9: particleCells, 11: sortedPosition, 12: sortedSlot,
-  });
-  const assignSide = await ofContact('assignSide', {
-    0: p, 1: position, 3: data, 7: contact, 9: particleCells, 10: predicted, 11: sortedPosition,
-  });
-  const findContact = await ofContact('findContact', {
-    0: p, 1: position, 7: contact, 8: nearest, 9: particleCells, 10: predicted, 12: sortedSlot,
-  });
-  const applyContact = await ofContact('applyContact', {
-    0: p, 1: position, 3: data, 4: rest, 7: contact, 9: particleCells, 10: predicted, 11: sortedPosition, 15: impulse,
-    16: tiles, 17: sampler,
-  });
-  const friction = await ofContact('friction', {
-    0: p, 3: data, 7: contact, 9: particleCells, 10: predicted, 12: sortedSlot, 13: sortedVelocity, 14: velocity, 15: impulse,
-  });
+  const [count, scatter, describe, scanBlocks, scanSums, addSums, locate, assignSide, findContact, applyContact, friction] =
+    await Promise.all([
+      ofVertices('countVertices', { 0: p, 1: position, 5: cells }),
+      ofVertices('scatterVertices', { 0: p, 1: position, 5: cells, 6: sorted }),
+      ofVertices('describeVertices', { 0: p, 1: position, 2: previous, 3: data, 7: { buffer: fabric.state.torn } }),
+      factory.create(modules.scan, 'scanBlocks', { 0: cells, 1: sums }),
+      factory.create(modules.scan, 'scanSums', { 1: sums }),
+      factory.create(modules.scan, 'addSums', { 0: cells, 1: sums }),
+      ofContact('locate', {
+        0: p, 1: position, 5: cells, 6: sorted, 7: contact, 8: nearest, 9: particleCells, 11: sortedPosition, 12: sortedSlot,
+      }),
+      ofContact('assignSide', { 0: p, 1: position, 3: data, 7: contact, 9: particleCells, 10: predicted, 11: sortedPosition }),
+      ofContact('findContact', { 0: p, 1: position, 7: contact, 8: nearest, 9: particleCells, 10: predicted, 12: sortedSlot }),
+      ofContact('applyContact', {
+        0: p, 1: position, 3: data, 4: rest, 7: contact, 9: particleCells, 10: predicted, 11: sortedPosition, 15: impulse,
+        16: tiles, 17: sampler,
+      }),
+      ofContact('friction', {
+        0: p, 3: data, 7: contact, 9: particleCells, 10: predicted, 12: sortedSlot, 13: sortedVelocity, 14: velocity, 15: impulse,
+      }),
+    ]);
 
   const overVertices = (pass: GPUComputePassEncoder, kernel: Kernel) => dispatch(pass, kernel, Math.ceil(vertices / 64));
   const overParticles = (pass: GPUComputePassEncoder, kernel: Kernel) => dispatch(pass, kernel, Math.ceil(fluid.slots / 64));

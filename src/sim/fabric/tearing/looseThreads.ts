@@ -21,6 +21,8 @@ export interface LooseThreadSystem {
   /** Written by `begin` of tear.wgsl: the draw arguments, and the workgroups of `move`. */
   readonly drawArgs: GPUBuffer;
   readonly workArgs: GPUBuffer;
+  /** Resolves when `move` can be used. All else can be used at once. */
+  readonly ready: Promise<unknown>;
   /** Moves the threads by one tick. */
   move(pass: GPUComputePassEncoder): void;
   /** The threads as they are, for the undo step of this slot. `count` is the place of their number. */
@@ -40,9 +42,9 @@ export interface ThreadSources {
 }
 
 /** `max` threads at most: when all are in use, a new one takes the place of the oldest. */
-export async function createLooseThreads(
+export function createLooseThreads(
   { renderer, factory, pool, module, bindings }: ThreadSources, max: number,
-): Promise<LooseThreadSystem> {
+): LooseThreadSystem {
   const slots = Math.max(1, max);
   const shared = () => {
     const attribute = new StorageInstancedBufferAttribute(slots * PIECES, 4);
@@ -59,9 +61,10 @@ export async function createLooseThreads(
     'looseThreadWork', new Uint32Array([0, 1, 1]),
     GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
   );
-  const kernel: Kernel = await factory.create(module, 'hang', {
+  let kernel: Kernel;
+  const ready = factory.create(module, 'hang', {
     ...bindings, 7: { buffer }, 8: { buffer: a.buffer }, 9: { buffer: b.buffer },
-  });
+  }).then((made) => (kernel = made));
 
   return {
     outputs: { maxCount: max * PIECES, count: 0, drawArgs: args, a: a.attribute, b: b.attribute },
@@ -69,6 +72,7 @@ export async function createLooseThreads(
     buffer,
     drawArgs,
     workArgs,
+    ready,
     move(pass) {
       if (max === 0) return;
       pass.setPipeline(kernel.pipeline);

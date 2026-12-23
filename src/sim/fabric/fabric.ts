@@ -111,29 +111,28 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
 
   const impulse = { buffer: state.impulse };
   const torn = { buffer: state.torn };
-  const integrate = await solver('integrate', {
-    0: p, 1: position, 2: previous, 3: anchor, 5: { buffer: state.bad }, 9: impulse, 10: torn,
-    11: { buffer: state.tearCounts },
-  });
-  const solve: Kernel[] = [];
-  for (let family = 0; family < 6; family++) {
-    for (let colour = 0; colour < 2; colour++) {
+  const [integrate, solve, collide, rescale, adopt, restore, output, picker] = await Promise.all([
+    solver('integrate', {
+      0: p, 1: position, 2: previous, 3: anchor, 5: { buffer: state.bad }, 9: impulse, 10: torn,
+      11: { buffer: state.tearCounts },
+    }),
+    // Two colours of each of six constraint families, in this order.
+    Promise.all(Array.from({ length: 12 }, (_, i) => {
+      const [family, colour] = [Math.floor(i / 2), i % 2];
       const batch = uniform(`batch${family}.${colour}`, new Uint32Array([family, colour, 0, 0]));
-      solve.push(await solver('solve', { 0: p, 1: position, 4: { buffer: state.rest }, 6: { buffer: batch }, 10: torn }));
-    }
-  }
-  const collide = await solver('collide', {
-    0: p, 1: position, 2: previous, 3: anchor, 7: sdf.view, 8: sdf.sampler, 9: impulse, 10: torn,
-  });
-  const rescale = await solver('rescale', { 0: p, 1: position, 2: previous });
-  const adopt = await solver('adopt', { 0: p, 1: position, 2: previous, 3: anchor });
-  const restore = await solver('restore', { 0: p, 1: position, 2: previous, 3: anchor });
-  const output = await factory.create(modules.output, 'renderVertices', {
-    0: p, 1: position, 2: { buffer: state.rest }, 3: { buffer: resources.buffers.position },
-    4: { buffer: resources.buffers.normal }, 5: { buffer: resources.buffers.tangent }, 6: { buffer: resources.buffers.strain },
-    7: torn, 8: resources.textures.cellMap.createView(),
-  });
-  const picker = await createPicker(context.factory, modules.pick, pool, state, cells);
+      return solver('solve', { 0: p, 1: position, 4: { buffer: state.rest }, 6: { buffer: batch }, 10: torn });
+    })),
+    solver('collide', { 0: p, 1: position, 2: previous, 3: anchor, 7: sdf.view, 8: sdf.sampler, 9: impulse, 10: torn }),
+    solver('rescale', { 0: p, 1: position, 2: previous }),
+    solver('adopt', { 0: p, 1: position, 2: previous, 3: anchor }),
+    solver('restore', { 0: p, 1: position, 2: previous, 3: anchor }),
+    factory.create(modules.output, 'renderVertices', {
+      0: p, 1: position, 2: { buffer: state.rest }, 3: { buffer: resources.buffers.position },
+      4: { buffer: resources.buffers.normal }, 5: { buffer: resources.buffers.tangent }, 6: { buffer: resources.buffers.strain },
+      7: torn, 8: resources.textures.cellMap.createView(),
+    }),
+    createPicker(context.factory, modules.pick, pool, state, cells),
+  ]);
 
   const groups = Math.ceil(vertices / 64);
   const all = (pass: GPUComputePassEncoder, kernel: Kernel) => dispatch(pass, kernel, groups);

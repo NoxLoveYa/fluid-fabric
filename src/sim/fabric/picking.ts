@@ -57,9 +57,11 @@ export async function createPicker(
     4: { buffer: best },
   };
   const torn = { buffer: state.torn };
-  const nearest = await factory.create(module, 'nearest', { ...bindings, 6: torn });
-  const winner = await factory.create(module, 'winner', { ...bindings, 6: torn });
-  const report = await factory.create(module, 'report', { ...bindings, 5: { buffer: hits } });
+  const [nearest, winner, report] = await Promise.all([
+    factory.create(module, 'nearest', { ...bindings, 6: torn }),
+    factory.create(module, 'winner', { ...bindings, 6: torn }),
+    factory.create(module, 'report', { ...bindings, 5: { buffer: hits } }),
+  ]);
 
   return {
     record(rays, encoder, pass) {

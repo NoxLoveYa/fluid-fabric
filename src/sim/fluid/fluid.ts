@@ -120,6 +120,8 @@ export async function createFluid(context: FluidContext, field: FieldTexture, se
   const stride = PARAMS_BYTES + EMISSION_BYTES;
   const steps = pool.buffer('fluid.steps', maxSubsteps * stride, GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
   const data = new ArrayBuffer(maxSubsteps * stride);
+  const free = Array.from({ length: IN_FLIGHT }, (_, i) =>
+    pool.buffer(`fluid.readCounts${i}`, 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST));
 
   const p = { buffer: paramsBuffer };
   const position = { buffer: b.position };
@@ -143,69 +145,74 @@ export async function createFluid(context: FluidContext, field: FieldTexture, se
   const kernel = (module: keyof FluidModules, entry: string, bindings: Record<number, GPUBindingResource>) =>
     factory.create(modules[module], entry, bindings);
 
-  const emit = await kernel('emit', 'emit', {
-    0: p, 1: position, 2: velocity, 3: flags, 13: springs, 17: { buffer: emissionBuffer },
-  });
-  const predict = await kernel('sort', 'predict', { 0: p, 1: position, 2: velocity, 14: counts });
-  const countParticles = await kernel('sort', 'countParticles', { 0: p, 1: position, 2: velocity, 9: cells });
-  const scatter = await kernel('sort', 'scatter', {
-    0: p, 1: position, 2: velocity, 3: flags, 4: sortedPosition, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells,
-  });
-  const scanBlocks = await kernel('scan', 'scanBlocks', { 0: cells, 1: sums });
-  const scanSums = await kernel('scan', 'scanSums', { 1: sums });
-  const addSums = await kernel('scan', 'addSums', { 0: cells, 1: sums });
-  const findNeighbours = await kernel('density', 'findNeighbours', { 0: p, 5: predicted, 9: cells, 10: neighbourList });
-  const computeLambda = await kernel('density', 'computeLambda', {
-    0: p, 5: predicted, 9: cells, 10: neighbourList, 11: lambda,
-  });
-  const computeDelta = await kernel('density', 'computeDelta', {
-    0: p, 5: predicted, 9: cells, 10: neighbourList, 11: lambda, 12: delta,
-  });
-  const updateSprings = await kernel('springs', 'updateSprings', {
-    0: p, 2: velocity, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells, 10: neighbourList, 13: springs,
-  });
-  const solveSprings = await kernel('springs', 'solveSprings', {
-    0: p, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells, 12: delta, 13: springs,
-  });
-  const applyContact = await kernel('contact', 'applyContact', {
-    0: p, 4: sortedPosition, 5: predicted, 9: cells, 12: delta, 15: sdfView, 16: sampler,
-  });
-  const computeVelocity = await kernel('contact', 'computeVelocity', {
-    0: p, 2: velocity, 4: sortedPosition, 5: predicted, 6: sortedVelocity, 7: sortedSlot, 9: cells, 15: sdfView, 16: sampler,
-  });
-  const finalize = await kernel('finalize', 'finalize', {
-    0: p, 1: position, 2: velocity, 3: flags, 5: predicted, 6: sortedVelocity, 7: sortedSlot, 9: cells, 10: neighbourList,
-  });
-  const jiggle = await kernel('jiggle', 'jiggle', {
-    0: p, 5: predicted, 7: sortedSlot, 9: cells, 13: springs, 28: follower,
-  });
-  const drawWobble = await kernel('jiggle', 'drawWobble', {
-    0: p, 5: predicted, 7: sortedSlot, 9: cells, 15: sdfView, 16: sampler, 22: { buffer: b.outPosition }, 28: follower,
-  });
-  const writeParticles = await kernel('output', 'writeParticles', {
-    0: p, 2: velocity, 5: predicted, 7: sortedSlot, 9: cells, 10: neighbourList,
-    22: { buffer: b.outPosition }, 23: { buffer: b.outAxis }, 24: { buffer: b.outVelocity },
-  });
-  const findStrings = await kernel('springs', 'findStrings', {
-    0: p, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells, 13: springs,
-    19: { buffer: b.stringA }, 20: { buffer: b.stringB }, 21: counts,
-  });
-
-  const findThreads = await kernel('threads', 'findThreads', {
-    0: p, 2: velocity, 5: predicted, 7: sortedSlot, 9: cells, 10: neighbourList, 15: sdfView, 16: sampler, 25: tether,
-    26: nextTether,
-  });
-  const keepThreads = await kernel('threads', 'keepThreads', {
-    0: p, 5: predicted, 7: sortedSlot, 9: cells, 15: sdfView, 16: sampler, 25: tether, 26: nextTether,
-  });
-  const holdThreads = await kernel('threads', 'holdThreads', { 0: p, 5: predicted, 7: sortedSlot, 9: cells, 25: tether });
-  const claimThreads = await kernel('threads', 'claimThreads', {
-    0: p, 5: predicted, 7: sortedSlot, 9: cells, 25: tether, 27: nextTether,
-  });
-  const drawThreads = await kernel('threads', 'drawThreads', {
-    0: p, 5: predicted, 7: sortedSlot, 9: cells, 19: { buffer: b.stringA }, 20: { buffer: b.stringB }, 21: counts, 25: tether,
-    27: nextTether,
-  });
+  const [
+    emit, predict, countParticles, scatter, scanBlocks, scanSums, addSums, findNeighbours, computeLambda,
+    computeDelta, updateSprings, solveSprings, applyContact, computeVelocity, finalize, jiggle, drawWobble,
+    writeParticles, findStrings, findThreads, keepThreads, holdThreads, claimThreads, drawThreads,
+  ] = await Promise.all([
+    kernel('emit', 'emit', {
+      0: p, 1: position, 2: velocity, 3: flags, 13: springs, 17: { buffer: emissionBuffer },
+    }),
+    kernel('sort', 'predict', { 0: p, 1: position, 2: velocity, 14: counts }),
+    kernel('sort', 'countParticles', { 0: p, 1: position, 2: velocity, 9: cells }),
+    kernel('sort', 'scatter', {
+      0: p, 1: position, 2: velocity, 3: flags, 4: sortedPosition, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells,
+    }),
+    kernel('scan', 'scanBlocks', { 0: cells, 1: sums }),
+    kernel('scan', 'scanSums', { 1: sums }),
+    kernel('scan', 'addSums', { 0: cells, 1: sums }),
+    kernel('density', 'findNeighbours', { 0: p, 5: predicted, 9: cells, 10: neighbourList }),
+    kernel('density', 'computeLambda', {
+      0: p, 5: predicted, 9: cells, 10: neighbourList, 11: lambda,
+    }),
+    kernel('density', 'computeDelta', {
+      0: p, 5: predicted, 9: cells, 10: neighbourList, 11: lambda, 12: delta,
+    }),
+    kernel('springs', 'updateSprings', {
+      0: p, 2: velocity, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells, 10: neighbourList, 13: springs,
+    }),
+    kernel('springs', 'solveSprings', {
+      0: p, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells, 12: delta, 13: springs,
+    }),
+    kernel('contact', 'applyContact', {
+      0: p, 4: sortedPosition, 5: predicted, 9: cells, 12: delta, 15: sdfView, 16: sampler,
+    }),
+    kernel('contact', 'computeVelocity', {
+      0: p, 2: velocity, 4: sortedPosition, 5: predicted, 6: sortedVelocity, 7: sortedSlot, 9: cells, 15: sdfView, 16: sampler,
+    }),
+    kernel('finalize', 'finalize', {
+      0: p, 1: position, 2: velocity, 3: flags, 5: predicted, 6: sortedVelocity, 7: sortedSlot, 9: cells, 10: neighbourList,
+    }),
+    kernel('jiggle', 'jiggle', {
+      0: p, 5: predicted, 7: sortedSlot, 9: cells, 13: springs, 28: follower,
+    }),
+    kernel('jiggle', 'drawWobble', {
+      0: p, 5: predicted, 7: sortedSlot, 9: cells, 15: sdfView, 16: sampler, 22: { buffer: b.outPosition }, 28: follower,
+    }),
+    kernel('output', 'writeParticles', {
+      0: p, 2: velocity, 5: predicted, 7: sortedSlot, 9: cells, 10: neighbourList,
+      22: { buffer: b.outPosition }, 23: { buffer: b.outAxis }, 24: { buffer: b.outVelocity },
+    }),
+    kernel('springs', 'findStrings', {
+      0: p, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells, 13: springs,
+      19: { buffer: b.stringA }, 20: { buffer: b.stringB }, 21: counts,
+    }),
+    kernel('threads', 'findThreads', {
+      0: p, 2: velocity, 5: predicted, 7: sortedSlot, 9: cells, 10: neighbourList, 15: sdfView, 16: sampler, 25: tether,
+      26: nextTether,
+    }),
+    kernel('threads', 'keepThreads', {
+      0: p, 5: predicted, 7: sortedSlot, 9: cells, 15: sdfView, 16: sampler, 25: tether, 26: nextTether,
+    }),
+    kernel('threads', 'holdThreads', { 0: p, 5: predicted, 7: sortedSlot, 9: cells, 25: tether }),
+    kernel('threads', 'claimThreads', {
+      0: p, 5: predicted, 7: sortedSlot, 9: cells, 25: tether, 27: nextTether,
+    }),
+    kernel('threads', 'drawThreads', {
+      0: p, 5: predicted, 7: sortedSlot, 9: cells, 19: { buffer: b.stringA }, 20: { buffer: b.stringB }, 21: counts, 25: tether,
+      27: nextTether,
+    }),
+  ]);
 
   const ring = new SlotRing(capacity);
   const nozzle = new Nozzle();
@@ -226,8 +233,6 @@ export async function createFluid(context: FluidContext, field: FieldTexture, se
   let bad = 0;
   /** Counters that were on their way at a clear are out of date. */
   let epoch = 0;
-  const free = Array.from({ length: IN_FLIGHT }, (_, i) =>
-    pool.buffer(`fluid.readCounts${i}`, 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST));
 
   const groups = () => Math.ceil(current.slots / 64);
   const overSlots = (pass: GPUComputePassEncoder, ...kernels: Kernel[]) => {
