@@ -14,6 +14,7 @@ import { readBuffer, readTexture } from '../gpu/readback';
 import { PassTimer, type FrameTime } from '../gpu/timing';
 import { compileCoupling, createCoupling, type Coupling, type CouplingModules } from './coupling/contact';
 import { compileMaps, createMaps, type Maps, type MapsModules } from './coupling/maps/maps';
+import { createFieldTexture, type FieldTexture } from './fieldTexture';
 import { compileFabricModules, createFabric, type Fabric, type FabricContext } from './fabric/fabric';
 import { MAX_RAYS } from './fabric/picking';
 import { compileTearingModules, createTearing, type Tearing, type TearingModules } from './fabric/tearing/tearing';
@@ -47,6 +48,7 @@ class GpuSimulation implements Simulation {
 
   private fabric!: Fabric;
   private fluid!: Fluid;
+  private sdf!: FieldTexture;
   private coupling!: Coupling;
   private maps!: Maps;
   private tearing!: Tearing;
@@ -277,6 +279,7 @@ class GpuSimulation implements Simulation {
     this.tearing.destroy();
     this.fabric.destroy();
     this.fluid.destroy();
+    this.sdf.destroy();
     this.context.pool.destroy();
     this.timer.destroy();
   }
@@ -311,9 +314,10 @@ class GpuSimulation implements Simulation {
     if (this.disposed) return;
 
     this.device.pushErrorScope('out-of-memory');
+    const sdf = createFieldTexture(this.context.pool.scope(), state.field);
     const [made, poured] = await Promise.allSettled([
-      createFabric(this.context, state),
-      createFluid({ ...this.context, modules: this.fluidModules }, state.field, this.seed),
+      createFabric(this.context, state, sdf),
+      createFluid({ ...this.context, modules: this.fluidModules }, sdf, this.seed),
     ]);
     const full = await this.device.popErrorScope();
     let joined: Coupling | undefined;
@@ -325,6 +329,7 @@ class GpuSimulation implements Simulation {
       tearable?.destroy();
       if (made.status === 'fulfilled') made.value.destroy();
       if (poured.status === 'fulfilled') poured.value.destroy();
+      sdf.destroy();
     };
     if (made.status === 'rejected' || poured.status === 'rejected' || full) {
       discard();
@@ -360,6 +365,8 @@ class GpuSimulation implements Simulation {
     const oldCoupling = this.coupling as Coupling | undefined;
     const oldMaps = this.maps as Maps | undefined;
     const oldTearing = this.tearing as Tearing | undefined;
+    const oldSdf = this.sdf as FieldTexture | undefined;
+    this.sdf = sdf;
     this.fabric = fabric;
     this.fluid = poured.value;
     this.coupling = joined;
@@ -390,6 +397,7 @@ class GpuSimulation implements Simulation {
     oldTearing?.destroy();
     old.destroy();
     oldFluid?.destroy();
+    oldSdf?.destroy();
   }
 
   private settle(fabric: Fabric): void {
