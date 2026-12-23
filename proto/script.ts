@@ -3,7 +3,7 @@
 import { add, knotCentreLine, scale, sub, normalize, TUBE_RADIUS, type Vec3 } from './geometry/knot';
 import { FABRIC_OFFSET } from './geometry/fabricGrid';
 
-export type ScriptName = 'idle' | 'pour' | 'drag' | 'g2' | 'g7';
+export type ScriptName = 'idle' | 'pour' | 'drag' | 'g2' | 'g7' | 'rope' | 'highPour';
 
 export interface Pour {
   readonly origin: Vec3;
@@ -41,6 +41,8 @@ export const TOP = strandTop();
 export const NOZZLE: Vec3 = add(TOP.point, [0, fabricRadius + 0.3, 0]);
 export const GRAB_RADIUS = 0.12;
 export const DRAG_SPEED = 3;
+/** Height of the nozzle above what it pours on, for the rope of gate G5. */
+export const ROPE_FALL = 0.45;
 
 /** Point beside the stream on the upper side of the top strand. */
 export const DRAG_CENTRE: Vec3 = add(add(TOP.point, scale(TOP.tangent, 0.12)), [0, fabricRadius, 0]);
@@ -86,6 +88,11 @@ export function commandsAt(script: ScriptName, time: number): Commands {
       return { pour: null, grab: null };
     case 'pour':
       return { pour: topPour(2000), grab: null };
+    case 'highPour':
+      return { pour: { origin: add(TOP.point, [0, fabricRadius + ROPE_FALL, 0]), direction: [0, -1, 0], rate: 2000 }, grab: null };
+    // The falling rope of gate G5, onto the flat patch.
+    case 'rope':
+      return { pour: { origin: [0, ROPE_FALL, 0], direction: [0, -1, 0], rate: 2000 }, grab: null };
     case 'drag':
       return { pour: topPour(2000), grab: drag(time, DRAG_CENTRE, [0, 1, 0], TOP.tangent, 0.25, 0.2) };
     case 'g2':

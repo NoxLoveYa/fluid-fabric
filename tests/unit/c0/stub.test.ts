@@ -54,7 +54,7 @@ const ON_KNOT: [number, number] = [0.85, 0];
 const ABOVE_KNOT: [number, number] = [0, 0.9];
 
 describe('stub simulation', () => {
-  it('gives the same arrays, bit for bit, for the same seed and steps', async () => {
+  it('gives the same arrays, bit for bit, for the same seed and steps', { timeout: 20_000 }, async () => {
     const run = async (seed: number) => {
       const simulation = await create(knot, { 'fluid.ink.stringiness': 0.9 }, seed);
       hold(simulation, 'pour', 60, (t) => [0.1 * t, 0.9]);

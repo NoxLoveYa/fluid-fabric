@@ -6,7 +6,7 @@ export const COVERAGE_STEPS = 64;
 
 /**
  * One repeat of the weave, RGBA8, row-major, repeating on both axes.
- * R: distance to the nearest thread centre line, where 0 is the centre and 1 is half a cell away.
+ * R: distance to the nearest thread centre line, where 0 is the centre and 1 is half a cell away, times FINENESS.
  * G: thread height, where 0 is the under-thread and 1 is the over-thread.
  * B: thread direction as angle / PI, measured from the +u axis.
  * A: motif fill for lace, which is 0 in the net and 1 inside a dense motif. It is 0 for other types.
@@ -19,6 +19,12 @@ export interface WeaveTile {
   readonly coverage: Float32Array;
 }
 export type BuildWeaveTile = (type: FabricType) => WeaveTile;
+
+/**
+ * Channel R of a tile is `2 * fineness * distance`, with the distance in repeats. Above 1 the threads are drawn
+ * thinner for the same thickness setting, which leaves room for detail inside one repeat.
+ */
+export const FINENESS: Readonly<Record<FabricType, number>> = { nylon: 2.4, fishnet: 1, lace: 5, knit: 6, latex: 1 };
 
 /** Whole repeats around and along the fabric, so that the pattern closes without a seam. */
 export function weaveCells(uvWorldSize: readonly [number, number], netSize: number): [number, number] {
@@ -43,5 +49,5 @@ export function openingClearance(
   halfWidth: number, strainU: number, strainV: number,
 ): number {
   if (type === 'latex' || tileA > 0.5) return -0.5 * netSize;
-  return (tileR - halfWidth) * 0.5 * netSize * Math.min(strainU, strainV);
+  return (tileR - halfWidth) * 0.5 * netSize * Math.min(strainU, strainV) / FINENESS[type];
 }
