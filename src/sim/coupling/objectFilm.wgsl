@@ -97,7 +97,8 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
     if (more == 0u || held >= most) { continue; }
     let old = atomicAdd(&voxels[index], more << 2u);
     if (old == 0u) { atomicOr(&voxels[index], fluid); }
-    store(voxel, (old >> 2u) + more, fluid);
+    // A voxel keeps its first fluid, so a second one does not show in its own colour until the drying pass draws it.
+    store(voxel, (old >> 2u) + more, select(old & 3u, fluid, old == 0u));
   }
 }
 
