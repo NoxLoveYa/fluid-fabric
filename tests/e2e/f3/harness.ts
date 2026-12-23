@@ -1,7 +1,7 @@
 // A page with the real stage and fluid made by hand. The fabric comes from the source, or with `sim=real` from the real
 // simulation, whose mesh is finer.
 
-import { BufferAttribute, GPUTimer, Vector3 } from 'three/webgpu';
+import { BufferAttribute, GPUTimer, Vector3, type Material, type Mesh } from 'three/webgpu';
 import { AppState } from '../../../src/app/appState';
 import { gravityOf, PointerQueue } from '../../../src/app/frameInput';
 import { createGpuContext } from '../../../src/app/gpuContext';
@@ -29,6 +29,8 @@ export interface FluidChecks {
   pixels(): Promise<{ readonly width: number; readonly height: number; readonly data: Uint8ClampedArray }>;
   /** Without the fluid, for comparison. */
   reload(): Promise<void>;
+  /** Draws the fabric or leaves it out, to time the difference. */
+  drawFabric(shown: boolean): void;
   /** GPU time of each frame in milliseconds, from the first pass to the last. */
   frameTimes(frames: number): Promise<number[]>;
   counts(): { readonly textures: number; readonly geometries: number };
@@ -215,6 +217,16 @@ window.fluidChecks = {
     return pen.getImageData(0, 0, bitmap.width, bitmap.height);
   },
   reload: () => source.loadObject(object),
+  drawFabric(shown) {
+    const { renderer } = context;
+    const render = Object.getPrototypeOf(renderer).render.bind(renderer) as typeof renderer.render;
+    renderer.render = (scene, camera) => {
+      scene.traverse((part) => {
+        if (((part as Mesh).material as Material | undefined)?.name?.startsWith('fabric-')) part.visible = shown;
+      });
+      return render(scene, camera);
+    };
+  },
   async frameTimes(frames) {
     const timer = new GPUTimer(context.renderer);
     const times: Promise<{ delta: number } | null>[] = [];

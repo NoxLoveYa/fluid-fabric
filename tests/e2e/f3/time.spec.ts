@@ -35,6 +35,9 @@ for (const { tier, width, height, fluidScale, limit } of RUNS) {
       times.sort((a, b) => a - b);
       return { median: times[150]!, p95: times[285]! };
     };
+    await page.evaluate(() => window.fluidChecks!.drawFabric(false));
+    const bare = await measure('none');
+    await page.evaluate(() => window.fluidChecks!.drawFabric(true));
     const without = await measure('none');
     const flooded = await measure('flood');
     const live = await page.evaluate(() => window.fluidChecks!.live());
@@ -43,7 +46,7 @@ for (const { tier, width, height, fluidScale, limit } of RUNS) {
     const shown = (value: number) => value.toFixed(3);
     console.log(`TIME ${tier} ${width}x${height} scale ${fluidScale}, ${live} particles, ${adapter.vendor} ${adapter.architecture}: `
       + `fluid ${shown(fluid)} ms (p95 ${shown(flooded.p95 - without.median)}), whole frame ${shown(flooded.median)} ms (p95 ${shown(flooded.p95)}), `
-      + `without fluid ${shown(without.median)} ms (p95 ${shown(without.p95)})`);
+      + `without fluid ${shown(without.median)} ms (p95 ${shown(without.p95)}), of which the real fabric ${shown(without.median - bare.median)} ms`);
     await noErrors();
     expect(live).toBeGreaterThan(tier === 'high' ? 60_000 : 30_000);
     if (limit !== undefined && process.env.GPU_TIMING) expect(fluid).toBeLessThanOrEqual(limit);
