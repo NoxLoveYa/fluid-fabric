@@ -18,7 +18,11 @@ const DRAG = 0.95;
 const UNRAVEL = 30.0;
 /** How firmly the root of a thread holds the direction that it sprouted in; the tip does not. */
 const SPRING = 0.22;
-const TUCK = 0.008;
+/** The end of a thick cord is much stiffer than yarn. */
+const CORD_SPRING = 0.75;
+const TUCK = 0.01;
+/** The waviness that the renderer adds to what it draws, by the place (WAVE, `wavy` in render/fabric/materials.ts). */
+const WAVE = 0.0075;
 /** Where a hidden thread is drawn: out of every view. */
 const NOWHERE = vec4f(0.0, -10000.0, 0.0, 0.0);
 
@@ -26,6 +30,16 @@ fn pushOut(p: vec3f) -> vec3f {
   let field = textureSampleLevel(sdfTexture, sdfSampler, (p - params.sdf.xyz) / params.sdf.w, 0.0);
   if (field.w >= CLEAR) { return p; }
   return p + field.xyz / max(length(field.xyz), 1e-6) * (CLEAR - field.w);
+}
+
+/** How far a thread is drawn shifted, so that the renderer's waviness brings its root back to the cord. */
+fn unwave(root: vec3f) -> vec3f {
+  var q = root;
+  for (var i = 0u; i < 4u; i++) {
+    let phase = q.y * 64.0 + (q.x + q.z) * 40.0;
+    q = root - vec3f(sin(phase), 0.4 * sin(0.7 * phase), cos(phase)) * WAVE;
+  }
+  return q - root;
 }
 
 /** The point at `span` from `end`, towards `p`. */
@@ -80,8 +94,8 @@ fn hang(@builtin(global_invocation_id) id: vec3u) {
     // Yarn that leaves a weave stands off a little before it falls, and is kinked.
     let mine = 997u * u32(code * 64.0) + k;
     let kink = vec3f(hash(v, 20u + mine), hash(v, 40u + mine), hash(v, 60u + mine)) - 0.5;
-    let stiff = SPRING * pow(1.0 - f32(k) / f32(POINTS), 2.0) * rule.timeScale;
-    next = mix(next, points[k - 1u] + normalize(sprout + kink * 1.2) * span, stiff);
+    let stiff = select(SPRING, CORD_SPRING, code > 0.0) * pow(1.0 - f32(k) / f32(POINTS), 2.0) * rule.timeScale;
+    next = mix(next, points[k - 1u] + normalize(sprout + kink * select(0.7, 0.45, code > 0.0)) * span, stiff);
     if (isBad(next)) { next = points[k - 1u]; }
     points[k] = atSpan(next, points[k - 1u], span);
   }
@@ -99,9 +113,10 @@ fn hang(@builtin(global_invocation_id) id: vec3u) {
     threads[base + k] = vec4f(points[k], old.w);
   }
   threads[base + 2u].w = min(age + 1.0, 1000.0);
+  let shift = unwave(root);
   for (var k = 0u; k < POINTS - 1u; k++) {
     // Thinner towards the free end, and fainter in its last pieces.
-    outA[out + k] = vec4f(points[k], radius * (1.0 - 0.08 * f32(k)));
-    outB[out + k] = vec4f(points[k + 1u], min(1.0, 1.6 - 0.14 * f32(k)));
+    outA[out + k] = vec4f(points[k] + shift, radius * (1.0 - 0.08 * f32(k)));
+    outB[out + k] = vec4f(points[k + 1u] + shift, min(1.0, 1.6 - 0.14 * f32(k)));
   }
 }

@@ -140,4 +140,141 @@ test.describe('loose threads, ladder and cut', () => {
     }
     await noErrors();
   });
+
+  test('threads hang from torn rims, keep their length, stay outside the object, and undo takes them', async ({ page }) => {
+    test.setTimeout(300_000);
+    const noErrors = await open(page);
+    for (const type of ['fishnet', 'knit'] as const) {
+      const found = await page.evaluate(async ({ type, pull }) => {
+        const s = window.s6!;
+        s.fabric(type);
+        await s.restart();
+        s.fabric(type);
+        await s.pull({ ...pull, amount: 0.1 }, 40);
+        const untorn = (await s.threads()).length;
+        await s.pull({ ...pull, amount: 1.2 }, 120);
+        const first = await s.measureThreads();
+        const before = (await s.damage()).dead.length;
+        await s.cut([0.55, -0.14], [1.15, -0.06]);
+        await s.frames(120);
+        const second = (await s.threads()).length;
+        const torn = (await s.damage()).dead.length - before;
+        await s.undo();
+        await s.frames(30);
+        const undone = (await s.threads()).length;
+        await s.undo();
+        await s.undo();
+        await s.frames(10);
+        return { untorn, first, second, torn, undone, mended: (await s.threads()).length };
+      }, { type, pull: PULL });
+      console.log('threads', type, JSON.stringify(found));
+      const { first } = found;
+      expect(found.untorn, `${type}: threads on whole cloth`).toBe(0);
+      expect(first.count, `${type}: threads of a rip`).toBeGreaterThan(8);
+      expect(first.finite).toBe(true);
+      expect(first.nearest, `${type}: distance of the nearest thread point from the object`).toBeGreaterThan(0.004);
+      expect(first.uneven, `${type}: how far a piece is from its share of the length`).toBeLessThan(0.1);
+      // The lengths of TEAR_CHARACTERS, give or take a tenth.
+      expect(first.shortest).toBeGreaterThan(0.9 * 0.025);
+      expect(first.longest).toBeLessThan(1.1 * 0.1);
+      expect(found.second, `${type}: a second rip adds threads`).toBeGreaterThan(first.count);
+      expect(Math.abs(found.undone - first.count), `${type}: one undo leaves those of the first rip`).toBeLessThan(5);
+      expect(found.mended, `${type}: threads after all is undone`).toBe(0);
+    }
+    const none = await page.evaluate(async (pull) => {
+      const s = window.s6!;
+      s.fabric('latex');
+      await s.restart();
+      s.fabric('latex');
+      await s.pull({ ...pull, amount: 1.2 }, 120);
+      return { threads: (await s.threads()).length, dead: (await s.damage()).dead.length };
+    }, PULL);
+    expect(none.dead).toBeGreaterThan(10);
+    expect(none.threads, 'latex has no threads').toBe(0);
+    await noErrors();
+  });
+
+  test('a rip of nylon is a long narrow ladder that keeps its rungs', async ({ page }) => {
+    const noErrors = await open(page);
+    const found = await page.evaluate(async (pull) => {
+      const s = window.s6!;
+      s.fabric('nylon');
+      await s.restart();
+      s.fabric('nylon');
+      await s.pull({ ...pull, amount: 1.2 }, 120);
+      return s.ladder();
+    }, PULL);
+    console.log('ladder', JSON.stringify(found));
+    expect(found.rows, 'rows that the run covers').toBeGreaterThanOrEqual(12);
+    expect(found.columns, 'columns that the run covers').toBeLessThanOrEqual(5);
+    expect(found.rungs, 'rungs that are left').toBeGreaterThan(found.rows / 5);
+    await noErrors();
+  });
+
+  test('tear strength 0 and 1, slow motion and a new object in the middle of a rip', async ({ page }) => {
+    test.setTimeout(300_000);
+    const noErrors = await open(page);
+    const found = await page.evaluate(async (pull) => {
+      const s = window.s6!;
+      const rip = async (patch: Parameters<typeof s.fabric>[1], stretch = 1) => {
+        s.fabric('knit', patch);
+        await s.restart();
+        s.fabric('knit', patch);
+        await s.pull({ ...pull, amount: 1.2, ramp: pull.ramp * stretch, hold: pull.hold * stretch }, 120 * stretch);
+        return { dead: (await s.damage()).dead.length, finite: await s.finite(), threads: (await s.threads()).length };
+      };
+      const weak = await rip({ 'fabric.tearStrength': 0 });
+      const strong = await rip({ 'fabric.tearStrength': 1 });
+      s.set({ 'world.timeScale': 0.25 });
+      const slow = await rip({}, 4);
+      s.set({ 'world.timeScale': 1 });
+      s.fabric('knit');
+      await s.restart();
+      s.fabric('knit');
+      await s.grab({ ...pull, amount: 1.2 });
+      await s.pullFrames(45);
+      const before = (await s.threads()).length;
+      await s.load('vase', 'high');
+      await s.pullFrames(10);
+      await s.release(60);
+      const swapped = { dead: (await s.damage()).dead.length, threads: (await s.threads()).length, finite: await s.finite() };
+      return { weak, strong, slow, before, swapped };
+    }, PULL);
+    console.log('edges', JSON.stringify(found));
+    expect(found.weak.dead, 'the weakest knit').toBeGreaterThan(found.strong.dead);
+    expect(found.slow.dead, 'torn cells in slow motion').toBeGreaterThan(10);
+    expect([found.weak.finite, found.strong.finite, found.slow.finite, found.swapped.finite]).not.toContain(false);
+    expect(found.before).toBeGreaterThan(0);
+    expect(found.swapped, 'a new object is whole').toMatchObject({ dead: 0, threads: 0 });
+    await noErrors();
+  });
+
+  test('the low tier holds no more threads than its limit', async ({ page }) => {
+    test.setTimeout(300_000);
+    const console: string[] = [];
+    page.on('pageerror', (error) => console.push(error.message));
+    await page.goto(server.url);
+    await page.waitForFunction(() => window.s6 !== undefined);
+    const found = await page.evaluate(async () => {
+      const s = window.s6!;
+      await s.load('knot', 'low');
+      s.fabric('knit');
+      await s.restart();
+      s.fabric('knit');
+      let most = 0;
+      for (let i = 0; i < 9; i++) {
+        const y = -0.8 + 0.2 * i;
+        await s.cut([-1.2, y], [1.2, y + 0.1], 30);
+        await s.frames(90);
+        most = Math.max(most, (await s.threads()).length);
+      }
+      return { most, pieces: await s.threadPieces(), finite: await s.finite() };
+    });
+    test.info().annotations.push({ type: 'low tier', description: JSON.stringify(found) });
+    globalThis.console.log('low', JSON.stringify(found));
+    expect(found.most).toBeGreaterThan(20);
+    expect(found.pieces, 'pieces that are drawn, 7 for each of at most 128 threads').toBeLessThanOrEqual(128 * 7);
+    expect(found.finite).toBe(true);
+    expect(console).toEqual([]);
+  });
 });

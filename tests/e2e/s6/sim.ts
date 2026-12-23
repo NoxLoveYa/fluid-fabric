@@ -1,6 +1,9 @@
 // The S4 page with what the tearing checks add: pulls and cuts with rays made for them, and what was torn.
 
 import '../s4/sim';
+import { TIER_SPECS } from '../../../src/contracts/quality';
+import { buildObject } from '../../../src/geometry';
+import { buildDistanceField, type DistanceField, sampleField } from '../../../src/geometry/distanceField';
 import { gravityOf } from '../../../src/app/frameInput';
 import type { PointerPhase, SimTool, Vec3 } from '../../../src/contracts/simulation';
 import { STATE_BITS } from '../../../src/sim/fabric/tearing/pieces';
@@ -310,6 +313,55 @@ async function threads(): Promise<Thread[]> {
   return found;
 }
 
+let knotField: DistanceField | null = null;
+
+/**
+ * The threads that are drawn, measured: how near the object their nearest point comes, their lengths, and how far a
+ * piece differs from the others of its thread, as a share of them. The object has to be the knot, on the High tier.
+ */
+async function measureThreads() {
+  knotField ??= buildDistanceField(await buildObject({ kind: 'knot' }), TIER_SPECS.high.sdfResolution);
+  const found = await threads();
+  let nearest = Infinity;
+  let uneven = 0;
+  let finite = true;
+  const lengths = found.map(({ points }) => {
+    const pieces = points.slice(1).map((p, k) => Math.hypot(p[0] - points[k]![0], p[1] - points[k]![1], p[2] - points[k]![2]));
+    const total = pieces.reduce((sum, piece) => sum + piece, 0);
+    finite &&= points.every((p) => p.every(Number.isFinite));
+    // The root is on the fabric; the rest of the thread hangs free.
+    for (const p of points.slice(1)) nearest = Math.min(nearest, sampleField(knotField!, ...p));
+    for (const piece of pieces) uneven = Math.max(uneven, Math.abs(piece / (total / 7) - 1));
+    return total;
+  });
+  return {
+    count: found.length, finite, nearest, uneven,
+    shortest: Math.min(Infinity, ...lengths), longest: Math.max(0, ...lengths),
+  };
+}
+
+/** The cells of a nylon ladder: how many rows and columns they cover, and how many of them are rungs that are left. */
+async function ladder(): Promise<{ rows: number; columns: number; rungs: number }> {
+  const state = await words();
+  const [around] = sim().outputs.fabric.cells;
+  const rows = new Set<number>();
+  const columns = new Set<number>();
+  let rungs = 0;
+  state.forEach((word, v) => {
+    if (!(word & STATE_BITS.run)) return;
+    rows.add(Math.floor(v / around));
+    columns.add(v % around);
+    if (!(word & STATE_BITS.dead)) rungs++;
+  });
+  return { rows: rows.size, columns: columns.size, rungs };
+}
+
+/** Pieces of loose thread that the draw call has now. */
+async function threadPieces(): Promise<number> {
+  const { threadBuffers } = (base.inner() as unknown as { tearing: Tearing }).tearing;
+  return new Uint32Array(await readBuffer(base.device, threadBuffers.drawArgs))[1]!;
+}
+
 /** A camera position `distance` out from one rung of a ladder, `turn` of that to the side, and the rung. */
 async function aimAtRung(distance: number, turn = 0): Promise<[Vec3, Vec3]> {
   const [at, normals, state] = [await base.fabricPositions(), await sim().readback('fabric.normal'), await words()];
@@ -328,7 +380,7 @@ async function aimAtRung(distance: number, turn = 0): Promise<[Vec3, Vec3]> {
 
 const api = {
   ...base,
-  threads, aim, aimAtRung, opening, pullAt, deadFacing, pourDown, cutDown, rampage, finite,
+  threads, threadPieces, measureThreads, ladder, aim, aimAtRung, opening, pullAt, deadFacing, pourDown, cutDown, rampage, finite,
   load, grab, pullFrames, release, pull, cut, damage, words, outermost, events,
   cellMap: async () => Array.from(await sim().readback('fabric.cellMap')),
   undo: async () => {

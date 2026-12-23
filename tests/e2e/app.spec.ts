@@ -134,6 +134,7 @@ test('the net rips under the mouse, and one click on Undo mends it', async ({ pa
   await page.screenshot({ path: `${TEAR_SHOTS}app-tear.png` });
   await page.mouse.up();
   await page.waitForTimeout(2500);
+  await page.screenshot({ path: `${TEAR_SHOTS}app-tear-released.png` });
   expect(await changed(page, whole, await page.screenshot({ clip: middle })), 'the hole stays').toBeGreaterThan(SEEN);
   await undo.click();
   await expect(undo).toHaveAttribute('aria-disabled', 'true');
