@@ -23,7 +23,7 @@ const TONE_MAPPING: Readonly<Record<Settings['post.toneMapping'], ToneMapping | 
   neutral: NeutralToneMapping, agx: AgXToneMapping, aces: ACESFilmicToneMapping, none: null,
 };
 /** Light of the glow for the setting at 1, where 1 is what the highlights have above the threshold. */
-const GLOW = 5;
+const GLOW = 14;
 /** Without a hit, the plane in focus lies this far in front of the middle of the object. */
 const REST = 0.4;
 /** Seconds in which the focus covers about two thirds of its way. */

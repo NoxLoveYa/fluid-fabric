@@ -11,8 +11,8 @@ import { fullScreen, pictureTarget } from './pass';
 /** The copies have 1/4 of the size of the picture, 1/8 and so on. */
 const LEVELS = 6;
 const SHRINK = 4;
-/** Light below this stays as it is. The brightest place of the backdrop reaches 0.95. */
-const THRESHOLD = 1.05;
+/** Light below this stays as it is: the backdrop, which reaches 0.95, and white lacquer in full light. If that glows, a black net on it turns grey. */
+const THRESHOLD = 1.9;
 /** The glow sets in over this range below and above the threshold. */
 const KNEE = 0.25;
 /** The sun in a mirror is so bright that a single pixel would fill the screen. */
