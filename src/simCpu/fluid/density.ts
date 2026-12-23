@@ -1,12 +1,14 @@
 // The density constraint of PBF, as src/sim/fluid/shaders/density.wgsl has it, with each pair visited once.
 
+import type { FluidNumbers } from '../../sim/fluid/fluidParams';
 import type { Neighbours } from './neighbours';
-import { KERNEL, type Particles } from './particles';
+import { FLUID_MASK, KERNEL, type Particles } from './particles';
 
 // Spiky gradient over the poly6 weight that is 1 at distance 0: 45 * 64 / 315.
 const GRADIENT = 9.142857;
 // Particles closer than this share of the spacing push apart, or cohesion squeezes a falling stream to a hair.
 const CLOSEST = 0.85;
+const FIRM_HARDER = 1.5;
 
 export class Density {
   private readonly density: Float64Array;
@@ -31,9 +33,12 @@ export class Density {
   }
 
   /** Writes the correction of this iteration into `particles.delta`. */
-  solve(particles: Particles, neighbours: Neighbours, spacing: number, rest: number, relaxation: number): void {
+  solve(
+    particles: Particles, neighbours: Neighbours, spacing: number, rest: number, relaxation: number,
+    fluids: readonly FluidNumbers[],
+  ): void {
     const { density, own, others, lambda, sum, part, close, slope } = this;
-    const { delta, live } = particles;
+    const { bits, delta, live } = particles;
     const { start, other, offset } = neighbours;
     const h = KERNEL * spacing;
     const scale = GRADIENT / h;
@@ -77,7 +82,9 @@ export class Density {
     for (let i = 0; i < live; i++) {
       const c = density[i]! / rest - 1;
       const gx = own[i * 3]!, gy = own[i * 3 + 1]!, gz = own[i * 3 + 2]!;
-      lambda[i] = c > 0 ? -c / ((gx * gx + gy * gy + gz * gz + others[i]!) / (rest * rest) + relaxation) : 0;
+      // The springs of a firm fluid squeeze it, and its one iteration has to push back harder than it would by itself.
+      const harder = 1 + FIRM_HARDER * fluids[bits[i]! & FLUID_MASK]!.firm;
+      lambda[i] = c > 0 ? (-c * harder) / ((gx * gx + gy * gy + gz * gz + others[i]!) / (rest * rest) + relaxation) : 0;
     }
 
     sum.fill(0, 0, live * 3);

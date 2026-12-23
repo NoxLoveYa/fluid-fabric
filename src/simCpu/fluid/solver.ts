@@ -260,7 +260,7 @@ export class CpuFluid {
     const rest = this.lattice.density;
     const relaxation = (0.2 * this.lattice.gradients) / rest ** 2;
     // One density iteration, one fewer than on the GPU: the budget of a tick does not hold two.
-    density.solve(particles, neighbours, spacing, rest, relaxation);
+    density.solve(particles, neighbours, spacing, rest, relaxation, fluids);
     // Springs are made every other substep; both ends stay near each other for longer than that.
     springs.step(particles, neighbours, fluids, spacing, (this.done & 1) === 0);
     object.apply(particles, fluids);

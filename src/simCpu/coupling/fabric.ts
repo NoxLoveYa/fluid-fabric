@@ -6,7 +6,7 @@ import { FLUID_IDS, type Settings } from '../../contracts/settings';
 import { weaveCells } from '../../contracts/weave';
 import type { FabricGrid } from '../../geometry/fabricGrid';
 import { sideReach, writeCoupling } from '../../sim/coupling/params';
-import type { FluidNumbers } from '../../sim/fluid/fluidParams';
+import { fluidNumbers, type FluidNumbers } from '../../sim/fluid/fluidParams';
 import { DEAD, smoothstep, type FabricSolver } from '../fabric/solver';
 import {
   ADHERES, CROSSED, FLUID_MASK, HIT, NEAR_FABRIC, ON_FABRIC, type Particles, random, SEEPING, SIDE_MASK, SIDE_SHIFT, SPLATTER,
@@ -28,6 +28,7 @@ const PER_FLUID = 8;
 const [ADHESION, FRICTION, PASS, MASS_RATIO, FILM_SHARE, FILM_BREAK, GRIP, SHEAR_OFF] = [0, 1, 2, 3, 4, 5, 6, 7];
 /** After the fluids, four floats for each: the share of `held` and the extra depth of a firm fluid. */
 const HOLDS = FLUIDS + FLUID_IDS.length * PER_FLUID;
+const FIRM_PULL_LESS = 0.5;
 
 // The film in an opening, as the GPU holds it: it pushes four times in a tick, in two substeps of half the length, so
 // that each push holds twice as well, and it has two chances to break in a substep. Here is one push in a tick.
@@ -99,11 +100,14 @@ export class FabricContact implements FluidContact, Contacts {
     this.inner = inner;
     this.dt = dt;
     this.numbers = new Float32Array(writeCoupling(this.grid, this.tier, settings, dt, inner));
-    for (let fluid = FLUIDS; fluid < HOLDS; fluid += PER_FLUID) {
+    FLUID_IDS.forEach((id, kind) => {
+      const fluid = FLUIDS + kind * PER_FLUID;
+      // A firm lump holds by its friction, and the full pull on top squeezes it too dense.
+      const most = PULL_MOST * (1 - FIRM_PULL_LESS * fluidNumbers(settings, id, dt).firm);
       this.numbers[fluid + FILM_SHARE] = 1 - (1 - this.numbers[fluid + FILM_SHARE]!) ** FILM_PUSHES;
       this.numbers[fluid + FILM_BREAK] = 1 - (1 - this.numbers[fluid + FILM_BREAK]!) ** BREAK_DRAWS;
-      this.numbers[fluid + ADHESION] = Math.min(this.numbers[fluid + ADHESION]!, PULL_MOST);
-    }
+      this.numbers[fluid + ADHESION] = Math.min(this.numbers[fluid + ADHESION]!, most);
+    });
     this.openings.plan(
       this.type, weaveCells(this.grid.uvWorldSize, netSize), netSize, settings['fabric.threadThickness'],
     );
