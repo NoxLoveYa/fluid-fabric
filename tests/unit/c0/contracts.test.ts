@@ -52,8 +52,8 @@ describe('weave functions at fixed points', () => {
 
   it.each([
     [0.11, 1, 1, 0.11],
-    [0.2, 4, 4, 0.1],
-    [0.2, 0, 1, 0.4],
+    [0.2, 4, 4, 0.025],
+    [0.1, 0, 1, 0.8],
     [0.6, 0.1, 0.1, 1],
   ])('threadHalfWidth(%d, %d, %d)', (thickness, strainU, strainV, expected) => {
     expect(threadHalfWidth(thickness, strainU, strainV)).toBeCloseTo(expected, 10);

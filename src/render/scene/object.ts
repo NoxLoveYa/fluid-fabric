@@ -35,6 +35,8 @@ export interface Openness {
 
 export function createOpenness(): Openness {
   const empty = new Data3DTexture(new Uint8Array(4), 1, 1, 1);
+  // Without this, three.js binds a flat texture in its place, which WebGPU refuses.
+  empty.needsUpdate = true;
   const volume = texture3D(empty);
   // Half a voxel outward, away from the inside of the object, where the volume knows nothing.
   const hidden = (position: Node<'vec3'>, normal: Node<'vec3'>) =>
