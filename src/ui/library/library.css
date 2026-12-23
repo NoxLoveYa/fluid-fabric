@@ -88,17 +88,19 @@
   width: 316px;
   max-height: calc(100dvh - 2 * var(--edge) - 50px);
   flex-direction: column;
-  opacity: 0;
-  transform: translateX(-12px);
-  transition: opacity var(--calm), transform var(--calm), visibility 0s 260ms, background-color var(--calm);
+  transition: opacity var(--calm), transform var(--calm), display var(--calm) allow-discrete, background-color var(--calm);
   user-select: none;
-  visibility: hidden;
 }
-.looks-panel.open {
-  opacity: 1;
-  transform: none;
-  transition: opacity var(--calm), transform var(--calm), visibility 0s, background-color var(--calm);
-  visibility: visible;
+.looks-panel[hidden] {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-12px);
+}
+@starting-style {
+  .looks-panel {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
 }
 /* Here a tall panel would reach the toolbar. */
 @media (max-width: 1540px) {
@@ -371,8 +373,16 @@
     max-height: none;
     padding-bottom: env(safe-area-inset-bottom);
     border-radius: var(--radius) var(--radius) 0 0;
+  }
+  .looks-panel[hidden] {
     opacity: 1;
     transform: translateY(105%);
+  }
+  @starting-style {
+    .looks-panel {
+      opacity: 1;
+      transform: translateY(105%);
+    }
   }
   .looks-panel .panel-body {
     padding: 4px 18px 6px;

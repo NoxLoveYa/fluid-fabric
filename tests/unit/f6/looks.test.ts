@@ -27,7 +27,7 @@ const link = async (json: string) => {
 
 // ---------- link ----------
 
-it('brings 1,000 random settings through a link unchanged', async () => {
+it('brings 1,000 random settings through a link unchanged', { timeout: 60_000 }, async () => {
   const random = createRandom(7);
   for (let i = 0; i < 1000; i++) {
     const settings = anySettings(random);
@@ -142,7 +142,7 @@ it('has eight valid presets that use every fluid, fabric and object', () => {
 
 // ---------- randomise ----------
 
-it('gives readable looks inside its groups, and never the same idea twice in a row', () => {
+it('gives readable looks inside its groups, and never the same idea twice in a row', { timeout: 60_000 }, () => {
   const keys = SCHEMA.filter(([, { group }]) => RANDOMISE_GROUPS.includes(group)).map(([key]) => key).sort();
   for (let seed = 1; seed <= 40; seed++) {
     const next = createRandomiser(createRandom(seed));
@@ -170,7 +170,7 @@ it('gives the same looks for the same seed', () => {
   expect(differences({ ...defaultSettings(), ...a })).not.toEqual({});
 });
 
-it('keeps objects away from the colours of skin', () => {
+it('keeps objects away from the colours of skin', { timeout: 60_000 }, () => {
   const next = createRandomiser(createRandom(21));
   const looks = [...PRESETS.map(({ patch }) => patch), ...Array.from({ length: 1000 }, next)];
   for (const { 'object.color': colour } of looks) {

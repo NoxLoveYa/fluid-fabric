@@ -50,8 +50,8 @@ const settingsOf = (page: Page) => page.evaluate(() => ({ ...window.__fluidFabri
 const valueOf = async (page: Page, key: SettingKey) => (await settingsOf(page))[key];
 /** Waits until every transition is over. Endless animations are left alone. */
 const settle = (page: Page) => page.evaluate(async () => {
-  const running = document.getAnimations().filter(({ effect }) => effect?.getComputedTiming().iterations !== Infinity);
-  await Promise.allSettled(running.map(({ finished }) => finished));
+  const isMoving = ({ playState, effect }: Animation) => playState === 'running' && effect?.getComputedTiming().iterations !== Infinity;
+  while (document.getAnimations().some(isMoving)) await new Promise(requestAnimationFrame);
 });
 async function shoot(page: Page, name: string): Promise<void> {
   await expect(page.locator('#notice:visible', { hasText: 'Preparing' })).toHaveCount(0);
@@ -63,7 +63,7 @@ const notice = (page: Page) => page.locator('#notice');
 const row = (page: Page, key: SettingKey) => page.locator(`[data-setting="${key}"]`);
 async function openLooks(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Looks', exact: true }).click();
-  await expect(page.locator('.looks-panel.open')).toBeVisible();
+  await expect(page.locator('.looks-panel')).toBeVisible();
   await expect(page.locator('.looks-panel')).not.toHaveAttribute('data-painting');
 }
 async function openSection(page: Page, group: string): Promise<void> {

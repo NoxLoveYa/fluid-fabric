@@ -151,7 +151,7 @@ export function paintLook(canvas: HTMLCanvasElement, settings: Readonly<Settings
       const centre = 1.06 - 0.24 * (((x - WIDTH * 0.4) / WIDTH) ** 2 + ((y - HEIGHT * 0.35) / HEIGHT) ** 2);
       for (let c = 0; c < 3; c++) {
         const paper = backA[c]! + (backB[c]! - backA[c]!) * Math.max(t, lineOfGrid);
-        out[c] = paper * shadow * centre;
+        out[c] = paper * room.wall[c]! * shadow * centre;
       }
 
       const toEyeOf = (from: Float32Array): Rgb => {

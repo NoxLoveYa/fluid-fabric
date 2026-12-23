@@ -88,6 +88,8 @@ const BRIGHT_WALLS = [28, 58, 88, 165, 205, 245, 300, 355] as const;
 /** Oxblood, bottle green, petrol, navy, aubergine, wine. */
 const DARK_WALLS = [25, 165, 215, 260, 300, 345] as const;
 const THREAD: Tone = { light: [0.13, 0.2], chroma: [0.01, 0.04] };
+/** Knit and rubber hide the object, so dark threads would leave nothing but a dark shape. They get a deep colour. */
+const CLOSED: Tone = { light: [0.36, 0.46], chroma: [0.11, 0.16] };
 const IDEAS: readonly Idea[] = [
   // Pale paper, a pale object, dark threads, and one strong colour that is poured.
   {
@@ -110,14 +112,14 @@ const IDEAS: readonly Idea[] = [
   // A dark room with light threads over a deep colour.
   {
     walls: DARK_WALLS, object: [0, 0, -50], fall: [0.05, 0.1],
-    back: { light: [0.24, 0.32], chroma: [0.03, 0.07] }, body: { light: [0.38, 0.5], chroma: [0.08, 0.15] },
+    back: { light: [0.33, 0.41], chroma: [0.04, 0.08] }, body: { light: [0.38, 0.5], chroma: [0.08, 0.15] },
     fabric: { light: [0.88, 0.95], chroma: [0.02, 0.06] },
     environments: ['studio', 'night', 'neon'], key: [2.2, 3.4],
   },
   // A dark room and threads in a bright colour over a nearly black object.
   {
     walls: DARK_WALLS, object: [0, 30], fall: [0.04, 0.08],
-    back: { light: [0.2, 0.28], chroma: [0.02, 0.05] }, body: { light: [0.24, 0.34], chroma: [0.01, 0.05] },
+    back: { light: [0.29, 0.36], chroma: [0.03, 0.06] }, body: { light: [0.24, 0.34], chroma: [0.01, 0.05] },
     fabric: { light: [0.74, 0.84], chroma: [0.15, 0.21] },
     environments: ['night', 'studio', 'softbox'], key: [2.4, 3.6],
   },
@@ -144,7 +146,7 @@ const PIGMENTS: readonly Pigment[] = [
 const ACCENT_DISTANCE = 80;
 const distance = (a: number, b: number) => 180 - Math.abs((Math.abs(a - b) % 360) - 180);
 /** Peach, tan and brown look like skin under a sheer fabric, so an object turns to pink or yellow there. */
-const offSkin = (hue: number) => (hue % 360 < 15 || hue % 360 > 90 ? hue : hue % 360 < 50 ? 350 : 98);
+const offSkin = (hue: number) => (hue % 360 < 5 || hue % 360 > 90 ? hue : hue % 360 < 50 ? 350 : 98);
 /** Glue is milky and water nearly clear, whatever their hue is. */
 const FLUID_COLOURS: Readonly<Record<FluidId, (pigment: Pigment) => HexColor>> = {
   ink: ({ hue, light, chroma }) => oklch(light, chroma, hue),
@@ -178,7 +180,11 @@ export function createRandomiser(random: Random): () => SettingsPatch {
     const colorA = oklch(backLight, backChroma, hue);
     const colorB = oklch(backLight - between(idea.fall), backChroma * 1.15, hue + between([-18, 18]));
     const body = tone(idea.body, offSkin(hue + pick(idea.object)));
-    const fabric = apart(idea.fabric, hue + pick([0, 0, 30]), [colorA, colorB, body]);
+    const isClosed = idea.fabric === THREAD && (type === 'knit' || type === 'latex');
+    // Deep yellow is brown, so a yellow wall gets bottle green.
+    const deepHue = hue > 50 && hue < 110 ? 160 : hue;
+    const fabric = isClosed ? apart(CLOSED, deepHue, [colorA, colorB, body])
+      : apart(idea.fabric, idea.fabric.chroma[0] > 0.1 ? offSkin(hue + pick([0, 0, 30])) : hue + pick([0, 0, 30]), [colorA, colorB, body]);
     const wall = hue;
     const pigment = pick(PIGMENTS.filter((one) => distance(one.hue, wall) >= ACCENT_DISTANCE));
     const fluidHue = pigment.hue;

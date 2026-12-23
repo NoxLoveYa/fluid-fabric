@@ -41,12 +41,11 @@ export function createLooks({ store, saves, hasFile, onToggle }: Parts) {
   });
   const form = el('form', { class: 'save-look' }, name, el('button', { type: 'submit', class: 'text-button' }, 'Save look'));
   const close = el('button', { type: 'button', class: 'icon-button', 'aria-label': 'Close looks' }, icon('close'));
-  const element = el('aside', { class: 'looks-panel surface', id: 'looks', 'aria-label': 'Looks' },
+  const element = el('aside', { class: 'looks-panel surface', id: 'looks', 'aria-label': 'Looks', hidden: true },
     el('div', { class: 'panel-head' }, el('h2', {}, 'Looks'), close),
     el('div', { class: 'panel-body' },
       el('div', { class: 'looks', role: 'group', 'aria-label': 'Presets' }, ...presets.map((tile) => tile.element)), ownTitle, ownGrid),
     form);
-  element.inert = true;
 
   // ---------- pictures ----------
 
@@ -128,8 +127,7 @@ export function createLooks({ store, saves, hasFile, onToggle }: Parts) {
     if (next === open) return;
     const hadFocus = element.contains(document.activeElement);
     open = next;
-    element.classList.toggle('open', open);
-    element.inert = !open;
+    element.hidden = !open;
     if (open) {
       mark();
       paintNext();
