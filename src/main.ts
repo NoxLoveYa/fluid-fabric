@@ -1,73 +1,148 @@
-import { TIER_SPECS } from './contracts/quality';
-import { defaultSettings, SETTINGS_SCHEMA, type SettingKey, type SettingsPatch } from './contracts/settings';
-import type { Simulation } from './contracts/simulation';
+import { Vector3 } from 'three/webgpu';
+import { AppState } from './app/appState';
 import { chooseTier, createSimulation } from './app/createSimulation';
 import { gravityOf, PointerQueue } from './app/frameInput';
-import { createGpuContext } from './app/gpuContext';
+import { createGpuContext, describeAdapter, NoGraphicsError } from './app/gpuContext';
 import { loadObject, loadWeaveTile } from './app/loadObject';
+import { OrbitCamera } from './app/orbitCamera';
+import { SceneInput } from './app/sceneInput';
+import { SettingsStore } from './app/settingsStore';
+import { addShortcuts } from './app/shortcuts';
 import { collectErrors, installTestHook, type Shell } from './app/testHook';
+import { TIER_SPECS } from './contracts/quality';
+import { FLUID_IDS, SETTINGS_SCHEMA, type SettingKey } from './contracts/settings';
+import type { SimError, Simulation } from './contracts/simulation';
 import { createStage } from './render';
-import { Vector3 } from 'three/webgpu';
+import { createInterface, TOOLS } from './ui';
+import { describeProblem, hideLoading, notify, showNoGraphics, showStopped } from './ui/screens';
 
 const parameters = new URLSearchParams(location.search);
 const isTest = parameters.get('test') === '1';
 const errors = isTest ? collectErrors() : [];
-
 const useStub = parameters.get('sim') === 'stub';
+/** Loading that is shorter than this is not worth a message. */
+const QUIET_LOADING_MS = 300;
 
 start().catch((error: unknown) => {
-  showNotice(messageOf(error));
-  if (!useStub) offerStub();
+  hideLoading();
+  if (error instanceof NoGraphicsError) showNoGraphics();
+  else notify(messageOf(error), { stays: true, link: useStub ? undefined : stubLink() });
 });
 
 async function start(): Promise<void> {
-  const canvas = document.querySelector('canvas')!;
-  const context = await createGpuContext(canvas, parameters.get('backend') === 'webgl2');
-  const settings = defaultSettings();
-  const seed = Number(parameters.get('seed') ?? (isTest ? 1 : Math.floor(Math.random() * 2 ** 31)));
+  const scene = document.querySelector<HTMLElement>('#scene')!;
+  const store = new SettingsStore();
+  const settings = store.values;
+  const state = new AppState();
   const pointers = new PointerQueue();
+  const seed = Number(parameters.get('seed') ?? (isTest ? 1 : Math.floor(Math.random() * 2 ** 31)));
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   let object = await loadObject({ kind: 'knot' });
+  let canvas = document.querySelector('canvas')!;
+  let context = await createGpuContext(canvas, parameters.get('backend') === 'webgl2');
   let tier = chooseTier(context, settings['quality.tier'], parameters.get('tier'));
+  /** True from a fatal error until the restart is complete. No frame runs in that time. */
+  let stopped = false;
   let simulation = await build();
-  const stage = createStage(context);
-  stage.setWeaveTile(await loadWeaveTile(settings['fabric.type']));
-  stage.bind(simulation, object);
-  stage.applySettings(settings, new Set(Object.keys(SETTINGS_SCHEMA) as SettingKey[]));
+  let stage = await openStage();
+  watchDevice();
 
   async function build(): Promise<Simulation> {
     const built = await createSimulation({ context, object, settings: { ...settings }, tier, seed }, useStub);
     built.on('outputsChanged', () => stage.bind(built, object));
-    built.on('error', (error) => showNotice(error.message));
+    built.on('error', (error) => {
+      if (built === simulation) handleError(error);
+    });
     built.on('pointerHit', (hit) => stage.setPointerHit(hit.target === 'none' ? null : hit, settings['tool.radius']));
+    built.on('undoDepth', (undoDepth) => state.update({ undoDepth }));
+    state.update({ undoDepth: 0 });
     return built;
   }
 
-  const changed = new Set<SettingKey>();
+  async function openStage() {
+    const opened = createStage(context);
+    opened.setWeaveTile(await loadWeaveTile(settings['fabric.type']));
+    opened.bind(simulation, object);
+    opened.applySettings(settings, new Set(Object.keys(SETTINGS_SCHEMA) as SettingKey[]));
+    return opened;
+  }
+
+  /** The browser takes the graphics device away after sleep, a driver update or a crash. */
+  function watchDevice(): void {
+    const lost = (message: string) => handleError({ code: 'device-lost', message, fatal: true });
+    const watched = context;
+    void watched.device?.lost.then(({ reason, message }) => {
+      if (reason !== 'destroyed' && watched === context) lost(message);
+    });
+    canvas.addEventListener('webglcontextlost', () => watched === context && lost('WebGL context lost'));
+  }
+
+  function handleError({ code, message, fatal }: SimError): void {
+    if (!fatal) {
+      notify(describeProblem(code, message), { stays: true, action: { label: 'Reset the scene', run: reset } });
+      return;
+    }
+    if (stopped) return;
+    stopped = true;
+    input.cancelAll();
+    pointers.take(stage.camera);
+    showStopped(code, message, restart);
+  }
+
+  /** Everything on the graphics device is made again, on a new canvas. The settings and the view stay. */
+  async function restart(lowQuality: boolean): Promise<void> {
+    if (lowQuality) store.patch({ 'quality.tier': 'low' });
+    await loading;
+    try {
+      simulation.dispose();
+      stage.dispose();
+    } catch {
+      // A lost device can refuse to be cleaned up, and nothing of it is used again.
+    }
+    const fresh = canvas.cloneNode() as HTMLCanvasElement;
+    canvas.replaceWith(fresh);
+    canvas = fresh;
+    context = await createGpuContext(canvas, context.backend === 'webgl2');
+    tier = chooseTier(context, settings['quality.tier'], parameters.get('tier'));
+    simulation = await build();
+    stage = await openStage();
+    watchDevice();
+    camera.replaceCamera(stage.camera);
+    resize();
+    stopped = false;
+  }
+
+  function reset(): void {
+    simulation.dispatch({ type: 'reset', scope: 'all' });
+  }
+
+  const camera = new OrbitCamera(stage.camera, () => reducedMotion.matches);
+  const input = new SceneInput(scene, { queue: pointers, camera, store, state });
+
   // Loading runs one at a time and in order. The frame loop goes on with the old object until the new one is there.
   let loading: Promise<void> = Promise.resolve();
   function load(task: () => Promise<void>): void {
-    loading = loading.then(task).catch((error: unknown) => showNotice(messageOf(error)));
+    const slow = setTimeout(() => notify('Preparing the scene…'), QUIET_LOADING_MS);
+    loading = loading.then(task)
+      .catch((error: unknown) => notify(messageOf(error)))
+      .finally(() => clearTimeout(slow));
   }
 
-  function patchSettings(patch: SettingsPatch): void {
-    const before = { ...settings };
-    Object.assign(settings, patch);
-    for (const key of Object.keys(patch) as SettingKey[]) if (settings[key] !== before[key]) changed.add(key);
-
-    if (settings['fabric.type'] !== before['fabric.type']) {
+  store.subscribe((changed) => {
+    if (changed.has('fabric.type')) {
       const type = settings['fabric.type'];
       load(async () => stage.setWeaveTile(await loadWeaveTile(type)));
     }
     const kind = settings['object.kind'];
     // An upload brings its own file, which part F6 passes on.
-    if (kind !== before['object.kind'] && kind !== 'upload') {
+    if (changed.has('object.kind') && kind !== 'upload') {
       load(async () => {
         object = await loadObject({ kind });
         await simulation.loadObject(object);
       });
     }
-    if (settings['quality.tier'] !== before['quality.tier']) {
+    if (changed.has('quality.tier') && !stopped) {
       load(async () => {
         tier = chooseTier(context, settings['quality.tier'], parameters.get('tier'));
         const old = simulation;
@@ -77,40 +152,80 @@ async function start(): Promise<void> {
         resize();
       });
     }
-  }
+  });
+
+  const actions = {
+    togglePause: () => state.update({ paused: !state.values.paused }),
+    toggleSlow: () => store.patch({ 'world.timeScale': settings['world.timeScale'] < 1 ? 1 : 0.25 }),
+    undo: () => simulation.dispatch({ type: 'undoTear' }),
+    reset,
+  };
+  const ui = createInterface({
+    store, state, actions,
+    adapter: () => ({ ...describeAdapter(context), backend: context.backend }),
+    onCovered: (covered) => camera.uncover(covered),
+  });
+  addShortcuts({
+    ...Object.fromEntries(TOOLS.map(({ id }, i) => [`${i + 1}`, () => state.update({ tool: id })])),
+    ...Object.fromEntries(FLUID_IDS.map((fluid, i) => ['qwer'[i]!, () => store.patch({ 'pour.fluid': fluid })])),
+    '[': () => ui.resizeTool(-1),
+    ']': () => ui.resizeTool(1),
+    ' ': actions.togglePause,
+    s: actions.toggleSlow,
+    z: actions.undo,
+    backspace: actions.reset,
+    h: ui.toggleHidden,
+  });
 
   function resize(): void {
     const { maxPixelRatio, fluidScale } = TIER_SPECS[tier];
     stage.setResolution(innerWidth, innerHeight, Math.min(devicePixelRatio, maxPixelRatio), fluidScale);
+    camera.resize(innerWidth / innerHeight);
   }
   addEventListener('resize', resize);
   resize();
 
   const cameraForward = new Vector3();
+  const down = new Vector3();
   function frame(deltaSeconds: number): void {
-    if (changed.size > 0) {
-      const keys = new Set(changed);
-      changed.clear();
-      simulation.applySettings(settings, keys);
-      stage.applySettings(settings, keys);
+    if (stopped) return;
+    const changed = store.takeChanged();
+    if (changed) {
+      simulation.applySettings(settings, changed);
+      stage.applySettings(settings, changed);
     }
+    camera.update(deltaSeconds);
     stage.camera.getWorldDirection(cameraForward);
+    const gravity = gravityOf(settings);
+    down.set(...gravity).transformDirection(stage.camera.matrixWorldInverse);
+    ui.frame(deltaSeconds, pointers.heldTool(), down.toArray());
     simulation.step({
       deltaSeconds,
-      timeScale: settings['world.timeScale'],
-      gravity: gravityOf(settings),
+      timeScale: state.values.paused ? 0 : settings['world.timeScale'],
+      gravity,
       cameraForward: cameraForward.toArray(),
       pointers: pointers.take(stage.camera),
     });
-    stage.render();
+    if (!stopped) stage.render();
   }
 
+  hideLoading();
   if (isTest) {
     const shell: Shell = {
-      context, canvas, stage, settings, pointers, patchSettings, frame,
+      settings, state, input, camera, frame,
+      get context() {
+        return context;
+      },
+      get canvas() {
+        return canvas;
+      },
+      get stage() {
+        return stage;
+      },
       get simulation() {
         return simulation;
       },
+      patchSettings: (patch) => store.patch(patch),
       settled: () => loading,
     };
     installTestHook(shell, errors);
@@ -124,20 +239,11 @@ async function start(): Promise<void> {
   });
 }
 
-function showNotice(message: string): void {
-  const notice = document.querySelector<HTMLElement>('#notice')!;
-  notice.textContent = message;
-  notice.hidden = false;
-}
-
 /** Until the real simulations are built, the plain address leads to the stand-in. */
-function offerStub(): void {
-  const link = document.createElement('a');
+function stubLink() {
   const address = new URL(location.href);
   address.searchParams.set('sim', 'stub');
-  link.href = address.href;
-  link.textContent = 'Open the stand-in simulation';
-  document.querySelector('#notice')!.append('. ', link);
+  return { label: 'Open the stand-in simulation', href: address.href };
 }
 
 function messageOf(error: unknown): string {

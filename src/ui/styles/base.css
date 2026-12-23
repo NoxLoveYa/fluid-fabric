@@ -1,0 +1,251 @@
+@font-face {
+  font-family: 'Mona Sans';
+  src: url('../fonts/mona-sans-latin.woff2') format('woff2');
+  font-weight: 400 700;
+  font-stretch: 75% 125%;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  /* Read by src/ui/drops.ts, so it stays a plain hex colour. */
+  --surface: #fbfaf9;
+  --raised: #ece9e7;
+  --text: #1a171c;
+  --muted: #625c67;
+  --line: rgb(26 23 28 / 0.12);
+  --track: rgb(26 23 28 / 0.24);
+  --strong: #1a171c;
+  --on-strong: #fbfaf9;
+  --shadow: 0 0 0 1px rgb(26 23 28 / 0.07), 0 10px 30px -8px rgb(26 23 28 / 0.22);
+  --focus: #0a66d8;
+
+  --radius: 14px;
+  --radius-inner: 9px;
+  --edge: 16px;
+  --quick: 140ms cubic-bezier(0.3, 0, 0.2, 1);
+  --calm: 260ms cubic-bezier(0.25, 0.8, 0.3, 1);
+}
+:root[data-scene='dark'] {
+  color-scheme: dark;
+  --surface: #1c1a1f;
+  --raised: #302d34;
+  --text: #f3f0f4;
+  --muted: #aea8b4;
+  --line: rgb(255 255 255 / 0.12);
+  --track: rgb(255 255 255 / 0.26);
+  --strong: #f3f0f4;
+  --on-strong: #1a171c;
+  --shadow: 0 0 0 1px rgb(255 255 255 / 0.09), 0 10px 30px -8px rgb(0 0 0 / 0.6);
+  --focus: #7db4ff;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #f3efe9;
+}
+body {
+  color: var(--text);
+  /* Not the shorthand: the build would put the width into it, and browsers refuse a percentage there. */
+  font-family: 'Mona Sans', 'Segoe UI', system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 450;
+  font-stretch: 94%;
+  line-height: 1.35;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+  font: inherit;
+}
+[hidden] {
+  display: none !important;
+}
+
+#scene {
+  position: fixed;
+  inset: 0;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  /* A ring that shows over light and dark. The stage draws its own ring on the surface below it. */
+  cursor:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='none'%3E%3Ccircle cx='12' cy='12' r='6' stroke='%23fff' stroke-width='3.500'/%3E%3Ccircle cx='12' cy='12' r='6' stroke='%231a171c' stroke-width='1.500'/%3E%3C/svg%3E")
+      12 12,
+    crosshair;
+}
+#scene:focus-visible::after {
+  position: absolute;
+  inset: 4px;
+  border: 2px solid var(--focus);
+  border-radius: 10px;
+  content: '';
+  pointer-events: none;
+}
+#scene canvas {
+  display: block;
+  width: 100vw;
+  height: 100dvh;
+}
+
+button,
+input {
+  color: inherit;
+  font: inherit;
+  font-stretch: inherit;
+}
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+:where(button, a, summary, input, [role='slider']):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.surface {
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  transition: background-color var(--calm), color var(--calm);
+}
+.icon {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.solid {
+  fill: currentColor;
+  stroke: none;
+}
+.icon-button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: var(--radius-inner);
+  color: var(--muted);
+  transition: background-color var(--quick), color var(--quick);
+}
+.icon-button .icon {
+  width: 18px;
+  height: 18px;
+}
+.text-button {
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--quick), opacity var(--quick);
+}
+.text-button.quiet {
+  background: none;
+  color: var(--muted);
+}
+.text-button[aria-disabled='true'] {
+  opacity: 0;
+  pointer-events: none;
+}
+.button {
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: var(--radius-inner);
+  background: var(--strong);
+  color: var(--on-strong);
+  font-weight: 600;
+  transition: opacity var(--quick), background-color var(--quick);
+}
+.button.plain {
+  background: var(--raised);
+  color: var(--text);
+}
+.button:disabled {
+  cursor: progress;
+  opacity: 0.55;
+}
+@media (hover: hover) {
+  .icon-button:hover {
+    background: var(--raised);
+    color: var(--text);
+  }
+  .text-button:hover {
+    background: color-mix(in srgb, var(--raised), var(--text) 10%);
+  }
+  .button:hover:enabled {
+    background: color-mix(in srgb, var(--strong), var(--surface) 16%);
+  }
+  .button.plain:hover:enabled {
+    background: color-mix(in srgb, var(--raised), var(--text) 10%);
+  }
+}
+
+#interface {
+  opacity: 0;
+  transition: opacity 400ms ease;
+}
+[data-ready] #interface {
+  opacity: 1;
+}
+[data-ready] #interface.hidden {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--quick), visibility 0s 140ms;
+}
+
+.corner {
+  position: fixed;
+  top: calc(var(--edge) + env(safe-area-inset-top));
+  left: calc(var(--edge) + 4px + env(safe-area-inset-left));
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  pointer-events: none;
+}
+.corner h1 {
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 650;
+  font-stretch: 112%;
+  letter-spacing: -0.015em;
+  line-height: 32px;
+  transition: color var(--calm);
+}
+.library {
+  pointer-events: auto;
+}
+.library:empty {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  *::details-content {
+    animation: none !important;
+    transition: none !important;
+  }
+}

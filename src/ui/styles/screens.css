@@ -1,0 +1,108 @@
+#loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  background: #f3efe9;
+  color: #1a171c;
+  font-size: 15px;
+  font-weight: 550;
+  transition: opacity 400ms ease;
+}
+#loading.gone {
+  opacity: 0;
+  pointer-events: none;
+}
+/* A bead lands on a thread, and the thread gives. */
+.thread {
+  animation: thread 1.6s cubic-bezier(0.4, 0, 0.3, 1) infinite alternate;
+}
+.bead {
+  animation: bead 1.6s cubic-bezier(0.4, 0, 0.3, 1) infinite alternate;
+}
+@keyframes thread {
+  to {
+    d: path('M4 14C44 14 62 44 80 44S116 14 156 14');
+  }
+}
+@keyframes bead {
+  to {
+    transform: translateY(30px);
+  }
+}
+
+#notice {
+  position: fixed;
+  z-index: 3;
+  top: calc(16px + env(safe-area-inset-top));
+  left: 50%;
+  display: flex;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 24px));
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: 14px;
+  transform: translateX(-50%);
+  transition: opacity var(--calm), translate var(--calm);
+}
+#notice p {
+  padding: 3px 8px;
+}
+@starting-style {
+  #notice {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+}
+
+.screen {
+  position: fixed;
+  z-index: 4;
+  inset: 0;
+  display: grid;
+  padding: 24px;
+  overflow: auto;
+  background: var(--surface);
+}
+.screen-body {
+  width: min(440px, 100%);
+  margin: auto;
+}
+.broken {
+  margin: 0 0 18px -4px;
+}
+.screen h2 {
+  font-size: 27px;
+  font-weight: 650;
+  font-stretch: 104%;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.screen p {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.screen-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 24px;
+}
+.screen .button {
+  font-size: 15px;
+}
+.screen .detail {
+  margin-top: 22px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

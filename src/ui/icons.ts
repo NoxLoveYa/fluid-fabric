@@ -1,0 +1,59 @@
+// All icons are drawn for this app on a grid of 24 with one stroke. The tools share one idea: a line is the fabric.
+
+import type { UiTool } from '../contracts/testHook';
+import { svg } from './dom';
+
+const ICONS = {
+  // A tipped beaker, and the drop that leaves it.
+  pour: '<path d="M10.2 3.2 19.8 8.7M18.4 7.9l-4 6.9a2.6 2.6 0 0 1-3.6 1l-3.3-1.9a2.6 2.6 0 0 1-1-3.6l4-6.9"/><path d="M7.4 9.6l9 5.2" opacity=".5"/><path class="solid" d="M4.6 14.6c1.2 1.7 2 2.9 2 4a2 2 0 0 1-4 0c0-1.1.8-2.3 2-4Z"/>',
+  // The fabric is pulled up to a point. No round shape above it, which would look like a figure.
+  grab: '<path d="M2 20.5h2.6c4.2 0 5.4-3.2 7.4-9.5 2 6.3 3.2 9.5 7.4 9.5H22"/><path d="M12 7.5V2.5M9 5.3l3-3 3 3"/>',
+  // A ball sinks into the fabric.
+  poke: '<path d="M2 8.5h1.8c2.7 0 2.2 11.5 8.2 11.5s5.5-11.5 8.2-11.5H22"/><circle class="solid" cx="12" cy="11.3" r="5"/>',
+  cut: '<circle cx="6" cy="6.5" r="2.7"/><circle cx="6" cy="17.5" r="2.7"/><path d="M8.3 8 20.5 16.5M8.3 16 20.5 7.5"/>',
+  blow: '<path d="M2.5 9h10.7a2.9 2.9 0 1 0-2.7-4"/><path d="M2.5 13h16a2.7 2.7 0 1 1-2.5 3.7"/><path d="M2.5 17h7.2a2.1 2.1 0 1 1-2 2.8"/>',
+  // An eraser on its clean streak.
+  wipe: '<path d="m9.2 19.5-5-5a1.7 1.7 0 0 1 0-2.4l8.3-8.3a1.7 1.7 0 0 1 2.4 0l5.3 5.3a1.7 1.7 0 0 1 0 2.4l-8 8Z"/><path class="solid" d="m8.3 8 7.7 7.7 4.2-4.2a1.7 1.7 0 0 0 0-2.4l-5.3-5.3a1.7 1.7 0 0 0-2.4 0Z"/><path d="M4 21.5h16.5" opacity=".5"/>',
+  // A plate off its level, with a ball about to roll.
+  tilt: '<path d="M2.5 20.5h19" opacity=".5"/><path d="M2.5 17.8 21 9.2"/><circle class="solid" cx="10.2" cy="8.8" r="4.2"/>',
+  // A path around a body. It passes behind.
+  orbit: '<circle class="solid" cx="12" cy="12" r="4.6"/><path d="M18.2 6.3c2-.4 3.3-.2 3.6.6.7 1.7-3.2 5.1-8.6 7.5s-10.3 2.9-11 1.2c-.4-.9.6-2.3 2.5-3.8"/>',
+
+  pause: '<path d="M8.5 5.5v13M15.5 5.5v13" stroke-width="2.4"/>',
+  play: '<path class="solid" d="M8 5.3v13.4c0 .6.6.9 1.1.6l10-6.7c.5-.3.5-.9 0-1.2l-10-6.7C8.6 4.4 8 4.7 8 5.3Z"/>',
+  // A ring that comes apart into single moments.
+  slow: '<path d="M12 3.5a8.5 8.5 0 0 1 0 17"/><path d="M12 20.5a8.5 8.5 0 0 1 0-17" stroke-dasharray="0.1 3.7"/><path d="M12 7.8V12l2.8 2"/>',
+  undo: '<path d="M4 9.5h10.5a5 5 0 0 1 0 10H9"/><path d="M8 5 3.6 9.5 8 14"/>',
+  reset: '<path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5l2.2 2"/><path d="M19.7 3.8v4.9h-4.9"/>',
+  settings: '<path d="M3.5 7.5h9M18.5 7.5h2M3.5 16.5h2M11.5 16.5h9"/><circle cx="15.5" cy="7.5" r="2.6"/><circle cx="8.5" cy="16.5" r="2.6"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+
+  // Objects.
+  knot: '<path d="M9.2 14.7C6 13.6 3.4 11.3 3.9 8.3c.6-3.3 4.8-4.3 8-1.7 3.3 2.7 4.5 7.6 2.6 10.9-1.7 2.9-5.5 3.1-7.5.7-1.2-1.5-1.3-3.5-.5-5.4M8.7 10.2c1.1-2.3 3-4.3 5.3-5.1 3.1-1 6 .4 6.2 3.2.2 3-2.9 5.7-6.9 6.5"/>',
+  sphere: '<circle cx="12" cy="12" r="8.5"/><path d="M7.5 9.5c.6-1.3 1.6-2.2 3-2.6" opacity=".6"/>',
+  vase: '<path d="M9 3.5h6M9.8 3.5c0 3.5-4.3 5-4.3 9.7 0 3.8 2.3 5.8 3.5 7.3h6c1.2-1.5 3.5-3.5 3.5-7.3 0-4.7-4.3-6.2-4.3-9.7"/>',
+  balloonDog: '<ellipse cx="12.5" cy="12" rx="4.5" ry="2"/><ellipse cx="7.3" cy="16.7" rx="1.5" ry="3"/><ellipse cx="17" cy="16.7" rx="1.5" ry="3"/><ellipse cx="7.3" cy="8.5" rx="1.4" ry="2.5"/><ellipse cx="4.3" cy="6.3" rx="2.2" ry="1.3"/><ellipse cx="8.6" cy="4.2" rx="1" ry="1.7"/><ellipse cx="18.7" cy="8.3" rx="1" ry="2.5"/>',
+  statue: '<path d="M7.5 20.5C7.5 15 16.5 14.5 16.5 9.5 16.5 6 12.8 5.8 12.8 3.3M16.5 20.5C16.5 15 7.5 14.5 7.5 9.5 7.5 6 11.2 5.8 11.2 3.3"/><path d="M5 20.5h14"/>',
+  upload: '<path d="M12 15.5V4M7.5 8.5 12 4l4.5 4.5M4.5 15v4.5h15V15"/>',
+} as const;
+export type IconName = keyof typeof ICONS;
+
+export const icon = (name: IconName) => svg('0 0 24 24', ICONS[name], 'icon');
+
+export interface ToolInfo {
+  readonly id: UiTool;
+  readonly label: string;
+  readonly tip: string;
+}
+/** In the order of the toolbar and of the keys 1 to 8. */
+export const TOOLS: readonly ToolInfo[] = [
+  { id: 'pour', label: 'Pour', tip: 'Hold to pour the chosen fluid' },
+  { id: 'grab', label: 'Grab', tip: 'Pull the fabric. Pull far enough and it tears' },
+  { id: 'poke', label: 'Poke', tip: 'Press a ball into the fabric' },
+  { id: 'cut', label: 'Cut', tip: 'Draw a line to slice the fabric' },
+  { id: 'blow', label: 'Blow', tip: 'Push fluid and fabric with air' },
+  { id: 'wipe', label: 'Wipe', tip: 'Rub fluid and stains away' },
+  { id: 'tilt', label: 'Tilt', tip: 'Drag to change which way is down' },
+  { id: 'orbit', label: 'Orbit', tip: 'Drag to look around. The right mouse button always does this' },
+];

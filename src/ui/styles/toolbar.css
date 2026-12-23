@@ -1,0 +1,308 @@
+/* Toolbar, and what appears above it. */
+
+.dock {
+  position: fixed;
+  bottom: calc(var(--edge) + env(safe-area-inset-bottom));
+  left: 50%;
+  display: flex;
+  width: max-content;
+  max-width: 100vw;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+.dock > * {
+  pointer-events: auto;
+}
+
+.toolbar {
+  display: flex;
+  padding: 5px;
+  user-select: none;
+}
+.pair,
+.tools,
+.fluids,
+.actions {
+  display: flex;
+  gap: 1px;
+}
+.pair {
+  gap: 0;
+}
+.fluids,
+.actions,
+.toolbar .settings {
+  position: relative;
+  margin-left: 13px;
+}
+.fluids::before,
+.actions::before,
+.toolbar .settings::before {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: -7px;
+  width: 1px;
+  background: var(--line);
+  content: '';
+}
+
+.toolbar button {
+  position: relative;
+  display: flex;
+  width: 52px;
+  height: 54px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: var(--radius-inner);
+  color: var(--muted);
+  transition: background-color var(--quick), color var(--quick), box-shadow var(--quick), opacity var(--quick);
+}
+.toolbar .label {
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 14px;
+}
+.toolbar .icon {
+  color: var(--text);
+  transition: color var(--quick), transform var(--quick);
+}
+.toolbar button:active :is(.icon, .drop) {
+  transform: scale(0.9);
+}
+.drop {
+  width: 28px;
+  height: 28px;
+  margin: -2px 0;
+  transition: transform var(--quick);
+}
+
+.tools [aria-checked='true'],
+.toolbar [aria-pressed='true'] {
+  background: var(--strong);
+  color: var(--on-strong);
+}
+.tools [aria-checked='true'] .icon,
+.toolbar [aria-pressed='true'] .icon {
+  color: var(--on-strong);
+}
+/* A drop would lose its colour on a filled button, so the chosen fluid gets a frame. */
+.fluids [aria-checked='true'] {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1.5px var(--strong);
+  color: var(--text);
+}
+.toolbar .settings[aria-expanded='true'] {
+  background: var(--raised);
+  color: var(--text);
+}
+.toolbar [aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.38;
+}
+
+@media (hover: hover) {
+  .toolbar button:hover:not([aria-checked='true'], [aria-pressed='true'], [aria-disabled='true']) {
+    background: var(--raised);
+    color: var(--text);
+  }
+  .fluids button:hover .drop {
+    transform: translateY(-1px) scale(1.08);
+  }
+}
+
+.tip {
+  position: absolute;
+  bottom: calc(100% + 11px);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: max-content;
+  padding: 7px 8px 7px 11px;
+  border-radius: 8px;
+  background: var(--strong);
+  color: var(--on-strong);
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 3px);
+  transition: opacity var(--quick), transform var(--quick), visibility 0s 140ms;
+  visibility: hidden;
+}
+.tip:not(:has(kbd)) {
+  padding-right: 11px;
+}
+.tip kbd {
+  min-width: 19px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--strong), var(--on-strong) 20%);
+  font: inherit;
+  text-align: center;
+}
+button:focus-visible > .tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  visibility: visible;
+}
+@media (hover: hover) {
+  button:hover > .tip {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    transition-delay: 380ms;
+    visibility: visible;
+  }
+}
+
+/* ---------- above the toolbar ---------- */
+
+.hint,
+.gauge {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 550;
+  transition: opacity var(--calm), transform var(--calm), display var(--calm) allow-discrete, background-color var(--calm);
+}
+.hint.gone,
+.gauge.gone {
+  display: none;
+  opacity: 0;
+  transform: translateY(5px);
+}
+@starting-style {
+  .hint,
+  .gauge {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+.dock .hint {
+  padding: 9px 15px 9px 11px;
+  font-size: 14px;
+  pointer-events: none;
+}
+.press {
+  position: relative;
+  width: 16px;
+  height: 16px;
+}
+.press::before,
+.press::after {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--strong);
+  content: '';
+}
+.press::before {
+  animation: press 1.9s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+@keyframes press {
+  0%,
+  20% {
+    opacity: 0.45;
+    transform: none;
+  }
+  85%,
+  100% {
+    opacity: 0;
+    transform: scale(2.7);
+  }
+}
+.still .press::before {
+  animation: none;
+  opacity: 0;
+}
+.still .press::after {
+  border-width: 0 3px;
+  border-style: solid;
+  border-color: var(--strong);
+  background: none;
+  border-radius: 0;
+  inset: 3px;
+}
+
+.gauge {
+  padding: 6px 8px 6px 6px;
+}
+.dial {
+  width: 48px;
+  height: 48px;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.degrees {
+  min-width: 168px;
+}
+
+/* ---------- narrow screens: two rows ---------- */
+
+@media (max-width: 1023px) {
+  .toolbar {
+    flex-direction: column;
+    gap: 5px;
+  }
+  .tools {
+    justify-content: space-between;
+  }
+  .fluids {
+    margin-left: 0;
+  }
+  .fluids::before {
+    display: none;
+  }
+}
+@media (max-width: 699px) {
+  .dock {
+    --edge: 8px;
+  }
+  .toolbar {
+    width: min(100vw - 16px, 440px);
+  }
+  .pair {
+    justify-content: space-between;
+  }
+  .toolbar button {
+    width: auto;
+    min-width: 0;
+    height: 44px;
+    flex: 1;
+  }
+  .toolbar :is(.tools, .fluids, .actions) {
+    flex: 4;
+    gap: 0;
+  }
+  .toolbar .settings {
+    flex: 1;
+  }
+  .actions {
+    margin-left: 9px;
+  }
+  .actions::before {
+    left: -5px;
+  }
+  .toolbar .settings {
+    margin-left: 9px;
+  }
+  .toolbar .settings::before {
+    left: -5px;
+  }
+  .pair .label {
+    display: none;
+  }
+  .tools button {
+    height: 50px;
+  }
+  .tip {
+    display: none;
+  }
+}

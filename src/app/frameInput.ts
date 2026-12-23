@@ -15,43 +15,68 @@ export function gravityOf(settings: Readonly<Settings>): Vec3 {
   return [x, y, z];
 }
 
-/** Collects pointer events between frames, and repeats a held pointer once in every frame without an event. */
+interface Entry {
+  readonly pointer: ScreenPointer;
+  readonly tool: SimTool;
+  readonly pressure: number;
+}
+const idOf = (pointer: ScreenPointer) => pointer.pointerId ?? 1;
+
+/** Collects pointer events between frames. A held pointer gives exactly one 'move' in every frame after its 'down'. */
 export class PointerQueue {
-  private queued: { pointer: ScreenPointer; tool: SimTool }[] = [];
-  private readonly held = new Map<number, { pointer: ScreenPointer; tool: SimTool }>();
+  private queued: Entry[] = [];
+  private readonly held = new Map<number, Entry>();
+
+  /** Ends every held pointer where it was last seen. */
+  cancelHeld(): void {
+    for (const { pointer, tool } of [...this.held.values()]) this.push({ ...pointer, phase: 'cancel' }, tool);
+  }
+
+  /** The tool of a pointer that is down, or null. */
+  heldTool(): SimTool | null {
+    return this.held.values().next().value?.tool ?? null;
+  }
 
   /** 'tilt' and 'orbit' never reach the simulation. A held pointer keeps the tool that it went down with. */
-  push(pointer: ScreenPointer, tool: UiTool): void {
-    const id = pointer.pointerId ?? 1;
+  push(pointer: ScreenPointer, tool: UiTool, pressure = 1): void {
+    const id = idOf(pointer);
     const held = this.held.get(id);
     if (pointer.phase === 'down' || pointer.phase === 'hover') {
       if (tool === 'tilt' || tool === 'orbit') return;
-      const entry = { pointer, tool };
+      const entry = { pointer, tool, pressure };
       if (pointer.phase === 'down') this.held.set(id, entry);
-      this.queued.push(entry);
+      this.enqueue(entry);
       return;
     }
     if (!held) return;
-    this.queued.push({ pointer, tool: held.tool });
-    if (pointer.phase === 'move') this.held.set(id, { pointer, tool: held.tool });
+    const entry = { pointer, tool: held.tool, pressure };
+    this.enqueue(entry);
+    if (pointer.phase === 'move') this.held.set(id, entry);
     else this.held.delete(id);
   }
 
   /** The samples of this frame in time order. */
   take(camera: PerspectiveCamera): PointerSample[] {
     const entries = this.queued.splice(0);
-    const seen = new Set(entries.map(({ pointer }) => pointer.pointerId ?? 1));
-    for (const [id, { pointer, tool }] of this.held) {
-      if (!seen.has(id)) entries.push({ pointer: { ...pointer, phase: 'move' }, tool });
+    const seen = new Set(entries.map(({ pointer }) => idOf(pointer)));
+    for (const [id, entry] of this.held) {
+      if (!seen.has(id)) entries.push({ ...entry, pointer: { ...entry.pointer, phase: 'move' } });
     }
     camera.updateMatrixWorld();
-    return entries.map(({ pointer, tool }) => {
+    return entries.map(({ pointer, tool, pressure }) => {
       const origin = camera.getWorldPosition(new Vector3());
       const direction = new Vector3(pointer.x * 2 - 1, 1 - pointer.y * 2, 0.5).unproject(camera).sub(origin).normalize();
       return {
-        pointerId: pointer.pointerId ?? 1, tool, phase: pointer.phase,
-        origin: origin.toArray(), direction: direction.toArray(), pressure: 1,
+        pointerId: idOf(pointer), tool, phase: pointer.phase,
+        origin: origin.toArray(), direction: direction.toArray(), pressure,
       };
     });
+  }
+
+  /** A mouse can report faster than the screen draws, so a newer move replaces the waiting one. */
+  private enqueue(entry: Entry): void {
+    const last = this.queued.findLastIndex(({ pointer }) => idOf(pointer) === idOf(entry.pointer));
+    if (entry.pointer.phase === 'move' && this.queued[last]?.pointer.phase === 'move') this.queued[last] = entry;
+    else this.queued.push(entry);
   }
 }

@@ -4,11 +4,15 @@ import type { TestHook } from '../contracts/testHook';
 
 const OPTIONAL_FEATURES: readonly GPUFeatureName[] = ['timestamp-query', 'float32-filterable'];
 
-/** Uses WebGL2 when it is forced, and when the browser offers no WebGPU adapter. */
+/** The browser offers neither WebGPU nor WebGL2. */
+export class NoGraphicsError extends Error {}
+
+/** Uses WebGL2 when it is forced, and when the browser offers no WebGPU adapter. Rejects with NoGraphicsError. */
 export async function createGpuContext(canvas: HTMLCanvasElement, forceWebgl2: boolean): Promise<GpuContext> {
   // No powerPreference: Chromium on Windows ignores it and logs a warning, which the checks count as an error.
   const adapter = forceWebgl2 ? null : ((await navigator.gpu?.requestAdapter()) ?? null);
   if (!adapter) {
+    if (!document.createElement('canvas').getContext('webgl2')) throw new NoGraphicsError('No WebGPU and no WebGL2');
     const renderer = new WebGPURenderer({ canvas, antialias: true, forceWebGL: true });
     await renderer.init();
     return { backend: 'webgl2', renderer, device: null };

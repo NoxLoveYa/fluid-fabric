@@ -1,9 +1,10 @@
 import type { SettingsPatch, Settings } from '../contracts/settings';
 import type { GpuContext, Simulation } from '../contracts/simulation';
 import type { Stage } from '../contracts/stage';
-import type { TestHook } from '../contracts/testHook';
-import type { PointerQueue } from './frameInput';
+import type { AppState } from './appState';
 import { describeAdapter, gpuFinished } from './gpuContext';
+import type { OrbitCamera } from './orbitCamera';
+import type { SceneInput } from './sceneInput';
 
 /** Collects console errors, uncaught exceptions and unhandled rejections. Three.js logs uncaptured GPU errors there too. */
 export function collectErrors(): readonly string[] {
@@ -25,7 +26,9 @@ export interface Shell {
   readonly stage: Stage;
   readonly simulation: Simulation;
   readonly settings: Readonly<Settings>;
-  readonly pointers: PointerQueue;
+  readonly state: AppState;
+  readonly input: SceneInput;
+  readonly camera: OrbitCamera;
   patchSettings(patch: SettingsPatch): void;
   /** Resolves when no change of object, weave or tier is still loading. */
   settled(): Promise<void>;
@@ -38,7 +41,6 @@ const FRAME_SECONDS = 1 / 60;
 const FRAMES_IN_FLIGHT = 4;
 
 export function installTestHook(shell: Shell, errors: readonly string[]): void {
-  let tool: Parameters<TestHook['setTool']>[0] = 'pour';
   const first = async () => {
     await shell.settled();
     shell.frame(0);
@@ -55,12 +57,9 @@ export function installTestHook(shell: Shell, errors: readonly string[]): void {
     errors,
     getSettings: () => shell.settings,
     patchSettings: (patch) => shell.patchSettings(patch),
-    setTool: (next) => void (tool = next),
-    pointer: (sample) => shell.pointers.push(sample, tool),
-    setCamera(position, target) {
-      shell.stage.camera.position.set(...position);
-      shell.stage.camera.lookAt(...target);
-    },
+    setTool: (tool) => shell.state.update({ tool }),
+    pointer: (sample) => shell.input.push(sample, shell.state.values.tool),
+    setCamera: (position, target) => shell.camera.set(position, target),
     async advance(frames) {
       for (let i = 1; i <= frames; i++) {
         await shell.settled();
