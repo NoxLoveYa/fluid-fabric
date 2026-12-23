@@ -36,8 +36,9 @@ async function open(page: Page, backend: 'webgpu' | 'webgl2', more = '') {
   expect(found.backend).toBe(backend);
   if (backend === 'webgpu') expect(found.adapter.isFallback, 'software adapter').toBe(false);
   return {
-    async noErrors() {
-      expect([...errors, ...(await page.evaluate(() => window.__fluidFabric!.errors))]).toEqual([]);
+    async noErrors(expected?: RegExp) {
+      const all = [...errors, ...(await page.evaluate(() => window.__fluidFabric!.errors))];
+      expect(all.filter((message) => !expected?.test(message))).toEqual([]);
     },
   };
 }
@@ -139,13 +140,14 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
     test('sends every event type, and draws new outputs', async ({ page }) => {
       const { noErrors } = await open(page, backend, '&simError=unstable&simMs=4');
       await expect(page.locator('#notice')).toContainText('unstable');
+      // The first simulation sent its error before anything could listen. A restart makes a new one, on both backends.
+      await page.evaluate(() => void document.querySelector('canvas')!.dispatchEvent(new Event('webglcontextlost')));
+      await page.getByRole('button', { name: 'Start again' }).click();
       await page.evaluate(async (names) => {
         const hook = window.__fluidFabric!;
         const seen = new Set<string>();
         Object.assign(window, { seen });
-        // The first simulation sent its error before anything could listen. A new tier makes a new one, and capture()
-        // waits for it without a step.
-        hook.patchSettings({ 'quality.tier': 'low' });
+        // capture() waits for the restart without a step.
         await hook.capture();
         for (const name of names) hook.simulation.on(name, () => seen.add(name));
       }, EVENTS);
@@ -164,19 +166,21 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
       expect(await page.evaluate(() => [...(window as unknown as { seen: Set<string> }).seen].sort()))
         .toEqual([...EVENTS].sort());
       expect((await stats(page)).gpuMsPerTick?.total).toBe(4);
-      await noErrors();
+      // three.js reports the loss that this test makes up.
+      await noErrors(/WebGL Device Lost/);
     });
 
     test('changes the tier and the weave', async ({ page }) => {
       const { noErrors } = await open(page, backend);
-      const replaced = await page.evaluate(async () => {
+      const changed = await page.evaluate(async () => {
         const hook = window.__fluidFabric!;
         const before = hook.simulation;
         hook.patchSettings({ 'quality.tier': 'low', 'fabric.color': '#3355aa' });
         await hook.advance(2);
-        return hook.simulation !== before && hook.getSettings()['fabric.color'] === '#3355aa';
+        return { replaced: hook.simulation !== before, color: hook.getSettings()['fabric.color'] };
       });
-      expect(replaced).toBe(true);
+      // WebGL2 has one tier only, so the choice keeps the simulation there.
+      expect(changed).toEqual({ replaced: backend === 'webgpu', color: '#3355aa' });
       await page.evaluate(() => window.__fluidFabric!.patchSettings({ 'fabric.type': 'lace' }));
       await advance(page, 2);
       await expect(page.locator('#notice')).toBeHidden();
