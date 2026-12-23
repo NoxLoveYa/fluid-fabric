@@ -217,12 +217,14 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
 
   // Light passes a stretched thread more easily, and crosses the cloth on a longer way when it comes from the side.
   const opaque = look.sheerness.mul(1 - SHEEREST).oneMinus();
-  const passes = opaque.oneMinus().max(1e-4).pow(area.mul(mix(1, slant, type === 'latex' ? 1 : 0.6)).reciprocal());
+  // The round filaments of nylon hide much more of what is behind them when they are seen from the side.
+  const path = type === 'nylon' ? slant.mul(slant) : slant;
+  const passes = opaque.oneMinus().max(1e-4).pow(area.mul(type === 'nylon' || type === 'latex' ? path : mix(1, slant, 0.6)).reciprocal());
   const body = select(look.sheerness.greaterThan(0.001), passes.oneMinus(), 1).toVar();
   let covered: Float = weave.cover.mul(whole);
   const [veil, veilShade] = textile.veil;
   if (veil > 0) {
-    const through = float(1 - veil).pow(area.pow(1.5).mul(slant).reciprocal());
+    const through = float(1 - veil).pow(area.pow(1.5).mul(path).reciprocal());
     const both = covered.oneMinus().mul(through).oneMinus().toVar();
     shade = shade.mul(mix(veilShade, 1, covered.div(max(both, 1e-3))));
     covered = both;
