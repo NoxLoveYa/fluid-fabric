@@ -19,7 +19,7 @@ Updated 2026-12-23. Work is in progress.
 
 ## Done, on `f8-toon`, not merged
 
-- F8: a toon style next to the realistic one, the backgrounds `halftone` and `speedLines`, and three presets. On High at 2560 x 1440 it takes 0.27 to 0.39 ms less than realistic. Fluid is tested with the hand-made scenes and the stand-in only, and tears with the stand-in only.
+- F8: a toon style next to the realistic one, the backgrounds `halftone` and `speedLines`, and three presets. On High at 2560 x 1440 it takes 0.27 to 0.44 ms less than realistic. Fluid is tested with the hand-made scenes and the stand-in only, and tears with the stand-in only.
 
 ## Running
 
