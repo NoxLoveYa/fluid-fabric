@@ -325,7 +325,7 @@ test.describe('coupling', () => {
       expect(result.stayed, `ink still on ${type}`).toBeGreaterThanOrEqual(0.8);
       // Moves with the cloth: ends within 0.1 units of its place on it after a pull of 0.3 or more. Without friction on a
       // moving surface the cloth passes up through the ink and leaves it behind.
-      expect(result.slip[1], `ink that moved with ${type}`).toBeGreaterThanOrEqual(0.6);
+      expect(result.slip[1], `ink that moved with ${type}`).toBeGreaterThanOrEqual(0.8);
     }
   });
 
