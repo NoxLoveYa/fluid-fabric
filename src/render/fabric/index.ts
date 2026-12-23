@@ -1,12 +1,12 @@
 // The fabric layer: back faces, front faces and loose threads, plus the fine shadow that belongs on the object.
 
-import { BufferAttribute, BufferGeometry, Group, InstancedBufferGeometry, Mesh, type Material } from 'three/webgpu';
-import type { FabricType, Settings } from '../../contracts/settings';
+import { BufferAttribute, BufferGeometry, Color, Group, InstancedBufferGeometry, Mesh, type Material, type Vector4 } from 'three/webgpu';
+import { FLUID_IDS, type FabricType, type Settings } from '../../contracts/settings';
 import type { FabricOutputs, SegmentOutputs } from '../../contracts/simulation';
-import { weaveCells, type WeaveTile } from '../../contracts/weave';
+import { FINENESS, weaveCells, type WeaveTile } from '../../contracts/weave';
 import { createDecal } from '../scene/decal';
 import type { Openness } from '../scene/object';
-import { createFabricLook } from './look';
+import { createFabricLook, NOISE_CELLS, TEXTILES } from './look';
 import { clothMaterial, contactMaterial, threadMaterial } from './materials';
 import { weaveTextures, type WeaveTextures } from './weave';
 
@@ -26,6 +26,8 @@ export interface FabricLayer {
   release(): void;
   dispose(): void;
 }
+
+const fluidColor = new Color();
 
 export function createFabricLayer(openness: Openness): FabricLayer {
   const look = createFabricLook();
@@ -60,6 +62,8 @@ export function createFabricLayer(openness: Openness): FabricLayer {
     const [around, along] = weaveCells([width, height], settings['fabric.netSize']);
     look.cells.value.set(around, along);
     look.worldSize.value.set(width, height);
+    // A whole number, so that the noise closes as well.
+    look.blotches.value.set(Math.max(1, Math.round(width / (0.05 * NOISE_CELLS))), Math.max(1, Math.round(height / (0.05 * NOISE_CELLS))));
     look.netSize.value = Math.sqrt((width / around) * (height / along));
     look.decalPlace.value.set(
       settings['decal.fabric.u'], settings['decal.fabric.v'], (Math.min(width, height) * settings['decal.fabric.scale']) / 2,
@@ -67,6 +71,12 @@ export function createFabricLayer(openness: Openness): FabricLayer {
   }
 
   let last: Readonly<Settings> | null = null;
+
+  /** A cord of two yarns turns once in a few times its width. A whole number has no seam. */
+  function twist(settings: Readonly<Settings>): void {
+    const width = settings['fabric.threadThickness'] * TEXTILES[type].fullness;
+    look.twists.value = Math.max(2, Math.round((0.45 * FINENESS[type]) / width));
+  }
 
   function release(): void {
     if (!parts) return;
@@ -119,6 +129,7 @@ export function createFabricLayer(openness: Openness): FabricLayer {
       old?.dispose();
       if (tile.type === type) return;
       type = tile.type;
+      if (last) twist(last);
       dress();
       if (parts) parts.contact.visible = type !== 'latex';
     },
@@ -131,8 +142,11 @@ export function createFabricLayer(openness: Openness): FabricLayer {
       look.thickness.value = settings['fabric.threadThickness'];
       look.sheerness.value = settings['fabric.sheerness'];
       look.sheen.value = settings['fabric.sheen'];
-      // A cord of two yarns turns once in about two and a half times its width. A whole number has no seam.
-      look.twists.value = Math.max(2, Math.round(0.62 / settings['fabric.threadThickness']));
+      twist(settings);
+      FLUID_IDS.forEach((id, i) => {
+        const { r, g, b } = fluidColor.set(settings[`fluid.${id}.color`]);
+        (look.fluids.array[i] as Vector4).set(r, g, b, 1.05 - settings[`fluid.${id}.transparency`]);
+      });
       look.toLight.value.set(...toLight);
       look.keyShare.value = keyShare;
       decal.set(

@@ -2,8 +2,8 @@
 
 import { BackSide, Color, DoubleSide, FrontSide, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, type Node } from 'three/webgpu';
 import {
-  attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cross, dFdx, dFdy, dot, float, fwidth, length, max, min, mix,
-  normalize, output, positionGeometry, positionLocal, positionWorld, screenSize, smoothstep, sqrt, texture, varying, vec2,
+  attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cos, cross, dFdx, dFdy, dot, float, fwidth, length, max, min, mix,
+  normalize, output, positionGeometry, positionLocal, positionWorld, screenSize, sin, smoothstep, sqrt, texture, varying, vec2, vec3,
   vec4,
 } from 'three/tsl';
 import type { FabricType } from '../../contracts/settings';
@@ -16,7 +16,9 @@ import { threadHalfWidth } from './weave';
 /** Distance between the resting fabric and the object. */
 const GAP = 0.012;
 /** How far a torn edge bends away from the object. */
-const CURL = 0.016;
+const CURL = 0.028;
+/** How far a loose thread swings to its sides. */
+const WAVE = 0.0055;
 /** Cloth that is stretched to this many times its area counts as lifted from the object: from, to. */
 const LIFTED = [1.5, 2.4] as const;
 
@@ -57,7 +59,10 @@ export function clothMaterial(look: FabricLook, type: FabricType, maps: FabricMa
     material.sheenNode = mix(look.color, new Color(1, 1, 1), 0.55).mul(surface.fuzz);
     material.sheenRoughnessNode = surface.fuzzRoughness;
   }
-  material.outputNode = vec4(output.rgb.mul(surface.cover), surface.cover);
+  // A clear film shows its highlights at full strength, although it hides little.
+  const gleam = smoothstep(0.25, 1.4, dot(output.rgb.sub(surface.color), vec3(1 / 3))).mul(surface.wet);
+  const alpha = max(surface.cover, gleam).toVar();
+  material.outputNode = vec4(output.rgb.mul(alpha), alpha);
   // Resting cloth is so close to the object that the shadow map cannot see the gap. That shadow has its own material.
   if (front) material.maskShadowNode = surface.cover.greaterThan(0.4).and(varying(lifted()).greaterThan(0.1));
   return material;
@@ -69,9 +74,10 @@ export function contactMaterial(look: FabricLook, type: FabricType, fabric: Fabr
   material.name = `fabric-${type}-contact`;
   const { at, outward, tangentU, tangentV, strainU, strainV, uv } = clothFrame(look);
   const view = normalize(cameraPosition.sub(positionWorld));
-  const [toEye, toSun] = [dot(outward, view), dot(outward, look.toLight)].map((node) => node.toVar()) as [Node<'float'>, Node<'float'>];
+  const toEye = dot(outward, view).toVar();
+  const toSun = dot(outward, look.toLight).toVar();
   const loose = varying(lifted());
-  const step = look.toLight.div(max(toSun, 0.3)).mul(smoothstep(-0.1, 0.25, toSun)).sub(view.div(max(toEye, 0.25))).mul(GAP);
+  const step = look.toLight.div(max(toSun, 0.45)).mul(smoothstep(-0.1, 0.25, toSun)).sub(view.div(max(toEye, 0.4))).mul(GAP);
   const size = look.worldSize.div(look.cells);
   const moved = vec2(dot(step, tangentU).div(strainU), dot(step, tangentV).div(strainV)).div(size);
   const halfWidth = threadHalfWidth(look.thickness, strainU, strainV);
@@ -94,14 +100,20 @@ export function threadMaterial(look: FabricLook, type: FabricType, openness: Ope
   material.userData.cloth = true;
   const a = attribute('endA', 'vec4');
   const b = attribute('endB', 'vec4');
-  const along = b.xyz.sub(a.xyz);
+  // Yarn that comes out of a weave stays wavy. Both ends of a piece move by their place, so that the pieces stay joined.
+  const wavy = (point: Node<'vec3'>) => {
+    const phase = point.y.mul(105).add(point.x.add(point.z).mul(22));
+    return point.add(vec3(sin(phase), sin(phase.mul(0.7)).mul(0.4), cos(phase)).mul(WAVE));
+  };
+  const [from, to] = [wavy(a.xyz).toVar(), wavy(b.xyz).toVar()];
+  const along = to.sub(from);
   const span = max(length(along), 1e-6);
   const axis = along.div(span);
-  const middle = mix(a.xyz, b.xyz, 0.5);
+  const middle = mix(from, to, 0.5);
   const toEye = cameraPosition.sub(middle);
   const side = normalize(cross(axis, toEye).add(1e-7));
   /** Size of one pixel at the thread. */
-  const pixel = length(toEye).mul(2).div(cameraProjectionMatrix.element(1).element(1).mul(screenSize.y));
+  const pixel = length(toEye).mul(2).div(cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y.mul(screenSize.y));
   const radius = a.w.mul(0.6);
   const drawn = max(radius, pixel.mul(0.9));
   // The pieces overlap a little, so that no gap opens at a bend.

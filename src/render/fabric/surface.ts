@@ -7,7 +7,7 @@ import {
   abs, asin, attribute, cameraPosition, cos, cross, dFdx, dFdy, dot, exp, float, fract, length, max, min, mix,
   normalize, positionWorld, select, sin, smoothstep, sqrt, texture, varying, vec2, vec3,
 } from 'three/tsl';
-import type { FabricType } from '../../contracts/settings';
+import { FLUID_IDS, type FabricType } from '../../contracts/settings';
 import type { FabricOutputs } from '../../contracts/simulation';
 import type { Decal } from '../scene/decal';
 import { NOISE_CELLS, TEXTILES, type FabricLook } from './look';
@@ -18,13 +18,13 @@ type Vec2 = Node<'vec2'>;
 type Vec3 = Node<'vec3'>;
 
 /** Sheerness 1 leaves this much of a thread. */
-const SHEEREST = 0.12;
+const SHEEREST = 0.4;
 /** The knot of a fishnet is this many times as wide as its cord. */
-const KNOT = 2.1;
+const KNOT = 1.8;
 /** Area that a knot adds to its two cords, in squares of half the width of a cord. */
-const KNOT_AREA = 1.5;
-/** Film of this thickness lets a third of the light through. */
-const FILM_DEPTH = 0.0035;
+const KNOT_AREA = 1;
+/** Film of this thickness lets a third of the light through when the fluid is opaque. */
+const FILM_DEPTH = 0.0028;
 
 export interface FabricMaps {
   readonly fabric: FabricOutputs;
@@ -51,15 +51,16 @@ export function clothFrame(look: FabricLook) {
 }
 
 /** The threads alone, without tears, for one point of the weave. `blur` is added to half the width of the pixel, in tiles. */
-export function weaveAt(look: FabricLook, type: FabricType, at: Vec2, pixelX: Vec2, pixelY: Vec2, halfWidth: Float, blur: Float) {
+export function weaveAt(look: FabricLook, type: FabricType, at: Vec2, pixelX: Vec2, pixelY: Vec2, widest: Float, blur: Float) {
   const cell = look.tile.sample(at).grad(pixelX, pixelY).toVar();
   const frame = look.frame.sample(at).grad(pixelX, pixelY).mul(2).sub(1).toVar();
   const along = threadDirection(frame.zw).toVar();
   const outside = vec2(along.y.negate(), along.x);
   const half = length(vec2(dot(pixelX, outside), dot(pixelY, outside))).mul(0.5).add(blur).mul(look.steepness).max(1e-4).toVar();
-  const widest = max(length(pixelX), length(pixelY)).mul(0.5).add(blur).mul(look.steepness);
   /** 1 where the threads are too fine to see one by one. */
-  const far = smoothstep(0.22, 0.6, widest).toVar();
+  const far = smoothstep(0.22, 0.6, max(length(pixelX), length(pixelY)).mul(0.5).add(blur).mul(look.steepness)).toVar();
+  // The ground net of lace is finer than the cords of its motifs.
+  const halfWidth = (type === 'lace' ? widest.mul(smoothstep(0.35, 0.7, cell.g).mul(0.4).add(0.6)) : widest).toVar();
   const mean = look.coverage.sample(vec2(halfWidth.mul(63).add(0.5).div(64), 0.5)).r;
 
   let cover = threadCoverage(cell.r, halfWidth, half);
@@ -73,11 +74,26 @@ export function weaveAt(look: FabricLook, type: FabricType, at: Vec2, pixelX: Ve
     const distance = length(from).mul(2).toVar();
     const size = halfWidth.mul(KNOT);
     const share = smoothstep(half, half.negate(), distance.sub(size));
-    cover = max(cover, share);
+    // Alone, the knots would turn into a pattern of dots.
+    cover = max(cover, share.mul(smoothstep(0.24, 0.1, half)));
     knot = { share: smoothstep(1.05, 0.7, distance.div(size)), toward: from.div(max(length(from), 1e-4)), distance: distance.div(size) };
     all = mean.add(halfWidth.mul(halfWidth).mul(KNOT_AREA / 2)).min(1);
   }
-  return { cell, frame, along, outside, half, far, knot, cover: mix(cover, all, far).toVar() };
+  return { cell, frame, along, outside, halfWidth, far, knot, cover: mix(cover, all, far).toVar() };
+}
+
+/** The film does not store which fluid it is, but its colour tells how clear it must be. */
+function absorption(look: FabricLook, color: Vec3): Float {
+  let sum: Float = float(0);
+  let weights: Float = float(1e-6);
+  for (let i = 0; i < FLUID_IDS.length; i++) {
+    const fluid = look.fluids.element(i);
+    const off = fluid.xyz.sub(color);
+    const weight = exp(dot(off, off).mul(-24));
+    sum = sum.add(weight.mul(fluid.w));
+    weights = weights.add(weight);
+  }
+  return sum.div(weights).add(0.02);
 }
 
 export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMaps, front: boolean) {
@@ -103,10 +119,10 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   // The contract lets threads thin out by the mean stretch. A thread that is pulled along its own length gets thinner
   // by that length, and the cloth beside it opens by the rest of the area.
   const contractWidth = threadHalfWidth(look.thickness, strainU, strainV).toVar();
-  const own = look.thickness.div(sqrt(pulled).mul(area.div(pulled))).clamp(contractWidth.mul(0.3), contractWidth.mul(1.3));
+  const own = look.thickness.mul(textile.fullness).div(sqrt(pulled).mul(area.div(pulled))).clamp(contractWidth.mul(0.3), contractWidth.mul(1.3 * textile.fullness));
   // Round threads do not get narrower when the cloth is seen from the side, but the gaps between them do.
   const lean = dot(view, axis).toVar();
-  const leaning = sqrt(max(lean.mul(lean).oneMinus(), 0.02)).div(slant).clamp(1, 5).toVar();
+  const leaning = sqrt(max(lean.mul(lean).oneMinus(), 0.02)).div(slant).clamp(1, 2.4).toVar();
 
   // ---- torn edges
 
@@ -121,17 +137,17 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   const inward = vec2(
     corners[1]!.add(corners[3]!).sub(corners[0]!).sub(corners[2]!), corners[2]!.add(corners[3]!).sub(corners[0]!).sub(corners[1]!),
   ).toVar();
-  const wobble = look.noise.sample(at.mul(2.3 / NOISE_CELLS)).r.sub(0.5).mul(0.16);
+  const blotch = look.noise.sample(uv.mul(look.blotches)).r.sub(0.5).toVar();
+  const speckle = look.noise.sample(uv.mul(look.blotches).mul(4)).r.sub(0.5).toVar();
+  const wobble = blotch.mul(0.16);
   const left = alive.add(streaks.sub(0.5).mul(textile.fray)).add(wobble).toVar();
   /** 1 at the end of the cloth, 0 where it is whole. */
   const ending = smoothstep(0.95, 0.5, left).mul(smoothstep(0.999, 0.97, alive)).toVar();
   const softEnd = max(length(vec2(dFdx(alive), dFdy(alive))), 0.02);
   const kept = smoothstep(softEnd.negate(), softEnd, left.sub(0.5)).toVar();
 
-  // Torn threads thin out toward their end.
-  const halfWidth = min(own.mul(leaning).mul(mix(1, 0.4, ending)), 1).toVar();
-  const weave = weaveAt(look, type, at, pixelX, pixelY, halfWidth, float(0));
-  const { cell, frame, far } = weave;
+  const weave = weaveAt(look, type, at, pixelX, pixelY, min(own.mul(leaning).mul(mix(1, 1.25, ending)), 1), float(0));
+  const { cell, frame, far, halfWidth } = weave;
 
   // ---- how the thread is turned
 
@@ -139,14 +155,19 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   const sideways = cross(toViewer, axis).mul(front ? 1 : -1).toVar();
   const lift = dot(frame.xy, weave.outside).mul(cell.r).div(halfWidth).clamp(-1, 1).mul(textile.round).toVar();
   let normal: Vec3 = toViewer.mul(sqrt(max(lift.mul(lift).oneMinus(), 0))).add(sideways.mul(lift));
+  // The end of a torn thread falls apart into strands that get thinner.
+  const strands = smoothstep(-0.15, 0.2, cos(lift.mul(8).add(streaks.mul(5))).add(ending.mul(-1.5).add(0.9)));
+  const whole = mix(1, strands, smoothstep(0.05, 0.3, ending).mul(far.oneMinus())).toVar();
   let shade: Float = float(1);
   const fine = max(length(pixelX), length(pixelY)).toVar();
   if (textile.fibre > 0) {
     // Two yarns twisted around each other show as slanted ridges.
-    const turn = dot(at, weave.along).mul(Math.SQRT2 * 2 * Math.PI).mul(look.twists).add(asin(lift.mul(0.98)).mul(1.5)).toVar();
+    // A bent thread changes its direction, so its length is counted from the middle of the repeat.
+    const place = type === 'fishnet' ? at : fract(at).sub(0.5);
+    const turn = dot(place, weave.along).mul(Math.SQRT2 * 2 * Math.PI).mul(look.twists).add(asin(lift.mul(0.98)).mul(2.1)).toVar();
     const seen = smoothstep(0.45, 0.12, fine.mul(look.twists)).mul(textile.fibre).toVar();
     normal = normal.add(axis.mul(sin(turn)).mul(seen).mul(0.42));
-    shade = mix(1, cos(turn).mul(0.5).add(0.5).mul(0.55).add(0.45), seen);
+    shade = mix(1, cos(turn).mul(0.5).add(0.5).mul(0.6).add(0.4), seen);
   }
   // The thread below lies in the shadow of the one above.
   shade = shade.mul(mix(1 - textile.depth, 1, smoothstep(0.1, 0.8, cell.g)));
@@ -192,37 +213,48 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   const opaque = look.sheerness.mul(1 - SHEEREST).oneMinus();
   const passes = opaque.oneMinus().max(1e-4).pow(area.mul(mix(1, slant, type === 'latex' ? 1 : 0.6)).reciprocal());
   const body = select(look.sheerness.greaterThan(0.001), passes.oneMinus(), 1).toVar();
-  const threads = weave.cover.mul(thread).mul(body).mul(kept).toVar();
+  let covered: Float = weave.cover.mul(whole);
+  const [veil, veilShade] = textile.veil;
+  if (veil > 0) {
+    const through = float(1 - veil).pow(area.pow(1.5).mul(slant).reciprocal());
+    const both = covered.oneMinus().mul(through).oneMinus().toVar();
+    shade = shade.mul(mix(veilShade, 1, covered.div(max(both, 1e-3))));
+    covered = both;
+  }
+  const threads = covered.mul(thread).mul(body).mul(kept).toVar();
 
   // ---- what soaked in, and the film on top
 
   // Fibres carry pigment and water along the threads, so the edge of a stain is feathered.
-  const wick = weave.along.mul(look.noise.sample(at.mul(vec2(5.1, 3.7)).div(NOISE_CELLS)).r.sub(0.5))
-    .add(look.noise.sample(at.mul(1.7 / NOISE_CELLS).add(0.37)).r.sub(0.5));
-  const soakedUv = uv.add(wick.mul(0.022).div(look.worldSize)).toVar();
+  const wick = weave.along.mul(speckle).mul(0.045).add(vec2(blotch, speckle.sub(blotch)).mul(0.05));
+  const soakedUv = uv.add(wick.div(look.worldSize)).toVar();
   const stain = texture(fabric.stainMap, soakedUv).toVar();
   const water = texture(fabric.moistureMap, soakedUv).toVar();
   const film = texture(fabric.filmMap, uv).toVar();
-  let dye: Vec3 = look.color;
+  let dye: Vec3 = vec3(1).mul(look.color);
   if (maps.decal) {
     const around = fract(uv.sub(look.decalPlace.xy).add(0.5)).sub(0.5).mul(look.worldSize);
     const print = maps.decal.at(maps.decal.place(around, look.decalPlace.z));
-    dye = mix(look.color, print.rgb, print.a);
+    dye = mix(dye, print.rgb, print.a);
   }
   const amount = stain.a.clamp(0, 1);
   const pigment = stain.rgb.div(max(stain.a, 0.004));
   // The noise bites more where there is little pigment.
-  const taken = smoothstep(0.04, 0.62, amount.add(streaks.sub(0.5).mul(amount.oneMinus()).mul(amount).mul(1.6))).toVar();
+  const taken = smoothstep(0.02, 0.8, amount.add(speckle.add(streaks).sub(0.5).mul(amount.oneMinus()).mul(amount).mul(1.7))).toVar();
+  // Drying pushes pigment to the rim and leaves the middle a little uneven.
+  const rim = smoothstep(0.15, 0.4, amount).mul(smoothstep(0.75, 0.4, amount));
+  const density = blotch.add(speckle).mul(0.35).sub(rim.mul(0.35)).add(0.95);
   const moist = water.r.clamp(0, 1).toVar();
-  const fibre = mix(dye, pigment.mul(mix(vec3(0.9), dye.add(0.35).min(1), 0.35)), taken).mul(shade).mul(moist.mul(-0.42).add(1));
+  const fibre = mix(dye, pigment.mul(density).mul(mix(vec3(0.9), dye.add(0.35).min(1), 0.35)), taken).mul(shade).mul(moist.mul(-0.42).add(1));
 
   // Film hangs in small openings and leaves large ones free.
   const clearance = openingClearance(cell.r, cell.a, type, look.netSize, contractWidth, strainU, strainV).mul(look.steepness.reciprocal().mul(2));
   const closes = smoothstep(clearance.mul(0.45), clearance.mul(0.45).add(0.0025), film.a.mul(kept));
   const wet = smoothstep(0.0004, 0.002, film.a).mul(closes).mul(kept).toVar();
-  const filmShare = exp(film.a.div(-FILM_DEPTH)).oneMinus().mul(wet).toVar();
+  const filmColor = film.rgb.div(max(film.a, 1e-4)).toVar();
+  const filmShare = exp(film.a.mul(absorption(look, filmColor)).div(-FILM_DEPTH)).oneMinus().mul(wet).toVar();
   const cover = threads.oneMinus().mul(filmShare.oneMinus()).oneMinus().toVar();
-  const color = mix(fibre, film.rgb.div(max(film.a, 1e-4)), filmShare.div(max(cover, 1e-3)).min(1));
+  const color = mix(fibre, filmColor, filmShare.div(max(cover, 1e-3)).min(1));
 
   const dry = mix(textile.roughness[0], textile.roughness[1], look.sheen);
   // Highlights of single threads melt into a wide one.
@@ -230,7 +262,7 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   const wetness = max(moist.mul(0.75), wet).toVar();
   const gloss = water.g.clamp(0, 1);
   return {
-    color, cover, facing, wetness,
+    color, cover, facing, wet,
     normal: normalize(mix(normal, facing, wet.mul(0.8))),
     roughness: mix(roughness, mix(0.3, 0.09, gloss), wetness),
     specular: mix(textile.specular, 1, wetness),
