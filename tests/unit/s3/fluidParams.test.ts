@@ -27,6 +27,24 @@ describe('fluidNumbers', () => {
     expect(of('water', { 'fluid.water.elasticity': 1 }).friction).toBeCloseTo(1);
   });
 
+  it('leaves the fluids that run as they were: no firmness, no static friction, pull from stickiness alone', () => {
+    for (const id of ['ink', 'water', 'glue'] as const) {
+      const { firm, hold, adhesion } = of(id);
+      expect([firm, hold, adhesion]).toEqual([0, 0, 60 * settings[`fluid.${id}.stickiness`]]);
+    }
+  });
+
+  it('holds a jelly lump harder the stickier it is, and not at all with a pull when it is dry', () => {
+    const [dry, half, sticky] = [0, 0.35, 0.6].map((s) => of('jelly', { 'fluid.jelly.stickiness': s }));
+    expect(dry!.firm).toBeGreaterThan(0);
+    expect(dry!.adhesion).toBe(0);
+    expect(half!.adhesion).toBeGreaterThan(dry!.adhesion);
+    expect(sticky!.adhesion).toBeGreaterThan(half!.adhesion);
+    expect(half!.hold).toBeGreaterThan(dry!.hold);
+    expect(sticky!.hold).toBeGreaterThan(half!.hold);
+    expect(sticky!.hold).toBeLessThanOrEqual(0.95);
+  });
+
   it('throws specks off thin fluids only', () => {
     expect(of('water').splash).toBeGreaterThan(0);
     expect(of('glue').splash).toBe(0);

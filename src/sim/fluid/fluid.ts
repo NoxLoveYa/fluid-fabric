@@ -175,7 +175,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
     0: p, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells, 12: delta, 13: springs,
   });
   const applyContact = await kernel('contact', 'applyContact', {
-    0: p, 5: predicted, 9: cells, 12: delta, 15: sdfView, 16: sampler,
+    0: p, 4: sortedPosition, 5: predicted, 9: cells, 12: delta, 15: sdfView, 16: sampler,
   });
   const computeVelocity = await kernel('contact', 'computeVelocity', {
     0: p, 2: velocity, 4: sortedPosition, 5: predicted, 6: sortedVelocity, 7: sortedSlot, 9: cells, 15: sdfView, 16: sampler,

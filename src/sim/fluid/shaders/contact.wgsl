@@ -36,7 +36,14 @@ fn applyContact(@builtin(global_invocation_id) id: vec3u) {
   let radius = params.size.z;
   if (f.w < radius + 0.25 * params.size.x) {
     flags |= ON_OBJECT;
-    x += normalOf(f) * max(radius - f.w, 0.0);
+    let n = normalOf(f);
+    x += n * max(radius - f.w, 0.0);
+    // Static friction of an elastic fluid: velocity friction alone lets its springs drag it along.
+    let hold = params.fluids[flags & FLUID_MASK].thread.z;
+    if (hold > 0.0 && (flags & SPLATTER) == 0u) {
+      let slid = x - sortedPosition[i].xyz;
+      x -= (slid - n * dot(slid, n)) * hold;
+    }
   }
   predicted[i] = Particle(x, flags);
 }

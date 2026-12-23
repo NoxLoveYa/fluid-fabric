@@ -7,8 +7,8 @@ import { FABRIC_OFFSET } from '../../geometry/fabric/clearance';
 import type { FabricGrid } from '../../geometry/fabricGrid';
 import { fluidNumbers } from '../fluid/fluidParams';
 
-/** Five vectors, and two for each fluid. */
-export const COUPLING_BYTES = (5 + 2 * 4) * 16;
+/** Five vectors, two for each fluid, and one more for each at the end. */
+export const COUPLING_BYTES = (5 + 3 * 4) * 16;
 /** Particle mass over fabric vertex mass at density 1. */
 const MASS_RATIO = 0.5;
 /** A particle goes through an opening that leaves this many contact radii around its centre, more with tension. */
@@ -21,6 +21,12 @@ const GRIP = 1.6;
 const SHEAR_OFF = [2, 3] as const;
 /** How often per second a film breaks by itself: this often without surface tension, a quarter as often with full. */
 const FILM_BREAKS = 1.5;
+/**
+ * A firm lump does not run through an opening: its film pushes this much more at full firmness, hardly ever breaks by
+ * itself, and a particle has to bulge this many contact radii further to get through.
+ */
+const FIRM_FILM = 0.3;
+const FIRM_DEPTH = 5;
 /** How often per second a particle soaks through a fine weave at an open spot. */
 const SEEPS: Readonly<Record<FabricType, number>> = { nylon: 0.02, fishnet: 0, lace: 0.35, knit: 0.08, latex: 0 };
 
@@ -58,9 +64,10 @@ export function writeCoupling(
     const stickiness = settings[`fluid.${id}.stickiness`];
     floats.set([
       fluid.adhesion, fluid.friction, PASS_SCALE * radius * (1 + tension), MASS_RATIO * fluid.density,
-      FILM[0] + FILM[1] * tension, perSubstep(FILM_BREAKS * (1 - 0.75 * tension)),
+      FILM[0] + FILM[1] * tension + FIRM_FILM * fluid.firm, perSubstep(FILM_BREAKS * (1 - 0.75 * tension) * (1 - fluid.firm) ** 3),
       Math.max(fluid.friction, Math.min(1, GRIP * stickiness)), SHEAR_OFF[0] + SHEAR_OFF[1] * stickiness,
     ], 20 + i * 8);
+    floats.set([fluid.hold, FIRM_DEPTH * fluid.firm ** 2, 0, 0], 52 + i * 4);
   });
   return data;
 }

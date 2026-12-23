@@ -97,6 +97,55 @@ const onCloth = (page: Page) => page.evaluate(async () => {
   return count;
 });
 
+// Where this pour lands the knot is steep, and in some runs a part of the lump comes off later, as a smaller lump.
+test('a pour of jelly lands as a lump, not as beads, and stays up on the knot', async ({ page }) => {
+  const noErrors = await open(page);
+  const lump = await page.evaluate(async () => {
+    const app = window.__fluidFabric!;
+    app.patchSettings({ 'pour.fluid': 'jelly' });
+    app.setTool('pour');
+    app.pointer({ phase: 'down', x: 690 / 1280, y: 215 / 720 });
+    await app.advance(60);
+    app.pointer({ phase: 'up', x: 690 / 1280, y: 215 / 720 });
+    await app.advance(180);
+    const particle = await app.simulation.readback('fluid.position');
+    // The fourth number of a particle is its radius: 0 for a free slot.
+    const live: number[][] = [];
+    for (let p = 0; p < particle.length; p += 4) {
+      if (particle[p + 3]! > 0) live.push([particle[p]!, particle[p + 1]!, particle[p + 2]!]);
+    }
+    // Particles closer than 0.022 belong to one group.
+    const left = new Set(live);
+    let largest: number[][] = [];
+    let beads = 0;
+    while (left.size > 0) {
+      const group = [left.values().next().value!];
+      left.delete(group[0]!);
+      for (let i = 0; i < group.length; i++) {
+        for (const other of left) {
+          if (Math.hypot(...other.map((v, a) => v - group[i]![a]!)) >= 0.022) continue;
+          left.delete(other);
+          group.push(other);
+        }
+      }
+      if (group.length > largest.length) largest = group;
+      if (group.length < 30) beads += group.length;
+    }
+    return {
+      live: live.length,
+      share: largest.length / Math.max(1, live.length),
+      beads: beads / Math.max(1, live.length),
+      height: largest.reduce((sum, p) => sum + p[1]!, 0) / Math.max(1, largest.length),
+    };
+  });
+  console.log('jelly', JSON.stringify(lump));
+  expect(lump.live, 'particles that have not fallen away').toBeGreaterThan(700);
+  expect(lump.share, 'share of them in the largest lump').toBeGreaterThan(0.6);
+  expect(lump.beads, 'share of them on their own or in small beads').toBeLessThan(0.03);
+  expect(lump.height, 'height of the lump, on the upper strand').toBeGreaterThan(0.35);
+  noErrors();
+});
+
 test('a flick of the wet net keeps its ink', async ({ page }) => {
   const noErrors = await open(page);
   const at = (tool: 'pour' | 'grab', phase: 'down' | 'move' | 'up', x: number, y: number, frames: number) =>

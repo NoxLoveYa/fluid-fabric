@@ -6,7 +6,7 @@ struct Fluid {
   flow: vec4f,    // XSPH blend of one substep, cohesion, adhesion acceleration, share of the tangential speed lost
   spring: vec4f,  // elastic stiffness, pull-only stiffness, plastic flow of one substep, breaking stretch
   extra: vec4f,   // mass density, 1 with springs, longest rest length, chance to splash
-  thread: vec4f,  // seconds that a thread lasts (0 none), depth at which it breaks at the latest
+  thread: vec4f,  // seconds that a thread lasts (0 none), depth at which it breaks at the latest, static friction, firmness
 }
 
 struct Params {
