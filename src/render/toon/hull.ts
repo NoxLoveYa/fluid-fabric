@@ -28,8 +28,8 @@ function pushed(look: ToonLook, position: Node<'vec3'>, normal: Node<'vec3'>, ba
 export function hullMaterial(look: ToonLook): NodeMaterial {
   const material = new MeshBasicNodeMaterial({ side: BackSide });
   material.name = 'object-outline';
-  // A little farther away, or it shows through in dots where the surface is seen from the side.
-  material.vertexNode = pushed(look, positionLocal, attribute('outward', 'vec3'), 0.012);
+  // A little farther away, or it shows through in dots where the surface is seen from the side, and in the line of the fabric.
+  material.vertexNode = pushed(look, positionLocal, attribute('outward', 'vec3'), 0.09);
   material.outputNode = vec4(look.ink, LINE);
   return material;
 }

@@ -186,6 +186,15 @@ Marching cubes was rejected. A grid that is fine enough for a rope 0.02 units th
 - `stainMap` multiplies the thread colour, `moistureMap` darkens it, and `filmMap` adds a glossy layer that also closes small openings.
 - Torn edges come from `cellMap` with noise along the threads, and loose threads are drawn as thin ribbons.
 
+### Toon style
+
+`style.mode` = `toon` draws the same layers with its own materials (`src/render/toon/`), so the realistic shaders stay as they are. The style that is not shown keeps its materials, and switching builds nothing new.
+
+- **Tones.** Every surface has flat steps of its own colour. Shadows turn towards violet, and yellow towards orange. Edges are one pixel wide.
+- **Lines.** Object and closed fabric are drawn a second time, inside out and pushed outward by the width of the line on the screen. The composite makes the line heavier towards the backdrop, finds creases on objects with hard edges, and draws the line around fluid. A net gets a line only where it stands away from the object.
+- **Fluid.** Flat colour, one darker band, white highlights and a bright edge. It throws a whole shadow or none. A net throws none.
+- **Effects.** Only white highlights glow. `neutral` tone mapping leaves colours as they were chosen. All other effects work as set.
+
 ### Environment and post effects
 
 Environments are small procedural scenes of glowing panels and gradients, converted with `PMREMGenerator.fromScene`. No HDR files are shipped. Post effects run in a `RenderPipeline`: depth of field, bloom, exposure and tone mapping, vignette, then grain. An effect that is set to zero is removed from the graph, so it costs nothing.

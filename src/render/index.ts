@@ -187,7 +187,8 @@ export function createStage(context: GpuContext): Stage {
 
     render() {
       fabric.update();
-      fluid.update();
+      // Without this, the shadow of the last fluid stays. The realistic picture still has that fault: its look is fixed for now.
+      if (fluid.present || settings['style.mode'] === 'toon') fluid.update();
       setFluidCamera(fluid.look, camera);
       timer.begin();
       const { mask } = camera.layers;
