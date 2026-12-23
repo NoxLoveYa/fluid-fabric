@@ -62,7 +62,7 @@ function build(
     for (let i = 0; i < nu; i++) {
       const v = j * nu + i;
       positions.set([...vertices[v]!, pinned(i, j) ? 0 : 1], v * 4);
-      anchors.set([...vertices[v]!, (i + j) % 2 === 0 ? 1 : 0], v * 4);
+      anchors.set([...vertices[v]!, pinned(i, j) ? 0 : 1], v * 4);
       CONSTRAINT_OFFSETS.forEach(([di, dj], k) => {
         let a = i + di;
         let b = j + dj;

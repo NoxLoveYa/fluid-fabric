@@ -295,7 +295,7 @@ fn applyContact(@builtin(global_invocation_id) id: vec3u) {
   let field = textureSampleLevel(sdfTexture, sdfSampler, (x - sim.sdf.xyz) / sim.sdf.w, 0.0);
   let objectRadius = sim.size.w;
   if (field.w < objectRadius + 0.25 * sim.size.x) {
-    flags |= ON_OBJECT | REACHED_OBJECT;
+    flags |= ON_OBJECT;
     x += field.xyz / max(length(field.xyz), 1e-6) * max(objectRadius - field.w, 0.0);
   }
   if (sim.counts.z == 1u) {
@@ -327,7 +327,7 @@ fn applyContact(@builtin(global_invocation_id) id: vec3u) {
         if (gap < radius) {
           let push = n * s * (radius - gap);
           x += push;
-          flags |= ON_FABRIC;
+          flags |= ON_FABRIC | TOUCHED_FABRIC;
           // The reaction on the fabric. A particle that is put back from far behind pushes no harder.
           let reaction = -push * min(1.0, radius / max(length(push), 1e-9)) * sim.solve.z;
           addImpulse(t.vertices.x, reaction * t.weights.x);
@@ -368,9 +368,13 @@ fn computeVelocity(@builtin(global_invocation_id) id: vec3u) {
   }
   if ((particle.flags & ON_OBJECT) != 0u) {
     let field = textureSampleLevel(sdfTexture, sdfSampler, (particle.pos - sim.sdf.xyz) / sim.sdf.w, 0.0);
-    let n = field.xyz / max(length(field.xyz), 1e-6);
-    v -= (v - n * dot(v, n)) * sim.material.w;
-    v -= n * sim.material.z * dt;
+    // The fabric may have pushed the particle away again, so only the final position counts as a touch.
+    if (field.w < sim.size.w + 0.25 * sim.size.x) {
+      predicted[i].flags = particle.flags | REACHED_OBJECT;
+      let n = field.xyz / max(length(field.xyz), 1e-6);
+      v -= (v - n * dot(v, n)) * sim.material.w;
+      v -= n * sim.material.z * dt;
+    }
   }
   sortedVelocity[i] = Particle(v, found.x);
 }

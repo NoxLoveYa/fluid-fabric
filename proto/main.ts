@@ -68,6 +68,9 @@ async function createHook(canvas: HTMLCanvasElement) {
     fabric() {
       return sim().readFabric();
     },
+    neighbourUse() {
+      return sim().readNeighbourUse();
+    },
     guards() {
       return sim().readGuards();
     },

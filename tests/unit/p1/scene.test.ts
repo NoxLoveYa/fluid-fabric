@@ -14,6 +14,12 @@ describe('fabric grid', () => {
     expect(cellCounts(grid)).toEqual([16, 64]);
   });
 
+  it('gives every vertex outside the hems a spring to its place', () => {
+    const grid = patchGrid(8, 0.7);
+    const anchored = Array.from({ length: 64 }, (_, v) => grid.anchors[v * 4 + 3]! * grid.positions[v * 4 + 3]!);
+    expect(anchored.filter((w) => w === 1)).toHaveLength(36);
+  });
+
   it('pins the border of the patch and drops constraints that leave it', () => {
     const grid = patchGrid(8, 0.7);
     const pinned = Array.from({ length: 64 }, (_, v) => grid.positions[v * 4 + 3]).filter((w) => w === 0);

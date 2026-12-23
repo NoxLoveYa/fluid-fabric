@@ -208,7 +208,9 @@ fn finalize(@builtin(global_invocation_id) id: vec3u) {
   }
   v += blend * (sim.material.x / density) + clampLength(pull * sim.material.y, 2.0 * sim.material.y) * sim.time.x;
   let slot = sortedSlot[i];
-  slotPosition[slot] = particle;
+  var moved = particle;
+  if (moved.pos.y < sim.trayMax.w) { moved.flags &= ~ALIVE; }  // no live particle below the scene
+  slotPosition[slot] = moved;
   slotVelocity[slot] = Velocity(v, density / sim.solve.x);
   slotNearest[slot] = sortedVelocity[i].flags;
 }

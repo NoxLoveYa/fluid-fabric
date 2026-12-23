@@ -43,6 +43,7 @@ const ALIVE = 64u;
 const REACHED_OBJECT = 128u;  // latched
 const CROSSED = 256u;         // latched: went through an opening
 const NEAR_FABRIC = 512u;
+const TOUCHED_FABRIC = 1024u;  // latched: was pushed by the threads or a closed surface
 
 const NONE = 0xffffffffu;
 const IMPULSE_SCALE = 16777216.0;

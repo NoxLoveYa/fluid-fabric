@@ -1,6 +1,8 @@
 // Gates G1 to G4 and G7 of ARCHITECTURE.md section 6 on the prototype. Each test writes its numbers
-// to proto/results.json before it asserts, so a failed gate still leaves its measurement.
+// to proto/results.json before it asserts, so a failed gate still leaves its measurement. Every gate also
+// asserts that fluid really touched the fabric, so that it cannot pass without contact.
 
+import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
@@ -15,6 +17,8 @@ import { startProductionServer, type AppServer } from '../helpers/server';
 const ALIVE = 64;
 const REACHED_OBJECT = 128;
 const CROSSED = 256;
+const NEAR_FABRIC = 512;
+const TOUCHED_FABRIC = 1024;
 const SCENE_BOUNDS = { side: 1.6, bottom: -1.8, top: 2 };
 
 const RESULTS = fileURLToPath(new URL('../../proto/results.json', import.meta.url));
@@ -28,9 +32,10 @@ test.afterAll(async () => {
   await server?.close();
 });
 
-async function record(gate: string, values: object): Promise<void> {
+async function record(gate: string, values: object, append = false): Promise<void> {
   const all = JSON.parse(await readFile(RESULTS, 'utf8').catch(() => '{}'));
-  all[gate] = values;
+  // Timing gates keep every run, because the load of the machine differs from run to run.
+  all[gate] = append ? { runs: [...(all[gate]?.runs ?? []), values] } : values;
   await writeFile(RESULTS, `${JSON.stringify(all, null, 2)}\n`);
 }
 
@@ -73,6 +78,12 @@ async function particles(page: Page): Promise<{ flags: number[]; alive: Float32A
 }
 
 const share = (flags: number[], bit: number, total: number) => flags.filter((f) => f & bit).length / total;
+const count = (flags: number[], bits: number) => flags.filter((f) => (f & bits) === bits).length;
+const neighbourUse = (page: Page) => page.evaluate(() => window.__proto!.neighbourUse());
+const knotTriangles = () => gridTriangles(tubeGrid(...TIERS.high.tubeGrid));
+
+/** Load of the graphics card in percent, from all processes. */
+const gpuLoad = () => Number(execFileSync('nvidia-smi', ['--query-gpu=utilization.gpu', '--format=csv,noheader,nounits'], { encoding: 'utf8' }).split('\n')[0]);
 
 /** Largest distance of a vertex between two states of the fabric. */
 function farthest(a: Float32Array, b: Float32Array): number {
@@ -93,18 +104,25 @@ for (const tier of ['high', 'medium'] as const satisfies readonly TierId[]) {
     } satisfies Block);
     await play(page, 'drag');
     await advance(page, 120);
+    const onFabricBefore = count((await particles(page)).flags, ALIVE | NEAR_FABRIC);
+    const gpuLoadBefore = gpuLoad();
     const times = await page.evaluate(() => window.__proto!.timedFrames(300));
     const totals = times.map((t) => t.total);
-    const live = (await particles(page)).alive.length / 4;
+    const state = await particles(page);
+    const live = state.alive.length / 4;
+    const onFabricAfter = count(state.flags, ALIVE | NEAR_FABRIC);
+    const cap = await neighbourUse(page);
     const parts = Object.fromEntries(
       Object.keys(times[0]!.parts).map((label) => [label, percentile(times.map((t) => t.parts[label]!), 0.5)]),
     );
     const result = {
-      adapter, frames: totals.length, particles: live, medianMs: percentile(totals, 0.5), p95Ms: percentile(totals, 0.95), passMediansMs: parts,
+      adapter, at: new Date().toISOString(), gpuLoadBefore, frames: totals.length, particles: live, onFabricBefore, onFabricAfter,
+      neighbourCapShare: cap.full / cap.live, medianMs: percentile(totals, 0.5), p95Ms: percentile(totals, 0.95), passMediansMs: parts,
     };
-    await record(`g1_${tier}`, result);
+    await record(`g1_${tier}`, result, true);
     await noErrors();
     expect(live).toBeGreaterThanOrEqual(maxParticles * 0.999);
+    expect(Math.min(onFabricBefore, onFabricAfter), 'particles on the fabric').toBeGreaterThan(maxParticles * 0.03);
     expect(result.medianMs).toBeLessThanOrEqual(tier === 'high' ? 4.0 : 1.8);
     if (tier === 'high') expect(result.p95Ms).toBeLessThanOrEqual(5.0);
   });
@@ -114,37 +132,63 @@ test('G2 no leaks through closed latex while dragged', async ({ page }) => {
   const { adapter, noErrors } = await open(page);
   await setup(page, { tier: 'high', scene: 'knot', fabric: 'latex', netSize: 0.085 });
   await advance(page, 60);
+  const rest = await fabric(page);
   await play(page, 'g2', 20000);
-  const triangles = gridTriangles(tubeGrid(...TIERS.high.tubeGrid));
+  const triangles = knotTriangles();
   const inside: number[] = [];
+  const pulled: number[] = [];
+  let flags: number[] = [];
   for (let second = 0; second < 10; second++) {
     await advance(page, 60);
-    inside.push(countInside(await fabric(page), triangles, (await particles(page)).alive));
+    const now = await fabric(page);
+    pulled.push(farthest(rest, now));
+    const state = await particles(page);
+    flags = state.flags;
+    inside.push(countInside(now, triangles, state.alive));
   }
   const emitted = await page.evaluate(() => window.__proto!.emitted());
   const result = {
     adapter, emitted, insideEachSecond: inside, finalShare: inside.at(-1)! / emitted, worstShare: Math.max(...inside) / emitted,
+    touchedFabric: share(flags, TOUCHED_FABRIC, emitted), reachedObject: share(flags, REACHED_OBJECT, emitted),
+    fabricPulledEachSecond: pulled,
   };
   await record('g2', result);
   await noErrors();
   expect(emitted).toBe(20000);
+  expect(result.touchedFabric).toBeGreaterThanOrEqual(0.9);
+  expect(Math.min(...pulled), 'the drag moves the fabric').toBeGreaterThanOrEqual(0.2);
+  // Nothing can reach the object under closed latex without leaking.
+  expect(result.reachedObject).toBeLessThanOrEqual(0.001);
   expect(result.finalShare).toBeLessThanOrEqual(0.001);
 });
 
 test('G3 net passes fluid, fine net holds it', async ({ page }) => {
   const { adapter, noErrors } = await open(page);
-  const runs: Record<string, { emitted: number; reachedObject: number; passed: number }> = {};
+  const runs: Record<string, { emitted: number; touchedFabric: number; reachedObject: number; crossed: number; inside: number; passed: number }> = {};
+  const triangles = knotTriangles();
   for (const netSize of [0.085, 0.01]) {
     await setup(page, { tier: 'high', scene: 'knot', fabric: 'fishnet', netSize });
     await advance(page, 60);
     await play(page, 'pour', 8000);
     await advance(page, 480);
     const emitted = await page.evaluate(() => window.__proto!.emitted());
-    const { flags } = await particles(page);
-    runs[netSize] = { emitted, reachedObject: share(flags, REACHED_OBJECT, emitted), passed: share(flags, CROSSED, emitted) };
+    const { flags, alive } = await particles(page);
+    const reachedObject = share(flags, REACHED_OBJECT, emitted);
+    const crossed = share(flags, CROSSED, emitted);
+    // Independent of the solver's flags: living particles that are inside the fabric tube now.
+    const inside = countInside(await fabric(page), triangles, alive) / emitted;
+    runs[netSize] = {
+      emitted, touchedFabric: share(flags, TOUCHED_FABRIC, emitted), reachedObject, crossed, inside,
+      passed: Math.max(crossed, reachedObject, inside),
+    };
   }
   await record('g3', { adapter, ...runs });
   await noErrors();
+  for (const run of Object.values(runs)) {
+    expect(run.emitted).toBe(8000);
+    // A particle that falls straight through an opening is never pushed, so the open net is not at 1.
+    expect(run.touchedFabric).toBeGreaterThanOrEqual(0.8);
+  }
   expect(runs['0.085']!.reachedObject).toBeGreaterThanOrEqual(0.3);
   expect(runs['0.085']!.reachedObject).toBeLessThanOrEqual(0.9);
   expect(runs['0.01']!.passed).toBeLessThan(0.01);
@@ -155,22 +199,26 @@ test('G4 ink moves a stretched span and lets it return', async ({ page }) => {
   await setup(page, { tier: 'high', scene: 'patch', fabric: 'latex', netSize: 0.085 });
   await advance(page, 120);
   const rest = await fabric(page);
-  const count = 5000;
-  await page.evaluate((block) => window.__proto!.spawn(block), { min: [-0.12, 0.012, -0.12], columns: [20, 20], count } satisfies Block);
+  const dropped = 5000;
+  await page.evaluate((block) => window.__proto!.spawn(block), { min: [-0.12, 0.012, -0.12], columns: [20, 20], count: dropped } satisfies Block);
   await advance(page, 240);
   const loaded = await fabric(page);
   let sag = 0;
   for (let i = 0; i < rest.length; i += 4) sag = Math.max(sag, rest[i + 1]! - loaded[i + 1]!);
-  const { alive } = await particles(page);
+  const { alive, flags } = await particles(page);
   let resting = 0;
   for (let i = 0; i < alive.length; i += 4) {
     if (Math.abs(alive[i]!) <= 0.3 && Math.abs(alive[i + 2]!) <= 0.3 && alive[i + 1]! > -0.25) resting++;
   }
   await page.evaluate(() => window.__proto!.resetFluid());
   await advance(page, 240);
-  const result = { adapter, particles: count, restingOnSpan: resting, sag, residual: farthest(rest, await fabric(page)) };
+  const result = {
+    adapter, particles: dropped, restingOnSpan: resting, touchedFabric: share(flags, TOUCHED_FABRIC, dropped),
+    sag, residual: farthest(rest, await fabric(page)),
+  };
   await record('g4', result);
   await noErrors();
+  expect(resting).toBeGreaterThanOrEqual(0.9 * dropped);
   expect(result.sag).toBeGreaterThanOrEqual(0.02);
   expect(result.sag).toBeLessThanOrEqual(0.2);
   expect(result.residual).toBeLessThanOrEqual(0.005);
@@ -181,21 +229,33 @@ for (const kind of ['fishnet', 'latex'] as const) {
     const { adapter, noErrors } = await open(page);
     await setup(page, { tier: 'high', scene: 'knot', fabric: kind, netSize: 0.085 });
     await advance(page, 60);
+    const rest = await fabric(page);
     await play(page, 'g7');
     let outside = 0;
     let notFinite = 0;
     let fabricFarthest = 0;
     let mostAlive = 0;
     const compression: number[] = [];
+    const onFabric: number[] = [];
+    let flags: number[] = [];
+    let mostPulled = 0;
+    let worstCapShare = 0;
     for (let second = 0; second < 60; second++) {
       await advance(page, 60);
-      const { alive } = await particles(page);
+      const state = await particles(page);
+      const { alive } = state;
+      flags = state.flags;
+      onFabric.push(count(flags, ALIVE | NEAR_FABRIC));
+      const cap = await neighbourUse(page);
+      if (cap.live > 0) worstCapShare = Math.max(worstCapShare, cap.full / cap.live);
       for (let i = 0; i < alive.length; i += 4) {
         const [x, y, z] = [alive[i]!, alive[i + 1]!, alive[i + 2]!];
         if (![x, y, z].every(Number.isFinite)) notFinite++;
         else if (Math.abs(x) > SCENE_BOUNDS.side || Math.abs(z) > SCENE_BOUNDS.side || y < SCENE_BOUNDS.bottom || y > SCENE_BOUNDS.top) outside++;
       }
-      for (const value of await fabric(page)) {
+      const now = await fabric(page);
+      mostPulled = Math.max(mostPulled, farthest(rest, now));
+      for (const value of now) {
         if (!Number.isFinite(value)) notFinite++;
         else fabricFarthest = Math.max(fabricFarthest, Math.abs(value));
       }
@@ -208,9 +268,16 @@ for (const kind of ['fishnet', 'latex'] as const) {
       adapter, seconds: compression.length, emitted, mostAlive, guards, notFinite, outside, fabricFarthest,
       meanCompression: compression.reduce((a, b) => a + b, 0) / compression.length,
       worstCompression: Math.max(...compression),
+      // Slots are a ring, but this run does not fill it, so the latched bit counts every particle.
+      touchedFabric: share(flags, TOUCHED_FABRIC, emitted), fewestOnFabric: Math.min(...onFabric), mostPulled, worstCapShare,
     };
     await record(`g7_${kind}`, result);
     await noErrors();
+    expect(emitted).toBeGreaterThanOrEqual(59_000);
+    expect(emitted).toBeLessThanOrEqual(TIERS.high.maxParticles);
+    expect(result.touchedFabric).toBeGreaterThanOrEqual(0.8);
+    expect(result.fewestOnFabric, 'particles on the fabric in every sampled second').toBeGreaterThan(100);
+    expect(mostPulled, 'the drags move the fabric').toBeGreaterThanOrEqual(0.2);
     expect(guards).toEqual({ particles: 0, vertices: 0 });
     expect(notFinite).toBe(0);
     expect(outside).toBe(0);

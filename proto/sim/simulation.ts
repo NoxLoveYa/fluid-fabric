@@ -7,7 +7,9 @@ import { patchGrid, tubeGrid, type FabricGrid } from '../geometry/fabricGrid';
 import { bakeKnotSdf, type Vec3 } from '../geometry/knot';
 import { fishnetTile } from '../geometry/weave';
 import { commandsAt, type Pour, type ScriptName } from '../script';
-import { createBuffers, createSdfTexture, createTileTexture, STEP_BYTES, type SimBuffers } from './buffers';
+import {
+  createBuffers, createSdfTexture, createTileTexture, NEIGHBOUR_STRIDE, PARTICLE_CELLS, STEP_BYTES, type SimBuffers,
+} from './buffers';
 import { createPasses } from './passes';
 import { simParams, type SimParams } from './params';
 
@@ -18,6 +20,7 @@ const DISC_REACH = 2.4;
 export const ALIVE = 64;
 export const REACHED_OBJECT = 128;
 export const CROSSED = 256;
+export const TOUCHED_FABRIC = 1024;
 
 export interface ParticleState {
   /** vec4: position. The fourth value holds flag bits, so read those from `flags`. */
@@ -198,6 +201,17 @@ export class Simulation {
       flags,
       velocity: new Float32Array(velocity).subarray(0, this.slots * 4),
     };
+  }
+
+  /** Particles of the last substep, and how many of them filled their neighbour list. */
+  async readNeighbourUse(): Promise<{ live: number; full: number }> {
+    const ends = new Uint32Array(await readBuffer(this.device, this.buffers.particleCells));
+    const live = this.slots === 0 ? 0 : ends[PARTICLE_CELLS - 1]!;
+    if (live === 0) return { live, full: 0 };
+    const lists = new Uint32Array(await readBuffer(this.device, this.buffers.neighbours, live * NEIGHBOUR_STRIDE * 4));
+    let full = 0;
+    for (let i = 0; i < live; i++) if (lists[i * NEIGHBOUR_STRIDE] === NEIGHBOUR_STRIDE - 1) full++;
+    return { live, full };
   }
 
   async readFabric(): Promise<Float32Array> {
