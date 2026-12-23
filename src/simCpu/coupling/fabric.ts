@@ -42,6 +42,25 @@ const THROUGH_DEPTH = 3;
 /** A particle that hits the fabric faster than this may splash. */
 const SPLASH_SPEED = 1.6;
 
+/** Of the last `movement`. */
+const moved = new Float64Array(3);
+
+/** The velocity of the fabric at the contact of particle `i`, into `moved`. */
+function movement(
+  { position: p, previous: q }: Pick<FabricSolver, 'position' | 'previous'>, corner: ArrayLike<number>,
+  weight: ArrayLike<number>, inner: number, i: number,
+): void {
+  const rate = 1 / inner;
+  moved.fill(0);
+  for (let k = i * 3; k < i * 3 + 3; k++) {
+    const c = corner[k]! * 4;
+    const w = weight[k]! * rate;
+    moved[0] = moved[0]! + (p[c]! - q[c]!) * w;
+    moved[1] = moved[1]! + (p[c + 1]! - q[c + 1]!) * w;
+    moved[2] = moved[2]! + (p[c + 2]! - q[c + 2]!) * w;
+  }
+}
+
 export class FabricContact implements FluidContact, Contacts {
   private readonly nearest: NearestFabric;
   private readonly openings = new Openings();
@@ -72,8 +91,6 @@ export class FabricContact implements FluidContact, Contacts {
   private type: Settings['fabric.type'] = 'nylon';
   private readonly reach: number;
   private substeps = 0;
-  /** Of the last `movement`. */
-  private readonly moved = new Float64Array(3);
 
   constructor(
     private readonly fabric: FabricSolver, private readonly grid: FabricGrid, private readonly tier: TierSpec,
@@ -274,8 +291,8 @@ export class FabricContact implements FluidContact, Contacts {
     const kind = bits[i]! & FLUID_MASK;
     const share = this.numbers[HOLDS + kind * 4]!;
     if (!(share > 0)) return;
-    this.movement(i);
-    const sx = this.moved[0]!, sy = this.moved[1]!, sz = this.moved[2]!;
+    movement(this.fabric, this.corner, this.weight, this.inner, i);
+    const sx = moved[0]!, sy = moved[1]!, sz = moved[2]!;
     const shear = this.numbers[FLUIDS + kind * PER_FLUID + SHEAR_OFF]!;
     const taken = share * (1 - smoothstep(shear, shear + 1, Math.sqrt(sx * sx + sy * sy + sz * sz)));
     const i3 = i * 3;
@@ -288,33 +305,20 @@ export class FabricContact implements FluidContact, Contacts {
     x[i3 + 2] = x[i3 + 2]! - (rz - nz * out) * taken;
   }
 
-  /** The velocity of the fabric at the contact of a particle, into `moved`. */
-  private movement(i: number): void {
-    const { corner, weight, moved } = this;
-    const { position: p, previous: q } = this.fabric;
-    const rate = 1 / this.inner;
-    moved.fill(0);
-    for (let k = i * 3; k < i * 3 + 3; k++) {
-      const c = corner[k]! * 4;
-      const w = weight[k]! * rate;
-      moved[0] = moved[0]! + (p[c]! - q[c]!) * w;
-      moved[1] = moved[1]! + (p[c + 1]! - q[c + 1]!) * w;
-      moved[2] = moved[2]! + (p[c + 2]! - q[c + 2]!) * w;
-    }
-  }
 
   /** Friction and adhesion against the moving fabric, on the velocity that the object has already had its part of. */
   velocity(particles: Particles, _fluids: readonly FluidNumbers[], dt: number): void {
-    const { numbers, cell, corner, weight, surface, moved } = this;
+    const { numbers, cell, corner, weight, surface } = this;
     const { bits, share, slot, v, velocity, live } = particles;
-    const { push } = this.fabric;
+    const { fabric, inner } = this;
+    const { push } = fabric;
     for (let i = 0; i < live; i++) {
       const at = cell[i]!;
       const flags = bits[i]!;
       if (at < 0 || !(flags & NEAR_FABRIC) || flags & SPLATTER) continue;
       const first = i * 3;
       const s = (flags & SIDE_MASK) >> SIDE_SHIFT === 1 ? 1 : -1;
-      this.movement(i);
+      movement(fabric, corner, weight, inner, i);
       const sx = moved[0]!, sy = moved[1]!, sz = moved[2]!;
       const fluid = FLUIDS + (flags & FLUID_MASK) * PER_FLUID;
       const nx = surface[i * 6 + 3]!, ny = surface[i * 6 + 4]!, nz = surface[i * 6 + 5]!;
