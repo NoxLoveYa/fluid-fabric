@@ -23,12 +23,14 @@ export interface ObjectLayer {
   dispose(): void;
 }
 
-/** What the object leaves of the environment light, at any place near it. Fabric and fluid can use it as well. */
+/** What the object leaves of the environment light, at any place near it, and how near that is. Fabric and fluid use it as well. */
 export interface Openness {
   /** Share of the soft light that reaches a surface. */
   diffuse(position: Node<'vec3'>, normal: Node<'vec3'>): Node<'float'>;
   /** Share of the light that comes from one direction, which is what a glossy surface mirrors. */
   toward(position: Node<'vec3'>, normal: Node<'vec3'>, direction: Node<'vec3'>): Node<'float'>;
+  /** Distance to the surface of the object, up to `FARTHEST`. */
+  distance(position: Node<'vec3'>): Node<'float'>;
   bind(occlusion: Occlusion): void;
   dispose(): void;
 }
@@ -38,6 +40,7 @@ export function createOpenness(): Openness {
   // Without this, three.js binds a flat texture in its place, which WebGPU refuses.
   empty.needsUpdate = true;
   const volume = texture3D(empty);
+  const away = texture3D(empty);
   // Half a voxel outward, away from the inside of the object, where the volume knows nothing.
   const hidden = (position: Node<'vec3'>, normal: Node<'vec3'>) =>
     volume.sample(position.add(normal.mul(0.04)).div(2 * VOLUME_EXTENT).add(0.5));
@@ -50,7 +53,11 @@ export function createOpenness(): Openness {
       const at = hidden(position, normal);
       return smoothstep(0.85, 0.35, at.x.add(dot(at.yzw, direction).mul(3)));
     },
-    bind: ({ volume: next }) => void (volume.value = next),
+    distance: (position) => away.sample(position.div(2 * VOLUME_EXTENT).add(0.5)).level(float(0)).r,
+    bind(baked) {
+      volume.value = baked.volume;
+      away.value = baked.distance;
+    },
     dispose: () => empty.dispose(),
   };
 }

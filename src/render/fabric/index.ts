@@ -47,7 +47,7 @@ export function createFabricLayer(openness: Openness): FabricLayer {
     const materials: Record<keyof typeof parts, Material> = {
       back: clothMaterial(look, type, maps, openness, false),
       front: clothMaterial(look, type, maps, openness, true),
-      contact: contactMaterial(look, type, bound.fabric),
+      contact: contactMaterial(look, type, bound.fabric, openness),
       loose: threadMaterial(look, type, openness),
     };
     for (const name of Object.keys(parts) as (keyof typeof parts)[]) {

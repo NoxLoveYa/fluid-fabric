@@ -1,7 +1,7 @@
 // How much of the surroundings the object hides, baked once per object: a volume for everything near it, and a map for
 // the floor. The environment light has no shadow of its own, so without this the object would look unlit by its own shape.
 
-import { ClampToEdgeWrapping, Data3DTexture, DataTexture, DataUtils, HalfFloatType, LinearFilter, RedFormat, RGBAFormat } from 'three/webgpu';
+import { ClampToEdgeWrapping, Data3DTexture, DataTexture, DataUtils, HalfFloatType, LinearFilter, RedFormat, RGBAFormat, type PixelFormat } from 'three/webgpu';
 import type { ObjectMeshData } from '../../contracts/geometry';
 
 /** The volume covers the cube from -VOLUME_EXTENT to +VOLUME_EXTENT, the floor map the square of FLOOR_EXTENT. */
@@ -9,6 +9,10 @@ export const VOLUME_EXTENT = 1.15;
 export const FLOOR_EXTENT = 1.9;
 const VOLUME_SIZE = 24;
 const FLOOR_SIZE = 76;
+/** The volume of distances is finer, because the fabric rests only about a centimetre above the object. */
+const DISTANCE_SIZE = 64;
+/** Distances are known up to here. */
+export const FARTHEST = 0.12;
 /** Triangles are merged into patches of about this size, and those into clusters that stand in for them from afar. */
 const PATCH_SIZE = 0.05;
 const CLUSTER_SIZE = 0.3;
@@ -124,7 +128,40 @@ export function lossFor(hidden: Float32Array, nx: number, ny: number, nz: number
   return Math.min(1, Math.max(0, hidden[0]! + 2 * (hidden[1]! * nx + hidden[2]! * ny + hidden[3]! * nz)));
 }
 
+/**
+ * Distance to the surface of the object in the cube of VOLUME_EXTENT, below zero inside, for `size` voxels to each side.
+ * Every vertex tells the voxels around it, which is exact enough where the surface is made of small triangles.
+ */
+export function distancesTo({ positions, normals }: ObjectMeshData, size: number): Float32Array {
+  const result = new Float32Array(size ** 3).fill(FARTHEST);
+  const nearest = new Float32Array(size ** 3).fill(FARTHEST ** 2);
+  const voxel = (2 * VOLUME_EXTENT) / size;
+  const first = (value: number) => Math.max(0, Math.ceil((value - FARTHEST + VOLUME_EXTENT) / voxel - 0.5));
+  const last = (value: number) => Math.min(size - 1, Math.floor((value + FARTHEST + VOLUME_EXTENT) / voxel - 0.5));
+  const centre = (index: number) => (index + 0.5) * voxel - VOLUME_EXTENT;
+  for (let i = 0; i < positions.length; i += 3) {
+    const [px, py, pz] = [positions[i]!, positions[i + 1]!, positions[i + 2]!];
+    for (let z = first(pz); z <= last(pz); z++) {
+      const dz = centre(z) - pz;
+      for (let y = first(py); y <= last(py); y++) {
+        const dy = centre(y) - py;
+        for (let x = first(px); x <= last(px); x++) {
+          const dx = centre(x) - px;
+          const square = dx * dx + dy * dy + dz * dz;
+          const at = (z * size + y) * size + x;
+          if (square >= nearest[at]!) continue;
+          nearest[at] = square;
+          result[at] = dx * normals[i]! + dy * normals[i + 1]! + dz * normals[i + 2]!;
+        }
+      }
+    }
+  }
+  return result;
+}
+
 export interface Occlusion {
+  /** R16F volume of `distancesTo`. */
+  readonly distance: Data3DTexture;
   /** RGBA16F volume with the four numbers of `hiddenAt`. */
   readonly volume: Data3DTexture;
   /** R16F, x to the right and z down. The loss of an upward surface on the floor. */
@@ -162,12 +199,13 @@ export function bakeOcclusion(object: ObjectMeshData): Occlusion {
       }
     }
   }
-  const volume = new Data3DTexture(voxels, n, n, n);
-  volume.format = RGBAFormat;
-  volume.type = HalfFloatType;
-  volume.wrapR = ClampToEdgeWrapping;
-  volume.minFilter = volume.magFilter = LinearFilter;
-  volume.needsUpdate = true;
+  const volumeOf = (values: Uint16Array<ArrayBuffer>, size: number, format: PixelFormat) => {
+    const made = new Data3DTexture(values, size, size, size);
+    Object.assign(made, { format, type: HalfFloatType, wrapR: ClampToEdgeWrapping, minFilter: LinearFilter, magFilter: LinearFilter, needsUpdate: true });
+    return made;
+  };
+  const volume = volumeOf(voxels, n, RGBAFormat);
+  const distance = volumeOf(Uint16Array.from(distancesTo(object, DISTANCE_SIZE), DataUtils.toHalfFloat), DISTANCE_SIZE, RedFormat);
 
   const texels = new Uint16Array(FLOOR_SIZE ** 2);
   for (let j = 0, at = 0; j < FLOOR_SIZE; j++) {
@@ -181,8 +219,9 @@ export function bakeOcclusion(object: ObjectMeshData): Occlusion {
   floor.needsUpdate = true;
 
   return {
-    volume, floor, floorY, bounds: { bottom, top },
+    volume, distance, floor, floorY, bounds: { bottom, top },
     dispose() {
+      distance.dispose();
       volume.dispose();
       floor.dispose();
     },
