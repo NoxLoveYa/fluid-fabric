@@ -113,7 +113,8 @@ export async function brightnessOfPatch(renderer: WebGPURenderer, tile: contract
   return mean(pixels, 1, (Math.floor(cells * 0.2) / cells) * scaleAt(distance));
 }
 
-export async function alphaOfPatch(renderer: WebGPURenderer, tile: contract.WeaveTile, strain: number, distance = 1.6): Promise<number> {
+export async function alphaOfPatch(renderer: WebGPURenderer, tile: contract.WeaveTile, strain: number): Promise<number> {
+  const distance = 1.6;
   const patch = createPatch(tile, strain, false);
   patch.camera.position.z = distance;
   const pixels = await patch.pixels(renderer);

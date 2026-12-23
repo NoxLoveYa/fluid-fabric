@@ -106,11 +106,6 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
           const { brightness } = window.fabricChecks!;
           return [await brightness(t, 1.4), await brightness(t, 5), await brightness(t, 24)];
         }, type) as [number, number, number];
-        const cover = await page.evaluate(async (t) => {
-          const { alpha } = window.fabricChecks!;
-          return [await alpha(t, 1, 1.4), await alpha(t, 1, 5), await alpha(t, 1, 24)];
-        }, type);
-        console.log('opacity ' + type + ' ' + cover.map((c) => c.toFixed(4)).join(' '));
         const flicker = await page.evaluate((t) => window.fabricChecks!.flicker(t, 5), type);
         console.log(`${backend} ${type}: brightness ${[near, middle, far].map((b) => b.toFixed(4)).join(' ')}, flicker ${(flicker * 100).toFixed(2)}%`);
         if (type === 'fishnet') {
@@ -175,6 +170,16 @@ test.describe('shots', () => {
     });
   }
 
+  test('fabric-decal', async ({ page }) => {
+    const { noErrors } = await open(page, 'webgpu');
+    await setType(page, 'knit');
+    await page.evaluate(() => window.fabricChecks!.setDecal());
+    await patch(page, { 'fabric.color': '#e8dfd0', 'decal.fabric.pattern': 'image', 'decal.fabric.opacity': 1 });
+    await look(page, ...CLOSE);
+    await shoot(page, 'fabric-decal');
+    await noErrors();
+  });
+
   test('tent-sheer', async ({ page }) => {
     const { noErrors } = await open(page, 'webgpu');
     await setType(page, 'nylon');
@@ -197,7 +202,9 @@ test.describe('shots', () => {
     const { noErrors } = await open(page, 'webgpu');
     await setType(page, 'knit');
     await patch(page, { 'fabric.color': '#d9cdbb', 'pour.fluid': 'ink' });
-    await drag(page, 'pour', [[0.4, 0.14], [0.52, 0.14]], 60);
+    await drag(page, 'pour', [[0.41, 0.1], [0.43, 0.09]], 24);
+    await drag(page, 'pour', [[0.46, 0.08], [0.465, 0.08]], 8);
+    await drag(page, 'pour', [[0.5, 0.1], [0.505, 0.1]], 3);
     await advance(page, 400);
     await look(page, [-0.05, 1.05, 1.5], [-0.12, 0.6, 0]);
     await shoot(page, 'stained');
@@ -206,10 +213,12 @@ test.describe('shots', () => {
 
   test('wet-gloss', async ({ page }) => {
     const { noErrors } = await open(page, 'webgpu');
-    await patch(page, { 'pour.fluid': 'water' });
-    await drag(page, 'pour', [[0.4, 0.14], [0.52, 0.14]], 60);
-    await look(page, [-0.05, 1.05, 1.5], [-0.12, 0.6, 0]);
-    await advance(page, 60);
+    await setType(page, 'knit');
+    await patch(page, { 'fabric.color': '#3f7f86', 'pour.fluid': 'water' });
+    await drag(page, 'pour', [[0.4, 0.1], [0.44, 0.09]], 40);
+    await drag(page, 'pour', [[0.62, 0.33], [0.66, 0.35]], 30);
+    await look(page, [0.25, 0.8, 1.7], [0.1, 0.35, 0]);
+    await advance(page, 40);
     await shoot(page, 'wet-gloss');
     await noErrors();
   });
@@ -223,11 +232,29 @@ test.describe('shots', () => {
   });
 });
 
+test.describe('time', () => {
+  test.use({ viewport: { width: 2560, height: 1440 } });
+  test('gpu time', async ({ page }) => {
+    test.setTimeout(120_000);
+    const { noErrors } = await open(page, 'webgpu');
+    for (const type of FABRIC_TYPES) {
+      await setType(page, type);
+      const { all, rest } = await page.evaluate(() => window.fabricChecks!.gpuTime());
+      console.log(`${type}: fabric ${(all - rest).toFixed(3)} ms, frame ${all.toFixed(3)} ms of GPU time at 2560x1440`);
+      expect(all).toBeGreaterThan(0);
+    }
+    await noErrors();
+  });
+});
+
 test.describe('hero', () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
   test('hero', async ({ page }) => {
     const { noErrors } = await open(page, 'webgpu');
-    await drag(page, 'pour', [[0.4, 0.13], [0.52, 0.13]], 50);
+    // Three pours of different length, so that the stain has the outline of a spill.
+    await drag(page, 'pour', [[0.415, 0.1], [0.43, 0.09]], 30);
+    await drag(page, 'pour', [[0.455, 0.08], [0.46, 0.08]], 12);
+    await drag(page, 'pour', [[0.5, 0.09], [0.505, 0.1]], 5);
     await advance(page, 240);
     await drag(page, 'grab', [[0.755, 0.5], [0.86, 0.33]], 40, true);
     const png = await shoot(page, 'hero');

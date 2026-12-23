@@ -1,5 +1,6 @@
 // A page with the real stage and the stub simulation, and a flat piece of fabric that can be measured on its own.
 
+import type { Material, Mesh } from 'three/webgpu';
 import { createGpuContext } from '../../../src/app/gpuContext';
 import { gravityOf, PointerQueue } from '../../../src/app/frameInput';
 import { loadObject, loadWeaveTile } from '../../../src/app/loadObject';
@@ -27,9 +28,11 @@ export interface FabricChecks {
   /** Largest change of a block of 16 x 16 pixels between two frames of a slow turn. */
   flicker(type: FabricType, distance: number): Promise<number>;
   /** Mean opacity of a flat piece that is stretched evenly. */
-  alpha(type: FabricType, strain: number, distance?: number): Promise<number>;
+  alpha(type: FabricType, strain: number): Promise<number>;
   /** Share of the canvas pixels that let the page behind show through. */
   translucentPixels(): Promise<number>;
+  /** GPU time of a frame with and without the fabric and its fine shadow, in milliseconds. */
+  gpuTime(): Promise<{ readonly all: number; readonly rest: number }>;
   counts(): { readonly textures: number; readonly geometries: number };
 }
 declare global {
@@ -95,7 +98,7 @@ window.fabricChecks = {
   compareWeave: async (type) => compareWeave(context.renderer, await loadWeaveTile(type)),
   brightness: async (type, distance) => brightnessOfPatch(context.renderer, await loadWeaveTile(type), distance),
   flicker: async (type, distance) => flickerOfPatch(context.renderer, await loadWeaveTile(type), distance),
-  alpha: async (type, strain, distance) => alphaOfPatch(context.renderer, await loadWeaveTile(type), strain, distance),
+  alpha: async (type, strain) => alphaOfPatch(context.renderer, await loadWeaveTile(type), strain),
   async translucentPixels() {
     const bitmap = await createImageBitmap(await (await fetch(await window.__fluidFabric!.capture())).blob());
     const pen = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
@@ -104,6 +107,28 @@ window.fabricChecks = {
     let count = 0;
     for (let i = 3; i < data.length; i += 4) if (data[i]! < 255) count++;
     return count / (data.length / 4);
+  },
+  async gpuTime() {
+    const hook = window.__fluidFabric!;
+    const render = context.renderer.render.bind(context.renderer);
+    let shown = true;
+    context.renderer.render = (scene, camera) => {
+      scene.traverse((part) => {
+        const { name } = ((part as Mesh).material as Material | undefined) ?? { name: '' };
+        if (name.startsWith('fabric-') && !(name.endsWith('contact') && settings['fabric.type'] === 'latex')) part.visible = shown;
+      });
+      return render(scene, camera);
+    };
+    // Taken in turns, so that a change of the GPU clock hits both.
+    const samples: Record<'all' | 'rest', number[]> = { all: [], rest: [] };
+    for (let round = 0; round < 6; round++) {
+      shown = round % 2 === 0;
+      await hook.advance(70);
+      samples[shown ? 'all' : 'rest'].push((await hook.renderGpuMs()) ?? 0);
+    }
+    context.renderer.render = render;
+    const middle = (values: number[]) => values.sort((a, b) => a - b)[1]!;
+    return { all: middle(samples.all), rest: middle(samples.rest) };
   },
   counts() {
     const { textures, geometries } = context.renderer.info.memory;

@@ -18,7 +18,7 @@ const GAP = 0.012;
 /** How far a torn edge bends away from the object. */
 const CURL = 0.028;
 /** How far a loose thread swings to its sides. */
-const WAVE = 0.0055;
+const WAVE = 0.0075;
 /** Cloth that is stretched to this many times its area counts as lifted from the object: from, to. */
 const LIFTED = [1.5, 2.4] as const;
 
@@ -102,7 +102,7 @@ export function threadMaterial(look: FabricLook, type: FabricType, openness: Ope
   const b = attribute('endB', 'vec4');
   // Yarn that comes out of a weave stays wavy. Both ends of a piece move by their place, so that the pieces stay joined.
   const wavy = (point: Node<'vec3'>) => {
-    const phase = point.y.mul(42).add(point.x.add(point.z).mul(22));
+    const phase = point.y.mul(64).add(point.x.add(point.z).mul(40));
     return point.add(vec3(sin(phase), sin(phase.mul(0.7)).mul(0.4), cos(phase)).mul(WAVE));
   };
   const [from, to] = [wavy(a.xyz).toVar(), wavy(b.xyz).toVar()];

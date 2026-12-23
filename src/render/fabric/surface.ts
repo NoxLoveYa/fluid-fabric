@@ -96,7 +96,7 @@ function absorption(look: FabricLook, color: Vec3): Float {
     sum = sum.add(weight.mul(fluid.w));
     weights = weights.add(weight);
   }
-  return sum.div(weights).add(0.02);
+  return sum.div(weights).sub(0.02).max(0);
 }
 
 export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMaps, front: boolean) {
@@ -243,12 +243,16 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   const amount = stain.a.clamp(0, 1);
   const pigment = stain.rgb.div(max(stain.a, 0.004));
   // The noise bites more where there is little pigment.
-  const taken = smoothstep(0.02, 0.8, amount.add(speckle.add(streaks).sub(0.5).mul(amount.oneMinus()).mul(amount).mul(1.7))).toVar();
+  const taken = smoothstep(0.02, 0.8, amount.add(speckle.add(streaks).sub(0.5).mul(amount.oneMinus()).mul(amount).mul(1.7)))
+    // Clear water leaves no colour behind, it only darkens.
+    .mul(absorption(look, pigment).mul(5).clamp(0.04, 1)).toVar();
   // Drying pushes pigment to the rim and leaves the middle a little uneven.
   const rim = smoothstep(0.15, 0.4, amount).mul(smoothstep(0.75, 0.4, amount));
   const density = blotch.add(speckle).mul(0.35).sub(rim.mul(0.35)).add(0.95);
   const moist = water.r.clamp(0, 1).toVar();
-  const fibre = mix(dye, pigment.mul(density).mul(mix(vec3(0.9), dye.add(0.35).min(1), 0.35)), taken).mul(shade).mul(moist.mul(-0.42).add(1));
+  const fibre = mix(dye, pigment.mul(density).mul(mix(vec3(0.9), dye.add(0.35).min(1), 0.35)), taken).mul(shade)
+    // Water between the fibres lets light sink in, which deepens the colour as well.
+    .mul(mix(vec3(1), dye.mul(0.7).add(0.3), moist));
 
   // Film hangs in small openings and leaves large ones free.
   const clearance = openingClearance(cell.r, cell.a, type, look.netSize, contractWidth, strainU, strainV);
@@ -266,9 +270,10 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   const gloss = water.g.clamp(0, 1);
   return {
     color, cover, facing, wet,
-    normal: normalize(mix(normal, facing, wet.mul(0.8))),
+    // The film is flat between the threads and swells a little over them.
+    normal: normalize(mix(normal, facing, wet.mul(weave.cover.mul(-0.4).add(1)))),
     roughness: mix(roughness, mix(0.3, 0.09, gloss), wetness),
-    specular: mix(textile.specular, 1, wetness),
+    specular: mix(textile.specular, max(filmShare, textile.specular * 0.8), wetness),
     fuzz: look.sheen.mul(textile.fuzz[0]).mul(wetness.oneMinus()),
     fuzzRoughness: float(textile.fuzz[1]),
     occlusion: shade,
