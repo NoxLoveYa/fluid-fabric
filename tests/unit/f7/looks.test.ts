@@ -46,6 +46,6 @@ test('the ink of a random look stands out from what it is poured on, and water i
     const closed = look['fabric.type'] === 'knit' || look['fabric.type'] === 'latex';
     const ground = closed ? look['fabric.color']! : look['object.color']!;
     for (const other of [look['fabric.color']!, ground]) expect(difference(look['fluid.ink.color']!, other), `seed ${seed}`).toBeGreaterThan(MIN_DIFFERENCE - 0.01);
-    expect(luminance(look['fluid.water.color']!) < 0.75, `seed ${seed}`).toBe(luminance(ground) > 0.3);
+    expect(luminance(look['fluid.water.color']!) < 0.75, `seed ${seed}`).toBe(look['fabric.type'] === 'lace' || luminance(ground) > 0.3);
   }
 });

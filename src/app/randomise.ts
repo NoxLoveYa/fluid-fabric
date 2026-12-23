@@ -172,13 +172,13 @@ export const MIN_DIFFERENCE = 0.24;
 const offSkin = (hue: number) => (hue % 360 < 5 || hue % 360 > 90 ? hue : hue % 360 < 50 ? 350 : 98);
 /**
  * Glue is milky and water nearly clear, whatever their hue is. Warm water looks dirty, so it stays between aqua and blue.
- * On something light only its colour shows, so there it is deeper. On dark cloth a colour would turn grey.
+ * On something light or on lace only its colour shows, so there it is deeper. On dark cloth a colour would turn grey.
  */
-const FLUID_COLOURS: Readonly<Record<FluidId, (pigment: Pigment, ground: HexColor) => HexColor>> = {
+const FLUID_COLOURS: Readonly<Record<FluidId, (pigment: Pigment, deep: boolean) => HexColor>> = {
   ink: ({ hue, light, chroma }) => oklch(light, chroma, hue),
-  water: ({ hue }, ground) => {
+  water: ({ hue }, deep) => {
     const cool = hue > 180 && hue < 270 ? hue : 220;
-    return luminance(ground) > 0.3 ? oklch(0.84, 0.085, cool) : oklch(0.95, 0.025, cool);
+    return deep ? oklch(0.82, 0.1, cool) : oklch(0.95, 0.025, cool);
   },
   glue: ({ hue, chroma }) => oklch(0.88, chroma * 0.45, hue),
   jelly: ({ hue, light, chroma }) => oklch(light + 0.08, chroma, hue),
@@ -225,8 +225,10 @@ export function createRandomiser(random: Random): () => SettingsPatch {
     const wall = hue;
     /** What the fluid lies on: closed fabric hides the object. */
     const ground = type === 'knit' || type === 'latex' ? fabric : body;
-    const free = PIGMENTS.filter((one) => distance(one.hue, wall) >= ACCENT_DISTANCE);
-    const stands = (one: Pigment) => Math.min(...[fabric, ground].map((other) => difference(FLUID_COLOURS.ink(one, ground), other)));
+    const deep = type === 'lace' || luminance(ground) > 0.3;
+    // Neon light turns everything pale to violet.
+    const free = PIGMENTS.filter((one) => distance(one.hue, wall) >= ACCENT_DISTANCE && !(environment === 'neon' && one.hue === 296));
+    const stands = (one: Pigment) => Math.min(...[fabric, ground].map((other) => difference(FLUID_COLOURS.ink(one, deep), other)));
     const clear = free.filter((one) => stands(one) >= MIN_DIFFERENCE);
     const pigment = clear.length > 0 ? pick(clear) : [...PIGMENTS].sort((a, b) => stands(b) - stands(a))[0]!;
     const fluidHue = pigment.hue;
@@ -240,7 +242,7 @@ export function createRandomiser(random: Random): () => SettingsPatch {
         return Object.entries({
           viscosity: near(of.viscosity, 0.08), stickiness: near(of.stickiness, 0.12), stringiness: near(of.stringiness, 0.08),
           elasticity: near(of.elasticity, 0.05), surfaceTension: near(of.surfaceTension, 0.08), density: near(of.density, 0.05, 0.5, 2),
-          color: FLUID_COLOURS[id](pigment, ground), gloss: near(of.gloss, 0.05), transparency: near(of.transparency, 0.1),
+          color: FLUID_COLOURS[id](pigment, deep), gloss: near(of.gloss, 0.05), transparency: near(of.transparency, 0.1),
           stainStrength: near(of.stainStrength, 0.05), dryingSpeed: near(of.dryingSpeed, 0.05),
         }).map(([key, value]) => [`fluid.${id}.${key}`, value]);
       })),
