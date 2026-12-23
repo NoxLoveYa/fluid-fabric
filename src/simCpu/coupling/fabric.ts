@@ -37,6 +37,11 @@ const BREAK_DRAWS = 2;
 const THROUGH_DEPTH = 3;
 /** A particle that hits the fabric faster than this may splash. */
 const SPLASH_SPEED = 1.6;
+/**
+ * No harder pull towards the net than full stickiness gives. The GPU pulls a firm fluid harder still, but here, with
+ * one density iteration, that pull squeezes a lump far past its rest density.
+ */
+const PULL_MOST = 60;
 
 export class FabricContact implements FluidContact, Contacts {
   private readonly nearest: NearestFabric;
@@ -94,6 +99,7 @@ export class FabricContact implements FluidContact, Contacts {
     for (let fluid = FLUIDS; fluid < this.numbers.length; fluid += PER_FLUID) {
       this.numbers[fluid + FILM_SHARE] = 1 - (1 - this.numbers[fluid + FILM_SHARE]!) ** FILM_PUSHES;
       this.numbers[fluid + FILM_BREAK] = 1 - (1 - this.numbers[fluid + FILM_BREAK]!) ** BREAK_DRAWS;
+      this.numbers[fluid + ADHESION] = Math.min(this.numbers[fluid + ADHESION]!, PULL_MOST);
     }
     this.openings.plan(
       this.type, weaveCells(this.grid.uvWorldSize, netSize), netSize, settings['fabric.threadThickness'],
