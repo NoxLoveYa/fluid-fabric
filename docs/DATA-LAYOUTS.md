@@ -30,7 +30,7 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `maps.records`, `maps.deposits` | 32 bytes | N each | what each particle gives the maps in a tick (`maps/records.wgsl`) |
 | `objectFilm.voxels` | `atomic<u32>` | SDF resolution³ | film on the object: fluid (bits 0-1), amount in 1/1024 (from bit 2) |
 
-On High, the particle buffers take about 30 MB, more than half of it the neighbour lists, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB. Rules for all kernels:
+On High, the particle buffers take about 30 MB, more than half of it the neighbour lists, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB; the voxel buffer of the object film adds 8 MB and the two record buffers of the maps 4 MB. Rules for all kernels:
 
 - At most eight storage buffers per shader stage, which is the default device limit.
 - No `shader-f16` and no subgroups, so that there is one code path.
