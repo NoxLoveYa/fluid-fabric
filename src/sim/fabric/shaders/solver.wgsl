@@ -174,9 +174,13 @@ fn collide(@builtin(global_invocation_id) id: vec3u) {
     let way = home.xyz - out;
     lost = released > FREE_FROM && released < FREE_UNTIL && length(way) > LOST && dot(way, n) < -0.5 * length(way);
     if (!lost) {
-      position[v] = vec4f(out, x.w);
+      // Near the middle of a thin wall the interpolated field reads too far out, so one push can fall short.
+      var end = out;
+      let left = textureSampleLevel(sdfTexture, sdfSampler, (out - params.sdf.xyz) / params.sdf.w, 0.0);
+      if (left.w < params.motion.z) { end += left.xyz / max(length(left.xyz), 1e-6) * (params.motion.z - left.w); }
+      position[v] = vec4f(end, x.w);
       let old = previous[v];
-      let shift = out - old.xyz;
+      let shift = end - old.xyz;
       previous[v] = vec4f(old.xyz + (shift - n * dot(shift, n)) * 0.05, old.w);
     }
   }
