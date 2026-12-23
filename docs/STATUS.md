@@ -9,7 +9,8 @@ Updated 2026-12-23. Work is in progress.
 - P2: springs, four fluids and ropes. All seven gates pass, so the fluid method stays. Details are in `proto/RESULTS.md`. High takes 1.9 ms with ink and 2.5 ms with glue. Two High and two Medium ink runs shared the GPU with another process; one of them reached 4.23 ms, above the 4.0 ms limit.
 - C0: contracts, stub simulation and shell. `npm run dev`, then open `/?sim=stub`.
 - S1: five objects, GLB and OBJ upload, fabric grid, distance field in a worker and five weave tiles. Known: on an open uploaded shell, such as a bowl, the fabric has jagged steps at the rim and touches the shell.
-- S2: GPU base and the real fabric on every object. Without `sim=stub` the app now runs it on WebGPU, still without fluid. The fabric takes 0.14 ms per tick on High (limit 0.45). A pull makes a broad tent, and hooked fabric is home 2 s after a release. Open: in an open bowl the fabric still enters the thin wall during a drag, up to 0.021 on Medium (1 of 16 drags) and 0.036 on Low (all 16), limit 0.005.
+- S2: GPU base and the real fabric on every object. Without `sim=stub` the app runs it on WebGPU. The fabric takes 0.14 ms per tick on High (limit 0.45). A pull makes a broad tent, and hooked fabric is home 2 s after a release. Open: in an open bowl the fabric still enters the thin wall during a drag, up to 0.021 on Medium (1 of 16 drags) and 0.036 on Low (all 16), limit 0.005.
+- S3: the real fluid, all four kinds and mixed, against the object. It still falls through the fabric. The fluid takes 0.46 to 0.91 ms per tick on High (limit 1.1). Jelly is compressed by 4.6 to 4.8% (limit 5%), a thin margin. S3b improves the nozzle, the rope and the glue strings. `tests/e2e/app.spec.ts` pours in the whole app.
 - F1: stage, six environments, object material, decals and backgrounds. Shadow and object took 1.12 to 1.15 ms at 2560 x 1440 with the placeholder layers of that time, above the 1.0 ms budget. After F4 the two take about 0.46 ms on High.
 - F2: the look of five fabrics, with strain, torn edges, stains, film and decal. The whole frame takes 0.79 to 0.97 ms at 2560 x 1440 with the coarse mesh of the stub; measure again with the real fabric. F3 corrected the nylon and the knit.
 - F3: one smooth, glossy surface for all four fluids, sorted with the fabric at every pixel, on both backends. Its passes and the composite take 0.89 to 1.20 ms on High (limit 1.5); one run on a busy GPU took 1.60 ms. Tested with hand-made fluid, not yet with real particles.
@@ -21,8 +22,15 @@ Updated 2026-12-23. Work is in progress.
 
 | Part | Worktree | Branch |
 |---|---|---|
-| S3 | `C:\bs\bs-projects\wt\ff-sim` | `s3-fluid` |
+| S3b: visible rope, strings | `C:\bs\bs-projects\wt\ff-ui` | `s3b-rope` |
+| S4 | `C:\bs\bs-projects\wt\ff-sim` | `s4-coupling` |
 | F8 | `C:\bs\bs-projects\wt\ff-render` | `f8-toon` |
+
+For S5: splatter specks carry a mass of 0.2 and should turn wholly into stain.
+
+For S8: the fluid keeps its own copy of the object distance field (16.8 MB on High); `src/sim/fabric/fabric.ts` could hand out its texture.
+
+For the final audit: a setting that changes while a new simulation is being built reaches only the old one (`changeTier` in `src/main.ts`). Binding the stage twice to the same outputs destroys the buffers of the simulation.
 
 For S5: `moistureMap` is `rg16float`, which a compute shader cannot write without an optional feature. Use a render pass or another format.
 
