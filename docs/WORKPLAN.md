@@ -51,6 +51,13 @@ P1 -> P2 -> gate decision -> C0 -+-> S1 -> S2 -> S3 -> S4 -> S5 -> S6 -> S7 -> S
 
 **Run the independent checks at the same time.** Type check, unit tests, build and the end-to-end file of a part do not depend on each other, so they start together. Each end-to-end run builds into its own folder and starts its server on a free port. If a machine queue allows only one job per checkout, each run gets its own detached worktree of the same commit, which is removed afterwards. Only `perf` runs alone, because other GPU work changes its result.
 
+**Run the narrowest check that proves the change.**
+
+- A part runs its own spec file, and single older tests (`-g`) that its change can really break. It does not run groups of older files.
+- After a failure or a small change, only the affected test runs again.
+- The full end-to-end set runs once, on the merged code, when no agent builds or tests on the machine. Split it into parallel runs: `npm run e2e -- --shard=1/4 --output test-results-1`, and so on. Tests that fail there run again alone, and not the whole set.
+- Whoever coordinates the parts starts no builds or tests while a part is running.
+
 **Browser rules for `e2e` and `perf`:**
 
 - Use `channel: 'chromium'` in headless mode. Fail the test when `adapter.isFallback` is true, except in tests that set `backend=webgl2`.
