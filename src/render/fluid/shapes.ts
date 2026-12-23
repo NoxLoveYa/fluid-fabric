@@ -28,16 +28,19 @@ const UNDER = [0.2, 1.4] as const;
 
 /** A particle with less than this radius, over the spacing, is a speck. */
 const SPECK = [0.36, 0.5] as const;
-/** The same for a string. A thick one is the neck of a drop, and the blur joins it to the drop. */
-const NECK = [0.7, 1.3] as const;
+/**
+ * The same for a string. A thick one is the neck of a drop, and the blur joins it to the drop. This lies where the widest blur
+ * leaves the outline in its place: a thinner string would shrink under it, and jump back where it gets its exact form.
+ */
+const NECK = [1.6, 2.8] as const;
 
 /**
  * What the raw picture holds next to the distance: 1 plus the index of the fluid, and a fraction that tells what the blur
  * may do. A particle of a body has 0.5 and a speck 0, which keeps its exact form. A thin string has 0.75: it keeps its form
  * as well, and the blur sees it too, which rounds the place where it leaves a drop. A thick string has 0.5, like a body.
  */
-const tagOf = (shape: Shape, look: FluidLook, radius = shape.radius) =>
-  shape.fluid.add(1).add(shape.share === SHARE.string ? smoothstep(...NECK, radius.div(look.spacing)).oneMinus().mul(0.25).add(0.5) : smoothstep(...SPECK, radius.div(look.spacing)).mul(0.5));
+const tagOf = (shape: Shape, look: FluidLook, radius = shape.radius, cover: Float = float(1)) =>
+  shape.fluid.add(1).add(shape.share === SHARE.string ? smoothstep(...NECK, radius.div(look.spacing)).oneMinus().mul(cover).mul(0.25).add(0.5) : smoothstep(...SPECK, radius.div(look.spacing)).mul(0.5));
 export const fluidOf = (tag: Float) => int(tag.floor().sub(0.5));
 /** How much the blur sees of a place, and how much of it keeps its exact form. */
 export const blurredOf = (tag: Float) => tag.fract().mul(2).min(1);
@@ -207,7 +210,14 @@ export function depthMaterial(shape: Shape, look: FluidLook): NodeMaterial {
   material.fragmentNode = Fn(() => {
     const { ray, hit, z } = away();
     Discard(hit.x.greaterThan(hit.y));
-    const tag = alike ?? tagOf(shape, look, shape.radiusAt!(positionWorld.add(ray.mul(hit.x))));
+    if (alike) return vec4(z.negate(), alike, 0, 1);
+    const radius = shape.radiusAt!(positionWorld.add(ray.mul(hit.x))).toVar();
+    // The exact form gets a smooth edge from how far inside of it the ray passes, which the way through it tells. A thread of
+    // two pixels has nothing to give away.
+    const pixel = z.negate().mul(look.tangent.y).mul(2).div(look.size.y).toVar();
+    const half = hit.y.sub(hit.x).mul(0.5).toVar();
+    const inside = radius.sub(sqrt(max(radius.mul(radius).sub(half.mul(half)), 0))).div(pixel);
+    const tag = tagOf(shape, look, radius, inside.add(float(3).sub(radius.div(pixel)).mul(0.25).clamp(0, 0.5)).clamp(0, 1));
     return vec4(z.negate(), tag, 0, 1);
   })();
   return material;
