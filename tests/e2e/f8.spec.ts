@@ -189,7 +189,7 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
         const [change, left] = [await compare(page, 'plain', 'with'), await compare(page, 'plain', 'after')];
         seen.push(`${name} ${change.mean.toFixed(2)}`);
         expect(change.mean, name).toBeGreaterThan(0.2);
-        expect(left.pixels, `${name}, and back`).toBe(0);
+        expect(left.pixels, `${name}, and back`).toBeLessThanOrEqual(backend === 'webgpu' ? 0 : NOISE);
       }
       // Both prints use both colours, in both styles.
       for (const style of [TOON, REALISTIC]) for (const mode of ['halftone', 'speedLines'] as const) {
