@@ -59,10 +59,15 @@ function imageTexture(image: ImageBitmap, opaque: boolean): Texture {
   return result;
 }
 
-/** One texel stands in until there is an image. It has the same kind of format, so the shader stays valid. */
+/**
+ * One texel stands in until there is an image. It has the same kind of format, so the shader stays valid, and the same
+ * filters, because three.js builds a WebGPU shader without filtering when the first texture has none.
+ */
 function emptyTexture(): Texture {
   const result = new DataTexture(new Uint8Array(4), 1, 1);
   result.colorSpace = SRGBColorSpace;
+  result.magFilter = LinearFilter;
+  result.minFilter = LinearMipmapLinearFilter;
   result.needsUpdate = true;
   return result;
 }

@@ -205,6 +205,13 @@ for (const backend of BACKENDS) {
       await patch(page, { 'object.color': '#ffffff' });
       expect(found.count, `pixels darker than the white object, size ${scale}`).toBe(0);
     }
+    // Without filtering, every pixel of a fine pattern is either black or white.
+    await drop(page, 'objectDecal', { fill: '#bcbcbc' });
+    const grey = await capture(page);
+    await drop(page, 'objectDecal', 'checkers');
+    const black = await darkened(page, grey, await capture(page));
+    console.log(`${backend} fine checkers: ${JSON.stringify(black)}`);
+    expect(black.count, 'black pixels in a smoothed pattern').toBeLessThan(1000);
     await noErrors();
   });
 
