@@ -18,6 +18,7 @@ struct Rule {
   maxThreads: u32,
   fall: vec4f,        // what gravity adds to the move of a loose thread in a tick; w keeps its speed over a time scale change
   cords: vec2f,       // repeats of a net per grid cell; 0 where loose yarn hangs from the vertices
+  ring: u32,          // how much less loose each ring of vertices around a tear is, of 127
 }
 
 @group(0) @binding(4) var<storage, read_write> state: array<atomic<u32>>;

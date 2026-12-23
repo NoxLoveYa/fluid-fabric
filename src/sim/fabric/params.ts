@@ -24,6 +24,8 @@ export interface ToolUniform {
   /** grab: the outward normal where the fabric was picked, and how blunt the tip of the tent is. */
   readonly normal?: Vec3;
   readonly tip?: number;
+  /** grab: the way to the camera, so that a rip starts where it can be seen. */
+  readonly eye?: Vec3;
 }
 
 /** Structural compliance over dt squared, at the inner step that it was tuned at. */
@@ -51,7 +53,7 @@ export interface Step {
   /** Seconds that no tool has held the fabric. */
   readonly released?: number;
   /** What tearing does to the solver (tearing/tearing.ts). */
-  readonly tear?: { readonly curl: number; readonly shrink: number };
+  readonly tear?: { readonly curl: number; readonly shrink: number; readonly draw?: number };
 }
 
 export function writeParams(
@@ -61,6 +63,12 @@ export function writeParams(
 }
 
 type ParamsGrid = Pick<FabricGrid, 'cells' | 'rows' | 'closedV' | 'uvWorldSize'>;
+
+/** A direction in one word, as unpack4x8snorm reads it. */
+function snorm8([x, y, z]: Vec3): number {
+  const byte = (v: number) => Math.round(Math.min(1, Math.max(-1, v)) * 127) & 255;
+  return (byte(x) | (byte(y) << 8) | (byte(z) << 16)) >>> 0;
+}
 
 /** The bytes of the Params uniform. The CPU solver of src/simCpu reads its constants from them too. */
 export function packParams(grid: ParamsGrid, step: Step, tools: readonly ToolUniform[]): ArrayBuffer {
@@ -80,13 +88,13 @@ export function packParams(grid: ParamsGrid, step: Step, tools: readonly ToolUni
   words.set([tools.length, step.iterations], 20);
   const guide = GUIDE_FREQUENCY ** 2 * squared;
   floats.set([(grid.uvWorldSize[1] * PRETENSION) / grid.cells[1], step.released ?? 0, guide / (1 + guide)], 24);
-  const { curl, shrink } = step.tear ?? { curl: 0, shrink: 0 };
-  floats.set([curl * squared, shrink], 28);
+  const { curl, shrink, draw = 0 } = step.tear ?? { curl: 0, shrink: 0 };
+  floats.set([curl * squared, shrink, draw], 28);
   tools.forEach((tool, i) => {
     const at = 32 + i * 16;
     floats.set([...tool.centre, tool.radius], at);
     floats.set([...tool.vector, tool.strength], at + 4);
-    words.set([TOOL_KIND[tool.kind], tool.vertex], at + 8);
+    words.set([TOOL_KIND[tool.kind], tool.vertex, snorm8(tool.eye ?? [0, 0, 0])], at + 8);
     floats.set([...(tool.normal ?? [0, 0, 0]), tool.tip ?? 0], at + 12);
   });
   return data;

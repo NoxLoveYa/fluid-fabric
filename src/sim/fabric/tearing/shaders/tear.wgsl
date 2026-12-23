@@ -19,6 +19,12 @@ const FLAWS = 0.06;
 const START = vec2f(0.04, 0.42);
 /** Cosine of half the angle of the flank that a rip starts on. */
 const FLANK = 0.6;
+/**
+ * A rip starts on a part of the cloth that faces the camera, and runs no further round than to where it can still be
+ * seen: the least share of its normal towards the camera for each.
+ */
+const SEEN_START = 0.35;
+const SEEN_RUN = -0.1;
 /** A thread over its limit takes damage at least as fast as one this far over it, or a rip would hang for seconds. */
 const SLOWEST = 0.2;
 /** A long pull rips what a short one of the same stretch would not: up to this share more, between these lengths. */
@@ -34,8 +40,6 @@ const DRAGGED = 0.7;
 const GOING_HOME = 2.5;
 /** A free piece this far down has left the scene. */
 const OUT_OF_SIGHT = -2.2;
-/** How much less loose each ring of vertices around a tear is, of 127. */
-const RING = 32u;
 /** Share of the guide of a pull that the broken threads of a stroke take at most, and after how many they take it. */
 const GUIDE_LOSS = 0.7;
 const GUIDE_BROKEN = 8.0;
@@ -59,6 +63,16 @@ fn outward(at: vec2i) -> vec3f {
   return n / max(length(n), 1e-12);
 }
 
+// Whether the cloth at a place faces the camera of every grab by more than `least`.
+fn seen(at: vec2i, least: f32) -> bool {
+  for (var t = 0u; t < params.counts.x; t++) {
+    if (params.tools[t].info.x != GRAB) { continue; }
+    let eye = unpack4x8snorm(params.tools[t].info.z).xyz;
+    if (any(eye != vec3f(0.0)) && dot(outward(at), eye) <= least) { return false; }
+  }
+  return true;
+}
+
 // Under a grab, one rip starts on a flank of the tent, in the threads that run from the tip, so that the slit runs
 // across them and not around the tip. The first thread to give settles the direction for the stroke.
 fn mayStart(at: vec2i, family: u32) -> bool {
@@ -79,7 +93,7 @@ fn mayStart(at: vec2i, family: u32) -> bool {
     let far = length(offset);
     if (far < START.x || far > START.y) { return false; }
     if (rule.ladder == 1u && family != 0u) { return false; }
-    return abs(offset[family]) > FLANK * far;
+    return abs(offset[family]) > FLANK * far && seen(at, SEEN_START);
   }
   // No tool holds: a new rip may start, unless the fabric is on its way home.
   return params.cloth.y <= 0.0 || params.cloth.y >= GOING_HOME;
@@ -165,6 +179,7 @@ fn fatigue(@builtin(global_invocation_id) id: vec3u) {
     let flaw = hash(v, family) * 2.0 - 1.0;
     var limit = rule.limit * (1.0 + FLAWS * flaw);
     if (beside || near) {
+      if (!seen(at, SEEN_RUN)) { continue; }
       limit = carry * (1.0 + rule.ragged * flaw) * select(1.2, 1.0, beside);
     } else if (rip != 0u || !mayStart(at, family)) {
       continue;
@@ -293,7 +308,7 @@ fn derive(@builtin(global_invocation_id) id: vec3u) {
   } else {
     let ring = max(max(looseness(at - vec2i(1, 0)), looseness(at + vec2i(1, 0))),
       max(looseness(at - vec2i(0, 1)), looseness(at + vec2i(0, 1))));
-    upper = max(upper, max(ring, RING) - RING);
+    upper = max(upper, max(ring, rule.ring) - rule.ring);
   }
   if (open) {
     damage = 255u;

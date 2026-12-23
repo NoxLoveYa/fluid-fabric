@@ -85,7 +85,7 @@ export interface Tearing {
   /** The settings of the frame. Before its encoder is submitted. */
   plan(type: FabricType, tearStrength: number, netSize: number, timeScale: number, gravity: Vec3): void;
   /** What the solver does with torn fabric, for writeStep. */
-  solver(): { curl: number; shrink: number };
+  solver(): { curl: number; shrink: number; draw: number };
   /** A tool went down: what it tears from here on is one undo step. */
   beginStroke(): void;
   /** A place that the cut tool of one stroke has passed. */
@@ -265,6 +265,7 @@ export async function createTearing(
       words[9] = Math.round((256 * RUN_SPEED * timeScale) / TICK_RATE);
       floats.set([shortest, longest, share, radius], 10);
       words[14] = maxThreads;
+      words[22] = character.ring;
       const step = timeScale / TICK_RATE;
       floats.set([...gravity.map((g) => g * step * step), timeScale > 0 ? timeScale / speed : 1], 16);
       if (timeScale > 0) speed = timeScale;
@@ -276,7 +277,7 @@ export async function createTearing(
       }
       device.queue.writeBuffer(rule, 0, data);
     },
-    solver: () => ({ curl: character.curl, shrink: character.shrink }),
+    solver: () => ({ curl: character.curl, shrink: character.shrink, draw: character.draw }),
     beginStroke() {
       slot = history.begin();
     },
