@@ -25,6 +25,8 @@ Updated 2026-12-23. Work is in progress.
 
 | Part | Worktree | Branch |
 |---|---|---|
+| S5: stains and films | `C:\bs\bs-projects\wt\ff-sim` | `s5-stains` |
+| S6: tearing | `C:\bs\bs-projects\wt\ff-p1` | `s6-tearing` |
 | S3c: glue strings | `C:\bs\bs-projects\wt\ff-ui` | `s3c-strings` |
 | F3b: fluid surface on real particles | `C:\bs\bs-projects\wt\ff-render` | `f3b-surface` |
 
