@@ -275,11 +275,13 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `particlePredicted` | `vec4f` | N | predicted position, bits: fluid index 2, side 2, on fabric 1, on object 1, generation 8 |
 | `particleVelocity` | `vec4f` | N | velocity, density multiplier |
 | `particleContact` | `vec4f` | N | cell index (bits), position in the cell, signed distance |
-| `particleSpring` | `vec2u` | 8 N | partner slot and generation, rest length (bits) |
+| `particleSpring` | `vec2u` | 8 N, by slot | partner slot (bits 0-15), its generation (16-23), used (31); rest length (bits). The lower slot of a pair owns the spring |
 | `sortedPosition`, `sortedVelocity` | `vec4f` | N each | copies in cell order |
-| `sortedSlot` | `u32` | N | slot of each sorted entry |
+| `sortedSlot`, `slotSorted` | `u32` | N each | slot of each sorted entry, and sorted entry of each slot |
+| `particleNeighbours` | `u32` | 65 N | count and up to 64 indices, row by row (all first entries, then all second). A fluid at rest density has about 44 |
+| `particleAxis` | `vec4f` | N, by slot | ellipsoid axis and stretch for drawing |
 | `particleCellStart` | `u32` | 131,073 | counting sort table |
-| `particleDelta` | `vec4f` | N | position correction |
+| `particleDelta` | `atomic<i32>` | 4 N | fixed-point position correction; springs add to both ends |
 | `fabricPosition`, `fabricPrevious` | `vec4f` | V each | position, inverse mass; previous position, wet mass |
 | `fabricAnchor` | `vec4f` | V | place on the object, anchor stiffness |
 | `fabricRest` | `f32` | 6 V | rest lengths of the six constraints |
@@ -289,7 +291,7 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `tearSnapshot` | `u32` | 8 V | undo ring |
 | `looseThread` | `vec4f` | 2 × 8 per thread | position and previous position |
 
-On High, the particle buffers take about 12 MB, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB. Rules for all kernels:
+On High, the particle buffers take about 30 MB, more than half of it the neighbour lists, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB. Rules for all kernels:
 
 - At most eight storage buffers per shader stage, which is the default device limit.
 - No `shader-f16` and no subgroups, so that there is one code path.

@@ -45,6 +45,7 @@ const REACHED_OBJECT = 128u;  // latched
 const CROSSED = 256u;         // latched: went through an opening
 const NEAR_FABRIC = 512u;
 const TOUCHED_FABRIC = 1024u;  // latched: was pushed by the threads or a closed surface
+const ADHERES = 2048u;         // within reach of the adhesion of a thread or a closed surface
 const GENERATION_ONE = 0x10000u;  // generation of the slot, bits 16 to 23
 const GENERATION_MASK = 0xff0000u;
 const SPRING_USED = 0x80000000u;  // set in the partner word of a spring

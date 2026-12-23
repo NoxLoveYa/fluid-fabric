@@ -40,9 +40,12 @@ fn emit(@builtin(global_invocation_id) id: vec3u) {
   let k = id.x;
   if (k >= tick.emit.y) { return; }
   let slot = (tick.emit.x + k) % sim.counts.x;
-  let along = tick.direction.w + f32(k / tick.emit.z) * sim.size.x;
-  let p = tick.nozzle.xyz + tick.direction.xyz * along + tick.disc[k % tick.emit.z].xyz
-    + jitter(slot) * 0.1 * sim.size.x;
+  // Every other particle of the cross-section runs half a layer ahead, which halves the ripple that flat
+  // layers leave on the outline of the stream.
+  let offset = tick.disc[k % tick.emit.z].xyz;
+  let ahead = 0.5 * f32((i32(floor(offset.x / sim.size.x)) + i32(floor(offset.z / sim.size.x))) & 1);
+  let along = tick.direction.w + (f32(k / tick.emit.z) + ahead) * sim.size.x;
+  let p = tick.nozzle.xyz + tick.direction.xyz * along + offset + jitter(slot) * 0.1 * sim.size.x;
   // The new generation lets the springs that pointed here notice that their partner was replaced.
   let generation = (slotPosition[slot].flags + GENERATION_ONE) & GENERATION_MASK;
   for (var s = 0u; s < 8u; s++) { springs[slot * 8u + s] = vec2u(0u); }

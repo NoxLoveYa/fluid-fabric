@@ -230,7 +230,7 @@ fn assignSide(@builtin(global_invocation_id) id: vec3u) {
     let found = search(p);
     if (found != NONE) { hit = closestAround(found, p); }
   }
-  var flags = predicted[i].flags & ~(ON_FABRIC | ON_OBJECT | NEAR_FABRIC);
+  var flags = predicted[i].flags & ~(ON_FABRIC | ON_OBJECT | NEAR_FABRIC | ADHERES);
   var side = (flags & SIDE_MASK) >> SIDE_SHIFT;
   var vertex = NONE;
   if (hit.dist2 <= reach) {
@@ -316,14 +316,17 @@ fn applyContact(@builtin(global_invocation_id) id: vec3u) {
     let s = select(-1.0, 1.0, side == 1u);
     let gap = s * dot(x - point, n);
     let radius = sim.size.z;
-    if (gap < 2.0 * radius && !beyondBorder(found.y, local, x - point, n)) {
+    // Adhesion reaches two spacings, about the kernel radius. Contact alone is too narrow: springs pull the
+    // bottom layer out of it, and a hanging drop of glue lets go of the cloth whole.
+    if (gap < 4.0 * radius && !beyondBorder(found.y, local, x - point, n)) {
       if (clearance(found.y, local) > sim.solve.w) {
         if (gap < 0.0) {
           side = 3u - side;
           flags |= CROSSED;
         }
       } else {
-        flags |= NEAR_FABRIC;
+        flags |= ADHERES;
+        if (gap < 2.0 * radius) { flags |= NEAR_FABRIC; }
         if (gap < radius) {
           let push = n * s * (radius - gap);
           x += push;
@@ -350,7 +353,7 @@ fn computeVelocity(@builtin(global_invocation_id) id: vec3u) {
   var v = (particle.pos - start[i].pos) / dt;
   v *= min(1.0, sim.time.w / max(length(v) * dt, 1e-9));
   let found = contact[i];
-  if ((particle.flags & NEAR_FABRIC) != 0u) {
+  if ((particle.flags & ADHERES) != 0u) {
     let t = triangleAt(found.y, bitcast<vec2f>(found.zw));
     let n = blendNormal(t);
     let side = (particle.flags & SIDE_MASK) >> SIDE_SHIFT;

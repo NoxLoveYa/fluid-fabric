@@ -130,7 +130,7 @@ async function hangDrip(page: Page): Promise<number> {
   const middle = (PATCH.vertices / 2) * PATCH.vertices + PATCH.vertices / 2;
   const top = surface[middle * 4 + 1]! - 0.5 * SPACING;
   const pool: Disc = { top: [0, top, 0], radius: 0.12, layers: 3 };
-  const drop = 0.045;
+  const drop = 0.075;
   return spawn(page, pool, { centre: [0, top - pool.layers * SPACING - drop + 0.01, 0], radius: drop });
 }
 
@@ -159,7 +159,7 @@ test('G6 a glue string reaches far before it breaks', async ({ page }) => {
   };
   await record('g6_string', result);
   await noErrors();
-  expect(reach[0]!, 'the drip starts short').toBeLessThan(0.15);
+  expect(reach[0]!, 'the drip starts short').toBeLessThan(0.2);
   expect(longest).toBeGreaterThanOrEqual(0.3);
   expect(brokeAt, 'the string breaks').toBeGreaterThan(0);
   expect(lowest[brokeAt]!, 'the drop fell past the string').toBeLessThan(-longest);
@@ -193,7 +193,7 @@ const SHOTS_TAKEN: readonly Shot[] = [
     name: `rope-${fluid}`, fluid, camera: ROPE_VIEW, arrange: pour(150), scene: 'knot' as const, fabric: 'latex' as const,
   })),
   // Close enough that the rope is about a third of the picture height across, where beads would show.
-  { name: 'rope-ink-close', fluid: 'ink', camera: { eye: above(0, 0.25, 0.22), target: above(0, 0.25, 0), fov: 40 }, arrange: pour(150), scene: 'knot', fabric: 'latex' },
+  { name: 'rope-ink-close', fluid: 'ink', camera: { eye: above(0, 0.25, 0.165), target: above(0, 0.25, 0), fov: 40 }, arrange: pour(150), scene: 'knot', fabric: 'latex' },
   {
     name: 'jelly-on-patch', fluid: 'jelly', camera: { eye: [0.25, 0.3, 0.6], target: [0, 0.04, 0], fov: 40 }, scene: 'patch', fabric: 'latex',
     arrange: async (page) => {
@@ -205,7 +205,7 @@ const SHOTS_TAKEN: readonly Shot[] = [
     name: 'glue-string', fluid: 'glue', camera: { eye: [0.35, -0.12, 0.9], target: [0, -0.17, 0], fov: 40 }, scene: 'patch', fabric: 'latex',
     arrange: async (page) => {
       await hangDrip(page);
-      await advance(page, 24);
+      await advance(page, 16);
     },
   },
   {

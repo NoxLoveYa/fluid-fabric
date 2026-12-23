@@ -16,7 +16,7 @@ const PASS_SCALE = 2;
 const COMPLIANCE = 0.5 + 2 * FABRIC_DEFAULTS.stretch;
 const ANCHOR_FREQUENCY = 10;
 /** Speed in units/s that the corrections of one substep may add to a particle. */
-const ADDED_SPEED = 0.04;
+const ADDED_SPEED = 0.02;
 
 export interface SimParams {
   readonly spacing: number;
