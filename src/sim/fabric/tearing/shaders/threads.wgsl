@@ -20,9 +20,10 @@ const UNRAVEL = 30.0;
 const SPRING = 0.22;
 /** The end of a thick cord is much stiffer than yarn. */
 const CORD_SPRING = 0.75;
-const TUCK = 0.01;
-/** The waviness that the renderer adds to what it draws, by the place (WAVE, `wavy` in render/fabric/materials.ts). */
-const WAVE = 0.0075;
+/** How far behind the torn edge a cord begins, in cells: the net frays, and is not drawn up to the edge itself. */
+const TUCK = 0.8;
+/** Cells that a cord has to go on into the cloth. */
+const HOLD = 3;
 /** Where a hidden thread is drawn: out of every view. */
 const NOWHERE = vec4f(0.0, -10000.0, 0.0, 0.0);
 
@@ -32,20 +33,38 @@ fn pushOut(p: vec3f) -> vec3f {
   return p + field.xyz / max(length(field.xyz), 1e-6) * (CLEAR - field.w);
 }
 
-/** How far a thread is drawn shifted, so that the renderer's waviness brings its root back to the cord. */
-fn unwave(root: vec3f) -> vec3f {
-  var q = root;
-  for (var i = 0u; i < 4u; i++) {
-    let phase = q.y * 64.0 + (q.x + q.z) * 40.0;
-    q = root - vec3f(sin(phase), 0.4 * sin(0.7 * phase), cos(phase)) * WAVE;
-  }
-  return q - root;
-}
-
 /** The point at `span` from `end`, towards `p`. */
 fn atSpan(p: vec3f, end: vec3f, span: f32) -> vec3f {
   let d = p - end;
   return end + d / max(length(d), 1e-9) * span;
+}
+
+/**
+ * The step along the cord through a place on an edge that leads one cell into the cloth, `toCloth` along the other axis. A
+ * cord runs along a diagonal of the pattern, where the sum or the difference of both places is a whole number.
+ */
+fn cordStep(place: vec2f, axis: u32, toCloth: f32) -> vec2f {
+  let at = place * rule.cords;
+  let off = abs(fract(vec2f(at.x + at.y, at.x - at.y) + 0.5) - 0.5);
+  let run = vec2f(1.0, select(1.0, -1.0, off.x < off.y)) / rule.cords;
+  return run * toCloth / select(run.y, run.x, axis == 1u);
+}
+
+/** Whether the cord goes on in the cloth. In a narrow strip too little of it is left to be drawn, and its end would float. */
+fn cordHolds(place: vec2f, step_: vec2f) -> bool {
+  for (var k = 0; k < HOLD; k++) {
+    if (isDead(vec2i(floor(place + step_ * (f32(k) + 0.5))))) { return false; }
+  }
+  return true;
+}
+
+/** The cloth at a place on the grid, between its vertices. */
+fn clothAt(place: vec2f, otherwise: vec3f) -> vec3f {
+  let at = vec2i(floor(place));
+  let part = fract(place);
+  let corners = vec4i(vertexAt(at), vertexAt(at + vec2i(1, 0)), vertexAt(at + vec2i(0, 1)), vertexAt(at + vec2i(1, 1)));
+  if (any(corners < vec4i(0))) { return otherwise; }
+  return mix(mix(position[corners.x].xyz, position[corners.y].xyz, part.x), mix(position[corners.z].xyz, position[corners.w].xyz, part.x), part.y);
 }
 
 @compute @workgroup_size(64)
@@ -64,11 +83,13 @@ fn hang(@builtin(global_invocation_id) id: vec3u) {
   if (code > 0.0) {
     let next = vertexAt(at + edgeStep(axis));
     root = mix(root, position[max(next, 0)].xyz, share);
-    hangs = next >= 0 && isDead(besideEdge(at, axis, -1)) != isDead(besideEdge(at, axis, 1));
+    let high = isDead(besideEdge(at, axis, 1));
+    let place = vec2f(at) + share * vec2f(edgeStep(axis));
+    let inward = cordStep(place, axis, select(1.0, -1.0, high));
+    hangs = next >= 0 && isDead(besideEdge(at, axis, -1)) != high && cordHolds(place, inward);
+    root = clothAt(place + inward * TUCK, root);
   }
   let sprout = vec3f(threads[before + 1u].w, threads[before + 2u].w, threads[before + 3u].w);
-  // The end of a cord is frayed, and begins a little way back from the edge.
-  if (code > 0.0) { root -= sprout * TUCK; }
   let out = n * (POINTS - 1u);
   // Not on a rim any more: the rip grew over it, or an undo mended it. It waits at its root.
   if (!hangs) {
@@ -113,10 +134,9 @@ fn hang(@builtin(global_invocation_id) id: vec3u) {
     threads[base + k] = vec4f(points[k], old.w);
   }
   threads[base + 2u].w = min(age + 1.0, 1000.0);
-  let shift = unwave(root);
   for (var k = 0u; k < POINTS - 1u; k++) {
-    // Thinner towards the free end, and fainter in its last pieces.
-    outA[out + k] = vec4f(points[k] + shift, radius * (1.0 - 0.08 * f32(k)));
-    outB[out + k] = vec4f(points[k + 1u] + shift, min(1.0, 1.6 - 0.14 * f32(k)));
+    // Thinner towards the free end. Yarn is fainter in its last pieces, and a cord ends as a whole.
+    outA[out + k] = vec4f(points[k], radius * (1.0 - 0.08 * f32(k)));
+    outB[out + k] = vec4f(points[k + 1u], select(min(1.0, 1.6 - 0.14 * f32(k)), 1.0, code > 0.0));
   }
 }
