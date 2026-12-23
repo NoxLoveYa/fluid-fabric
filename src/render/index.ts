@@ -216,7 +216,7 @@ export function createStage(context: GpuContext): Stage {
       object.dispose();
       objectDecal.dispose();
       backdrop.dispose();
-      key.light.dispose();
+      key.dispose();
       environment.dispose();
       fabric.dispose();
       fluid.dispose();

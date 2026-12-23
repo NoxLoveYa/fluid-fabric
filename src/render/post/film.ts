@@ -22,9 +22,15 @@ export function vignetted(color: Node<'vec3'>, amount: Node<'float'>): Node<'vec
   return color.div(passes.mul(passes));
 }
 
+/** Standard deviation of the noise that hides the steps of 8 bits in a smooth gradient, in such steps. */
+const DITHER = 0.5;
+
 export interface Grain {
-  /** Of a picture as the screen shows it, after the conversion to its colour space. */
-  on(color: Node<'vec3'>): Node<'vec3'>;
+  /**
+   * On a picture as the screen shows it, after the conversion to its colour space. Without film there is only as much
+   * noise as smooth gradients need.
+   */
+  on(color: Node<'vec3'>, film: boolean): Node<'vec3'>;
   set(amount: number, height: number): void;
   /** Another pattern for each number. */
   shake(number: number): void;
@@ -37,12 +43,14 @@ export function createGrain(random: () => number): Grain {
   const place = uniform(new Vector4(0, 0, 1, 0));
   const strength = uniform(0);
   return {
-    on(color) {
+    on(color, film) {
       const speck = texture(noise, screenCoordinate.xy.mul(place.z).div(TILE).add(place.xy)).level(float(0)).sub(0.5).toVar();
+      const dither = (DITHER * 8) / 255;
+      if (!film) return color.add(speck.rgb.mul(dither));
       const light = color.dot(vec3(0.299, 0.587, 0.114)).clamp(0, 1).toVar();
       // Film is grainy where it is neither clear nor black. A little is left everywhere, against steps in smooth gradients.
       const middle = light.mul(light.oneMinus()).mul(4).mul(0.8).add(0.2);
-      return color.add(mix(vec3(speck.a), speck.rgb, COLORED).mul(middle.mul(strength).add(4 / 255)));
+      return color.add(mix(vec3(speck.a), speck.rgb, COLORED).mul(middle.mul(strength).add(dither)));
     },
     set(amount, height) {
       // 0.5 is about four standard deviations of the tile.

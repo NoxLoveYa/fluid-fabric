@@ -93,7 +93,7 @@ export function createPost(renderer: WebGPURenderer, backend: GpuContext['backen
     const mapped = mapping === null ? light.mul(exposure) : toneMapping(mapping, exposure, vec4(light, 1)).rgb;
     const lit = on.vignette ? vignetted(mapped, vignette) : mapped;
     const shown = workingToColorSpace(vec4(lit, 1), SRGBColorSpace).rgb;
-    const film = on.grain ? grain.on(shown) : shown;
+    const film = grain.on(shown, on.grain);
     const made = new RenderPipeline(renderer, vec4(ring.over(film, () => distance(ivec2(screenCoordinate.xy))), 1));
     // The colours are ready for the screen already.
     made.outputColorTransform = false;
@@ -138,7 +138,7 @@ export function createPost(renderer: WebGPURenderer, backend: GpuContext['backen
       wet.value = fluid.present ? 1 : 0;
       ring.set(hit, toolRadius, height);
       ticksShown += ticks;
-      grain.shake(Math.floor(ticksShown / GRAIN_TICKS));
+      grain.shake(settings['post.grain'] > 0 ? Math.floor(ticksShown / GRAIN_TICKS) : 0);
       const at = moveFocus();
       const blur = focused && settings['post.depthOfField'] > 0;
       if (blur) {
