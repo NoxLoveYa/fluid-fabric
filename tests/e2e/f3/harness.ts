@@ -18,7 +18,7 @@ import { createStage } from '../../../src/render';
 
 import { Liquid, pour, Skin } from './liquid';
 
-export type SceneName = 'none' | 'pour' | 'hero' | 'two' | 'rope' | 'crossed' | 'string' | 'layers' | 'wedge' | 'touching' | 'flood' | 'threads';
+export type SceneName = 'none' | 'pour' | 'hero' | 'two' | 'rope' | 'crossed' | 'string' | 'layers' | 'wedge' | 'touching' | 'flood' | 'threads' | 'cone';
 
 export interface FluidChecks {
   /** Shows another arrangement. `fluid` is an index into FLUID_IDS. */
@@ -122,6 +122,19 @@ const arrange: Record<SceneName, () => void> = {
       const foot = skin.at(skin.top[0], skin.top[1] + x! / skin.size[1]).at.add(new Vector3(0, 0.022, 0));
       liquid.string(hold.clone().add(new Vector3((k - 1) * 0.022, -0.038, 0)), foot, thick!, thin!, fluid);
     });
+  },
+  /** A strand of four long pieces that thins from one drop to the other in front of the backdrop, each piece with the radius of its far end. */
+  cone() {
+    const at = (k: number) => new Vector3(1.56 + k * 0.02, 0.3 - k * 0.15, 1.2);
+    const radius = (k: number) => 0.03 - k * 0.0062;
+    liquid.drop(at(0), 0.045, fluid);
+    liquid.drop(at(4), 0.03, fluid);
+    for (let k = 0; k < 4; k++) {
+      const [a, b, near, far] = [at(k), at(k + 1), radius(k), radius(k + 1)];
+      liquid.strings.a.setXYZW(k, a.x, a.y, a.z, near);
+      liquid.strings.b.setXYZW(k, b.x, b.y, b.z, fluid + (0.998 * far) / (near + far));
+    }
+    liquid.strings.count = 4;
   },
   /** On the left in front of the fabric, on the right between fabric and object. */
   layers() {
