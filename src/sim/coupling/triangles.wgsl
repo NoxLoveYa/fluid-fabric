@@ -138,3 +138,8 @@ fn walk(known: u32, p: vec3f) -> u32 {
   }
   return vertex;
 }
+
+// A torn cell is a hole. describeVertices marks it, as the contact kernel has no room for one more storage buffer.
+fn holeAt(cell: u32) -> bool {
+  return vertices[vertexAt(cellAt(cell))].normal.w > 0.5;
+}

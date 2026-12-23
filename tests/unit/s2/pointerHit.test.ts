@@ -19,7 +19,7 @@ const field = ball();
 const toward: PickRay = { origin: [0, 0, 3], direction: [0, 0, -1], atRest: false };
 const away: PickRay = { origin: [0, 0, 3], direction: [0, 0, 1], atRest: false };
 const fabricAt = (distance: number): FabricHit => ({
-  distance, position: [0, 0, 3 - distance], normal: [0, 0, 1], rest: [0, 0, 0], vertex: 0, vertexPosition: [0, 0, 0],
+  distance, position: [0, 0, 3 - distance], normal: [0, 0, 1], rest: [0, 0, 0], vertex: 0, vertexPosition: [0, 0, 0], grid: [0, 0],
 });
 
 describe('pointer hits', () => {

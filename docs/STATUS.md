@@ -20,15 +20,15 @@ Updated 2026-12-23. Work is in progress.
 - F6: presets, randomise, share link, saves, uploads, PNG and WebM export, automatic quality. Open until S2, S3 and F3 are merged: the presets and thumbnails against the real drape and fluid, and automatic quality under real load. An upload slot keeps only its latest file, so an older save can show a newer one.
 - F8: a toon style next to the realistic one, the backgrounds `halftone` and `speedLines`, and three presets. On High it takes 0.27 to 0.44 ms less than realistic. Randomise never changes the style. Fluid was tuned with hand-made scenes, and tears with the stand-in only.
 - S4: the fluid meets the fabric. It lands on threads, passes wide openings, sticks, moves with a pull and weighs the fabric down. The coupling takes 0.18 to 0.19 ms per tick on High with every particle alive (limit 0.3), 0.14 to 0.17 ms on Medium. Known: whole particles seep through fine weaves until S5; only the fishnet has openings that a particle passes when slightly stretched; in the whole app, ink that hangs under a strand stays there when the front of the strand is pulled, and a yank flings lifted ink off.
+- S3c: glue hangs in long thin threads that last about 1.5 s. The sag follows a fixed curve and the strand is only drawn: it does not collide or stain. A thread from fabric that moves stays where it began.
+- F3b: a smooth fluid surface on real particles. Its GPU time is not confirmed: 1.04 to 1.34 ms on a quiet GPU in early versions, above the limit of 1.5 on a busy one, as before.
+- S5: fluid soaks into the fabric, stains it, creeps, dries, weighs it down, throws specks and leaves a film on the object. The maps take 0.15 to 0.17 ms per tick on High (limit 0.25). Known: water hardly darkens the cloth, dry stains are pale on nylon, the trace on the object has a fringe and small holes.
+- S6, first half: rips, cuts and undo. Fabric with tearing takes 0.19 ms per tick on High during a rip (limit 0.45). Loose threads are not built. Known: nylon opens wide instead of in a ladder, a cut opens at once, dark slivers show at torn edges, and the size of a rip depends on the frame timing.
 
 ## Running
 
 | Part | Worktree | Branch |
 |---|---|---|
-| S5: stains and films | `C:\bs\bs-projects\wt\ff-sim` | `s5-stains` |
-| S6: tearing | `C:\bs\bs-projects\wt\ff-p1` | `s6-tearing` |
-| S3c: glue strings | `C:\bs\bs-projects\wt\ff-ui` | `s3c-strings` |
-| F3b: fluid surface on real particles | `C:\bs\bs-projects\wt\ff-render` | `f3b-surface` |
 
 For S5: splatter specks carry a mass of 0.2 and should turn wholly into stain. They arise only on hits of the object, and the fabric gives them no friction. The added weight of wet fabric is not built; `fabricPrevious.w` is free for it, and `fabricImpulse` carries the push of the particles. Seeping is marked `shortcut:` in `contact.wgsl`.
 

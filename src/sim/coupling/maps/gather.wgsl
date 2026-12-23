@@ -19,7 +19,7 @@ fn gather(@builtin(global_invocation_id) id: vec3u) {
     record.info = particle.flags & FLUID_MASK;
     let found = contact[i];
     let side = (particle.flags & SIDE_MASK) >> SIDE_SHIFT;
-    if (found.x != NONE && side != 0u && (particle.flags & ON_FABRIC) != 0u && !isTorn(found.y)) {
+    if (found.x != NONE && side != 0u && (particle.flags & ON_FABRIC) != 0u && !holeAt(found.y)) {
       let local = bitcast<vec2f>(found.zw);
       let t = triangleAt(found.y, local);
       let n = vertices[t.vertices.x].normal.xyz * t.weights.x + vertices[t.vertices.y].normal.xyz * t.weights.y

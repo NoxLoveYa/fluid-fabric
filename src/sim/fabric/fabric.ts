@@ -48,6 +48,10 @@ export interface Fabric extends FabricResources {
     readonly bad: GPUBuffer;
     /** What the fluid does to each vertex (src/sim/coupling/impulse.wgsl); integrate takes it. */
     readonly impulse: GPUBuffer;
+    /** fabricState: what is torn (tearing/). */
+    readonly torn: GPUBuffer;
+    /** The Params uniform of the kernels. */
+    readonly params: GPUBuffer;
   };
   readonly picker: Picker;
   writeStep(step: Step, tools: readonly ToolUniform[]): void;
@@ -77,7 +81,12 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
     start.set([positions[v * 3]!, positions[v * 3 + 1]!, positions[v * 3 + 2]!, share], v * 4);
     anchored.set([positions[v * 3]!, positions[v * 3 + 1]!, positions[v * 3 + 2]!, share], v * 4);
   }
+  const uniform = (label: string, content: number | Uint32Array<ArrayBuffer>) =>
+    pool.buffer(label, content, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const params = uniform('fabricParams', PARAMS_BYTES);
   const state = {
+    params,
+    torn: pool.buffer('fabricState', vertices * 4),
     position: pool.buffer('fabricPosition', start),
     previous: pool.buffer('fabricPrevious', new Float32Array(start.map((value, i) => (i % 4 === 3 ? 0 : value)))),
     anchor: pool.buffer('fabricAnchor', anchored),
@@ -85,10 +94,6 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
     bad: pool.buffer('fabricBad', 4),
     impulse: pool.buffer('fabricImpulse', vertices * 16),
   };
-  const uniform = (label: string, content: number | Uint32Array<ArrayBuffer>) =>
-    pool.buffer(label, content, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-  const params = uniform('fabricParams', PARAMS_BYTES);
-
   const sdf = device.createTexture({
     label: 'objectSdf', size: [field.resolution, field.resolution, field.resolution], dimension: '3d', format: 'rgba16float',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
@@ -110,18 +115,19 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
   const solver = (entry: string, bindings: Record<number, GPUBindingResource>) => factory.create(modules.solver, entry, bindings);
 
   const impulse = { buffer: state.impulse };
+  const torn = { buffer: state.torn };
   const integrate = await solver('integrate', {
-    0: p, 1: position, 2: previous, 3: anchor, 5: { buffer: state.bad }, 9: impulse,
+    0: p, 1: position, 2: previous, 3: anchor, 5: { buffer: state.bad }, 9: impulse, 10: torn,
   });
   const solve: Kernel[] = [];
   for (let family = 0; family < 6; family++) {
     for (let colour = 0; colour < 2; colour++) {
       const batch = uniform(`batch${family}.${colour}`, new Uint32Array([family, colour, 0, 0]));
-      solve.push(await solver('solve', { 0: p, 1: position, 4: { buffer: state.rest }, 6: { buffer: batch } }));
+      solve.push(await solver('solve', { 0: p, 1: position, 4: { buffer: state.rest }, 6: { buffer: batch }, 10: torn }));
     }
   }
   const collide = await solver('collide', {
-    0: p, 1: position, 2: previous, 3: anchor, 7: sdfView, 8: sampler, 9: impulse,
+    0: p, 1: position, 2: previous, 3: anchor, 7: sdfView, 8: sampler, 9: impulse, 10: torn,
   });
   const rescale = await solver('rescale', { 0: p, 1: position, 2: previous });
   const adopt = await solver('adopt', { 0: p, 1: position, 2: previous, 3: anchor });
@@ -129,8 +135,9 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
   const output = await factory.create(modules.output, 'renderVertices', {
     0: p, 1: position, 2: { buffer: state.rest }, 3: { buffer: resources.buffers.position },
     4: { buffer: resources.buffers.normal }, 5: { buffer: resources.buffers.tangent }, 6: { buffer: resources.buffers.strain },
+    7: torn, 8: resources.textures.cellMap.createView(),
   });
-  const picker = await createPicker(context.factory, modules.pick, pool, { params, ...state }, cells[0] * cells[1] * 2);
+  const picker = await createPicker(context.factory, modules.pick, pool, state, cells);
 
   const groups = Math.ceil(vertices / 64);
   const all = (pass: GPUComputePassEncoder, kernel: Kernel) => dispatch(pass, kernel, groups);

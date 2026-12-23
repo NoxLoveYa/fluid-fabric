@@ -3,7 +3,7 @@
 
 struct Ray {
   origin: vec4f,     // w: 1 to hit the rest shape, 0 the fabric as it is
-  direction: vec4f,
+  direction: vec4f,  // w: 1 to hit a dead cell too, as the cut tool does
 }
 
 struct Rays {
@@ -23,6 +23,7 @@ struct Hit {
 @group(0) @binding(3) var<uniform> rays: Rays;
 @group(0) @binding(4) var<storage, read_write> best: array<atomic<u32>>;  // 8 distances, then 8 triangles
 @group(0) @binding(5) var<storage, read_write> hits: array<Hit>;
+@group(0) @binding(6) var<storage, read> fabricState: array<u32>;
 
 const NONE = 0xffffffffu;
 const SCALE = 1000000.0;
@@ -49,6 +50,11 @@ fn place(v: u32, atRest: bool) -> vec3f {
   return position[v].xyz;
 }
 
+// A hole lets a ray through to what is behind it.
+fn passes(ray: Ray, triangle: u32) -> bool {
+  return ray.direction.w < 0.5 && (fabricState[triangle / 2u] & DEAD) != 0u;
+}
+
 // Distance and barycentric weights, or a negative distance for a miss.
 fn intersect(ray: Ray, corners: vec3u) -> vec3f {
   let atRest = ray.origin.w > 0.5;
@@ -72,6 +78,7 @@ fn nearest(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= triangleCount()) { return; }
   let corners = cornersOf(id.x);
   for (var r = 0u; r < rays.count.x; r++) {
+    if (passes(rays.list[r], id.x)) { continue; }
     let t = intersect(rays.list[r], corners).x;
     if (t > 0.0) { atomicMin(&best[r], u32(t * SCALE)); }
   }
@@ -82,6 +89,7 @@ fn winner(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= triangleCount()) { return; }
   let corners = cornersOf(id.x);
   for (var r = 0u; r < rays.count.x; r++) {
+    if (passes(rays.list[r], id.x)) { continue; }
     let t = intersect(rays.list[r], corners).x;
     if (t > 0.0 && u32(t * SCALE) == atomicLoad(&best[r])) { atomicMin(&best[8u + r], id.x); }
   }

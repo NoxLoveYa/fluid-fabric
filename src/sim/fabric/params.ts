@@ -5,7 +5,7 @@ import type { FabricGrid } from '../../geometry/fabricGrid';
 import { FABRIC_OFFSET, PRETENSION } from '../../geometry/fabricGrid';
 import type { Vec3 } from '../../contracts/simulation';
 
-export const PARAMS_BYTES = 7 * 16 + 4 * 64;
+export const PARAMS_BYTES = 8 * 16 + 4 * 64;
 export const MAX_TOOLS = 4;
 export const TOOL_KIND = { grab: 1, poke: 2, blow: 3 } as const;
 
@@ -50,6 +50,8 @@ export interface Step {
   readonly settling?: boolean;
   /** Seconds that no tool has held the fabric. */
   readonly released?: number;
+  /** What tearing does to the solver (tearing/tearing.ts). */
+  readonly tear?: { readonly guide: number; readonly curl: number; readonly shrink: number };
 }
 
 export function writeParams(
@@ -73,8 +75,10 @@ export function writeParams(
   words.set([tools.length, step.iterations], 20);
   const guide = GUIDE_FREQUENCY ** 2 * squared;
   floats.set([(grid.uvWorldSize[1] * PRETENSION) / grid.cells[1], step.released ?? 0, guide / (1 + guide)], 24);
+  const { guide: share, curl, shrink } = step.tear ?? { guide: 1, curl: 0, shrink: 0 };
+  floats.set([share, curl * squared, shrink], 28);
   tools.forEach((tool, i) => {
-    const at = 28 + i * 16;
+    const at = 32 + i * 16;
     floats.set([...tool.centre, tool.radius], at);
     floats.set([...tool.vector, tool.strength], at + 4);
     words.set([TOOL_KIND[tool.kind], tool.vertex], at + 8);

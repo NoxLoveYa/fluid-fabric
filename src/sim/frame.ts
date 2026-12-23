@@ -6,6 +6,7 @@ import type { PassTimer } from '../gpu/timing';
 import type { Coupling } from './coupling/contact';
 import type { Maps } from './coupling/maps/maps';
 import type { Fabric } from './fabric/fabric';
+import type { Tearing } from './fabric/tearing/tearing';
 import type { Fluid } from './fluid/fluid';
 
 /** Density and spring corrections of one substep, each followed by the contacts. */
@@ -40,19 +41,20 @@ export interface FramePlan {
 }
 
 /**
- * The passes of one frame: the ticks, then the outputs. Returns how to read the counters of the fluid after the submit,
- * or null. `fluid.plan` must have run for the same ticks.
+ * The passes of one frame: the ticks, then the outputs. Returns how to read the counters of the fluid and of the
+ * tearing after the submit. `fluid.plan` must have run for the same ticks.
  */
 export function recordFrame(
-  encoder: GPUCommandEncoder, timer: PassTimer, fabric: Fabric, fluid: Fluid, coupling: Coupling, maps: Maps,
-  plan: FramePlan,
-): (() => Promise<void>) | null {
+  encoder: GPUCommandEncoder, timer: PassTimer, fabric: Fabric, tearing: Tearing, fluid: Fluid, coupling: Coupling,
+  maps: Maps, plan: FramePlan,
+): { readFluid: (() => Promise<void>) | null; readTears: (() => Promise<void>) | null } {
   const run = (label: string, record: (pass: GPUComputePassEncoder) => void) => {
     const pass = timer.pass(encoder, label);
     record(pass);
     pass.end();
   };
   if (plan.rescale) run('fabric', (pass) => fabric.rescale(pass));
+  const torn = tearing.prepare(encoder, () => timer.pass(encoder, 'fabric'));
   for (let tick = 0; tick < plan.ticks; tick++) {
     for (let substep = 0; substep < plan.substeps; substep++) {
       // The side that a particle is on is taken from where both bodies are before either moves. So the fluid is sorted
@@ -63,7 +65,11 @@ export function recordFrame(
         run('fluid', (pass) => fluid.sort(pass));
         run('coupling', (pass) => coupling.start(pass));
       }
-      run('fabric', (pass) => fabric.substep(pass, plan.iterations));
+      run('fabric', (pass) => {
+        fabric.substep(pass, plan.iterations);
+        // Threads give once per tick, after its last substep.
+        if (substep === plan.substeps - 1) tearing.tick(pass);
+      });
       if (!wet) continue;
       run('fluid', (pass) => fluid.neighbours(pass));
       run('coupling', (pass) => coupling.find(pass));
@@ -83,9 +89,12 @@ export function recordFrame(
       render: (descriptor) => timer.renderPass(encoder, 'maps', descriptor),
     });
   }
-  if (plan.ticks > 0 || plan.refresh) run('output', (pass) => fabric.writeOutputs(pass));
-  if (plan.ticks === 0) return null;
-  const read = fluid.writeOutputs(encoder, () => timer.pass(encoder, 'output'));
-  if (fluid.slots > 0) run('maps', (pass) => maps.shrink(pass, fluid.slots));
-  return read;
+  const changed = plan.ticks > 0 || torn;
+  if (changed || plan.refresh) run('output', (pass) => fabric.writeOutputs(pass));
+  let readFluid: (() => Promise<void>) | null = null;
+  if (plan.ticks > 0) {
+    readFluid = fluid.writeOutputs(encoder, () => timer.pass(encoder, 'output'));
+    if (fluid.slots > 0) run('maps', (pass) => maps.shrink(pass, fluid.slots));
+  }
+  return { readFluid, readTears: changed ? tearing.report(encoder) : null };
 }

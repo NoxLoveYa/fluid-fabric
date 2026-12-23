@@ -166,6 +166,11 @@ fn applyContact(@builtin(global_invocation_id) id: vec3u) {
   var gap = s * dot(x - point, n);
   let radius = coupling.size.x;
   if (gap >= coupling.size.y || beyondBorder(found.y, local, x - point, n)) { return; }
+  // Nothing is pushed at a hole, and a particle that has passed it is on the other side from then on.
+  if (holeAt(found.y)) {
+    if (gap < 0.0) { predicted[i].flags = (flags & ~SIDE_MASK) | ((3u - side) << SIDE_SHIFT) | CROSSED; }
+    return;
+  }
   flags |= NEAR_FABRIC;
   if (gap >= radius) {
     // Friction holds through the whole contact layer: on a steep side the threads push a particle only now and then.

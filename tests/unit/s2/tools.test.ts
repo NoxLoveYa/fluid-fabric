@@ -12,7 +12,7 @@ const sample = (phase: PointerPhase, tool: SimTool = 'grab', x = 0, pointerId = 
 });
 
 const hit: FabricHit = {
-  distance: 1.5, position: [0, 0, 0.5], normal: [0, 0, 1], rest: [0, 0, 0.5], vertex: 7, vertexPosition: [0, 0, 0.5],
+  distance: 1.5, position: [0, 0, 0.5], normal: [0, 0, 1], rest: [0, 0, 0.5], vertex: 7, vertexPosition: [0, 0, 0.5], grid: [0, 0],
 };
 
 /** Puts a pointer down and answers its picks with `found`. */

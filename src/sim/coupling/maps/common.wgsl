@@ -26,12 +26,6 @@ const STAIN_FULL = 0.005;
 /** Film of this thickness fills dry fibres with moisture. */
 const FIBRE_FULL = 0.0016;
 
-// A torn cell has no fibres.
-// shortcut: always false, read bit 6 of fabricState (docs/DATA-LAYOUTS.md) when part S6 writes it.
-fn isTorn(cell: u32) -> bool {
-  return false;
-}
-
 // The fluid whose colour is nearest: the maps do not store the fluid.
 fn fluidOf(color: vec3f) -> MapFluid {
   var best = 0;
