@@ -28,7 +28,7 @@ const UNDER = [0.2, 1.4] as const;
 
 /** A particle with less than this radius, over the spacing, is a speck. */
 const SPECK = [0.36, 0.5] as const;
-/** The same for a string. A thick one is the neck of a drop: its segments have one radius each, and the blur removes the steps. */
+/** The same for a string. A thick one is the neck of a drop, and the blur joins it to the drop. */
 const NECK = [0.7, 1.3] as const;
 
 /**
@@ -36,8 +36,8 @@ const NECK = [0.7, 1.3] as const;
  * may do. A particle of a body has 0.5 and a speck 0, which keeps its exact form. A thin string has 0.75: it keeps its form
  * as well, and the blur sees it too, which rounds the place where it leaves a drop. A thick string has 0.5, like a body.
  */
-const tagOf = (shape: Shape, look: FluidLook) =>
-  shape.fluid.add(1).add(shape.share === SHARE.string ? smoothstep(...NECK, shape.radius.div(look.spacing)).oneMinus().mul(0.25).add(0.5) : smoothstep(...SPECK, shape.radius.div(look.spacing)).mul(0.5));
+const tagOf = (shape: Shape, look: FluidLook, radius = shape.radius) =>
+  shape.fluid.add(1).add(shape.share === SHARE.string ? smoothstep(...NECK, radius.div(look.spacing)).oneMinus().mul(0.25).add(0.5) : smoothstep(...SPECK, radius.div(look.spacing)).mul(0.5));
 export const fluidOf = (tag: Float) => int(tag.floor().sub(0.5));
 /** How much the blur sees of a place, and how much of it keeps its exact form. */
 export const blurredOf = (tag: Float) => tag.fract().mul(2).min(1);
@@ -49,7 +49,11 @@ interface Shape {
   corner(toEye: Vec3, grow?: Float): Vec3;
   /** Distances from the point `from` to the near and the far surface along the ray. The first is larger when it misses. */
   hit(from: Vec3, ray: Vec3): Vec2;
+  /** What of it counts for the thickness, where shapes that follow on each other would count twice. */
+  counted?(from: Vec3, ray: Vec3, hit: Vec2): Vec2;
   readonly radius: Float;
+  /** The radius at the place that the last `hit` found, where it changes along the shape. */
+  radiusAt?(at: Vec3): Float;
   readonly fluid: Float;
   readonly share: number;
 }
@@ -108,41 +112,73 @@ export function particleShape(): Shape {
   };
 }
 
+/** The fourth number of the far end holds the fluid, and in its fraction the radius there. See docs/DATA-LAYOUTS.md. */
+const FAR_SHARE = 0.998;
+
+/** A cone with round ends: everything between two balls that may differ in size. */
 export function stringShape(look: FluidLook): Shape {
   const endA = attribute('endA', 'vec4');
   const endB = attribute('endB', 'vec4');
+  const fluid = endB.w.floor();
+  const part = endB.w.sub(fluid).div(FAR_SHARE).min(0.99).toVar();
+  const far = select(part.greaterThan(0), endA.w.mul(part).div(part.oneMinus()), endA.w);
   // Thinner than this, a thread would break into dots, here or in the thickness, which has half the size.
   const pixel = length(look.eye.sub(endA.xyz)).mul(look.tangent.y).mul(2).div(look.size.y);
-  const thick = max(endA.w, pixel.mul(endA.w.sign()));
-  const [a, b, r] = [flat(endA.xyz), flat(endB.xyz), flat(thick)];
+  const seen = (radius: Float) => max(radius, pixel.mul(endA.w.sign())).toVar();
+  const [nearRadius, farRadius] = [seen(endA.w), seen(far)];
+  const [a, b, ends] = [flat(endA.xyz), flat(endB.xyz), flat(vec2(nearRadius, farRadius))];
+  const [ra, rb] = [ends.x, ends.y];
+  const alongOf = (at: Vec3) => dot(at.sub(a), b.sub(a)).div(max(dot(b.sub(a), b.sub(a)), 1e-10)).clamp(0, 1);
   return {
-    radius: r, fluid: endB.w, share: SHARE.string,
+    radius: max(ra, rb), fluid: flat(fluid), share: SHARE.string,
+    radiusAt: (at) => mix(ra, rb, alongOf(at)),
     corner(toEye, grow = float(0)) {
       const span = endB.xyz.sub(endA.xyz).toVar();
-      const seen = span.sub(toEye.mul(dot(span, toEye))).toVar();
-      const size = length(seen).toVar();
-      const right = select(size.greaterThan(1e-5), seen.div(max(size, 1e-6)), normalize(cross(toEye, vec3(0.31, 0.2, 0.93))));
+      const line = span.sub(toEye.mul(dot(span, toEye))).toVar();
+      const size = length(line).toVar();
+      const right = select(size.greaterThan(1e-5), line.div(max(size, 1e-6)), normalize(cross(toEye, vec3(0.31, 0.2, 0.93))));
       const up = cross(toEye, right);
       const at = positionGeometry.xy;
-      const round = thick.mul(1.03).add(grow);
+      const round = max(nearRadius, farRadius).mul(1.03).add(grow);
       return mix(endA.xyz, endB.xyz, 0.5).add(right.mul(at.x.mul(size.mul(0.5).add(round)))).add(up.mul(at.y.mul(round)));
     },
     hit(from, ray) {
-      const ba = b.sub(a);
-      const oa = from.sub(a).toVar();
-      const [baba, bard, baoa] = [max(dot(ba, ba), 1e-10).toVar(), dot(ba, ray).toVar(), dot(ba, oa).toVar()];
-      const side = roots(
-        max(baba.sub(bard.mul(bard)), 1e-12), baba.mul(dot(ray, oa)).sub(baoa.mul(bard)),
-        baba.mul(dot(oa, oa)).sub(baoa.mul(baoa)).sub(r.mul(r).mul(baba)),
-      ).toVar();
-      const ball = (at: Float) => {
-        const o = select(at.lessThan(0), oa, from.sub(b));
-        return roots(float(1), dot(ray, o), dot(o, o).sub(r.mul(r)));
+      // The shape is convex, so the ray is inside from the first to the last place where it meets one of its three parts.
+      const ball = (centre: Vec3, r: Float) => {
+        const o = from.sub(centre).toVar();
+        return roots(float(1), dot(ray, o), dot(o, o).sub(r.mul(r))).toVar();
       };
-      const [near, far] = [baoa.add(side.x.mul(bard)).toVar(), baoa.add(side.y.mul(bard)).toVar()];
-      const within = (at: Float) => at.greaterThan(0).and(at.lessThan(baba));
-      const missed = side.x.greaterThan(side.y);
-      return select(missed, side, vec2(select(within(near), side.x, ball(near).x), select(within(far), side.y, ball(far).y)));
+      const [one, other] = [ball(a, ra), ball(b, rb)];
+      const [ba, oa, thinner] = [b.sub(a).toVar(), from.sub(a).toVar(), ra.sub(rb).toVar()];
+      const [m0, m1, m2, m3] = [max(dot(ba, ba), 1e-10).toVar(), dot(ba, oa).toVar(), dot(ba, ray).toVar(), dot(ray, oa)];
+      const slope = m0.sub(thinner.mul(thinner)).toVar();
+      const k2 = slope.sub(m2.mul(m2)).toVar();
+      const k1 = slope.mul(m3).sub(m1.mul(m2)).add(m2.mul(thinner).mul(ra)).toVar();
+      const k0 = slope.mul(dot(oa, oa)).sub(m1.mul(m1)).add(m1.mul(thinner).mul(ra).mul(2)).sub(m0.mul(ra).mul(ra));
+      const inside = k1.mul(k1).sub(k0.mul(k2)).toVar();
+      const root = sqrt(max(inside, 0)).toVar();
+      const divisor = select(k2.abs().lessThan(1e-12), 1e-12, k2).toVar();
+      const [first, last] = [root.negate().sub(k1).div(divisor).toVar(), root.sub(k1).div(divisor).toVar()];
+      const between = (t: Float) => {
+        const y = m1.sub(ra.mul(thinner)).add(t.mul(m2)).toVar();
+        return inside.greaterThan(0).and(y.greaterThan(0)).and(y.lessThan(slope));
+      };
+      const [firstFits, lastFits] = [between(first), between(last)];
+      const enter = (fits: Node<'bool'>, t: Float) => select(fits, t, 1e6);
+      const leave = (fits: Node<'bool'>, t: Float) => select(fits, t, -1e6);
+      const fits = (pair: Vec2) => pair.x.lessThanEqual(pair.y);
+      const near = min(min(enter(fits(one), one.x), enter(fits(other), other.x)), min(enter(firstFits, first), enter(lastFits, last)));
+      const away = max(max(leave(fits(one), one.y), leave(fits(other), other.y)), max(leave(firstFits, first), leave(lastFits, last)));
+      return vec2(near, away);
+    },
+    counted(from, ray, hit) {
+      // Only what lies between the two ends. The next piece begins there.
+      const [ba, oa] = [b.sub(a).toVar(), from.sub(a)];
+      const speed = dot(ba, ray).toVar();
+      const divisor = select(speed.abs().lessThan(1e-9), 1e-9, speed).toVar();
+      const [s, e] = [dot(ba, oa).negate().div(divisor).toVar(), dot(ba, ba).sub(dot(ba, oa)).div(divisor).toVar()];
+      const start = max(hit.x, min(s, e)).toVar();
+      return vec2(start, max(start, min(hit.y, max(s, e))));
     },
   };
 }
@@ -164,13 +200,14 @@ export function depthMaterial(shape: Shape, look: FluidLook): NodeMaterial {
   material.positionNode = facing(shape, middleOf(shape));
   const away = () => {
     const { ray, hit } = cast(shape);
-    return { hit, z: cameraViewMatrix.mul(vec4(positionWorld.add(ray.mul(hit.x)), 1)).z };
+    return { ray, hit, z: cameraViewMatrix.mul(vec4(positionWorld.add(ray.mul(hit.x)), 1)).z };
   };
   material.depthNode = viewZToPerspectiveDepth(away().z, cameraNear, cameraFar);
-  const tag = flat(tagOf(shape, look));
+  const alike = shape.radiusAt ? null : flat(tagOf(shape, look));
   material.fragmentNode = Fn(() => {
-    const { hit, z } = away();
+    const { ray, hit, z } = away();
     Discard(hit.x.greaterThan(hit.y));
+    const tag = alike ?? tagOf(shape, look, shape.radiusAt!(positionWorld.add(ray.mul(hit.x))));
     return vec4(z.negate(), tag, 0, 1);
   })();
   return material;
@@ -209,7 +246,7 @@ export function thicknessMaterial(shape: Shape, raw: Texture, look: FluidLook): 
   const index = int(shape.fluid.add(0.5));
   const which = flat(vec4(index.equal(0).select(1, 0), index.equal(1).select(1, 0), index.equal(2).select(1, 0), index.equal(3).select(1, 0)));
   material.fragmentNode = Fn(() => {
-    const { hit } = cast(shape);
+    const { ray, hit } = cast(shape);
     const z = cameraViewMatrix.mul(vec4(positionWorld, 1)).z.negate();
     const front = texture(raw).load(ivec2(screenUV.mul(look.size))).rg.toVar();
     // Without fluid, the picture of the depth holds the object. A thin thread may lie between two of its pixels.
@@ -218,7 +255,8 @@ export function thicknessMaterial(shape: Shape, raw: Texture, look: FluidLook): 
     const behind = z.sub(front.x).toVar();
     const covered = max(smoothstep(...ANOTHER, behind), first.equal(flat(index)).select(0, smoothstep(...UNDER, behind.div(look.spacing))));
     const hidden = front.y.lessThan(0.5).select(0, covered.mul(hidesOf(look, first)));
-    return which.mul(hit.y.sub(hit.x).mul(shape.share)).mul(hidden.oneMinus());
+    const way = shape.counted ? shape.counted(positionWorld, ray, hit).toVar() : hit;
+    return which.mul(way.y.sub(way.x).mul(shape.share)).mul(hidden.oneMinus());
   })();
   return material;
 }
@@ -231,7 +269,9 @@ export function coarseMaterial(shape: Shape, look: FluidLook): NodeMaterial {
   material.positionNode = facing(shape, middle, pixel.mul(0.5));
   const z = varying(cameraViewMatrix.mul(vec4(middle, 1)).z.negate());
   // Near and far strands differ in distance by far less than this scale, and half floats have to hold the sum.
-  material.fragmentNode = vec4(z, shape.radius.mul(64), 1, 1).mul(1 / 16);
+  // This radius sets the width of the blur. A strand is smooth already, and a blur as wide as itself would eat it.
+  const radius = shape.share === SHARE.string ? min(shape.radius, look.spacing.mul(0.6)) : shape.radius;
+  material.fragmentNode = vec4(z, radius.mul(64), 1, 1).mul(1 / 16);
   return material;
 }
 

@@ -21,7 +21,7 @@ struct Tether {
 @group(0) @binding(15) var sdfTexture: texture_3d<f32>;
 @group(0) @binding(16) var sdfSampler: sampler;
 @group(0) @binding(19) var<storage, read_write> stringA: array<vec4f>;          // end, radius
-@group(0) @binding(20) var<storage, read_write> stringB: array<vec4f>;          // other end, fluid
+@group(0) @binding(20) var<storage, read_write> stringB: array<vec4f>;          // other end, fluid + share of the far radius
 @group(0) @binding(21) var<storage, read_write> counts: array<atomic<u32>, 4>;  // bad, live, strings tried, strings
 @group(0) @binding(25) var<storage, read_write> tether: array<Tether>;          // by slot
 @group(0) @binding(26) var<storage, read_write> nextTether: array<Tether>;      // in cell order
@@ -182,8 +182,8 @@ fn holdThreads(@builtin(global_invocation_id) id: vec3u) {
   if (over > 0.0) { predicted[i].pos = x - gravity * over; }
 }
 
-// Capsules of one strand, one for this many of its thinnest radii. Capsules that lie in each other add up like two
-// strands, so they are shortened until only their round ends meet.
+// Pieces of one strand, one for this many of its thinnest radii. Each begins where the one before it ends, with the
+// same radius.
 const SEGMENTS = vec2f(4.0, 32.0);
 const SEGMENT_RADII = 3.0;
 // Radius of a strand that has not stretched yet, and the length over which it starts to thin, in spacings.
@@ -220,11 +220,18 @@ fn claimThreads(@builtin(global_invocation_id) id: vec3u) {
   if (word >= 0) { atomicMax(&claims[word], leadKey(t, predicted[i].pos, slot)); }
 }
 
-fn capsule(a: vec3f, b: vec3f, radius: f32, fluid: u32) {
+// A piece with round ends, from the radius at `a` to the one at `b`. The fraction beside the fluid holds the second one,
+// see docs/DATA-LAYOUTS.md.
+fn capsule(a: vec3f, b: vec3f, near: f32, far: f32, fluid: u32) {
   if (atomicAdd(&counts[2], 1u) >= arrayLength(&stringA)) { return; }
   let at = atomicAdd(&counts[3], 1u);
-  stringA[at] = vec4f(a, radius);
-  stringB[at] = vec4f(b, f32(fluid));
+  stringA[at] = vec4f(a, near);
+  stringB[at] = vec4f(b, f32(fluid) + 0.998 * far / max(near + far, 1e-9));
+}
+
+/** Radius of a strand at the share `s` of its length: thick at both ends, thin between. */
+fn flared(s: f32, thin: f32) -> f32 {
+  return min(thin * (1.0 + 2.5 * pow(1.0 - s, 3.0) + 3.0 * pow(s, 8.0)), STRAND_RADIUS * params.size.x);
 }
 
 // A strand from `a` to `b`: thick where it leaves and where it arrives, thin between. `bend` above 1 keeps it on the
@@ -233,18 +240,16 @@ fn strand(a: vec3f, b: vec3f, thin: f32, bend: f32, fluid: u32) {
   let gravity = down();
   let depth = dot(b - a, gravity);
   let across = b - a - gravity * depth;
-  let thick = STRAND_RADIUS * params.size.x;
   var start = a;
+  var radius = flared(0.0, thin);
   let segments = u32(clamp(distance(a, b) / (SEGMENT_RADII * thin), SEGMENTS.x, SEGMENTS.y));
   for (var k = 1u; k <= segments; k++) {
     let s = f32(k) / f32(segments);
     let to = a + gravity * (depth * s) + across * pow(s, bend);
-    let middle = s - 0.5 / f32(segments);
-    let flare = 1.0 + 2.5 * pow(1.0 - middle, 3.0) + 3.0 * pow(middle, 8.0);
-    let radius = min(thin * flare, thick);
-    let inset = (to - start) * min(0.5 * radius / max(distance(start, to), 1e-6), 0.45);
-    capsule(start + inset, to - inset, radius, fluid);
+    let next = flared(s, thin);
+    capsule(start, to, radius, next, fluid);
     start = to;
+    radius = next;
   }
 }
 
@@ -279,8 +284,8 @@ fn drawThreads(@builtin(global_invocation_id) id: vec3u) {
     if (left <= 0.0) { return; }
     let reach = gravity * (0.45 * t.base * left);
     let radius = thinned(t.base) * (0.5 + 0.5 * left);
-    capsule(t.anchor, t.anchor + reach, radius, kind);
-    capsule(p.pos - reach, p.pos, radius, kind);
+    capsule(t.anchor, t.anchor + reach, 1.5 * radius, 0.6 * radius, kind);
+    capsule(p.pos - reach, p.pos, 0.6 * radius, 1.5 * radius, kind);
     return;
   }
   let length_ = distance(p.pos, t.anchor);
