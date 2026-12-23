@@ -14,6 +14,7 @@ import { buildWeaveTile } from '../../../src/geometry/weaveTile';
 import { readBuffer } from '../../../src/gpu/readback';
 import { createStage } from '../../../src/render';
 import { createSimulation } from '../../../src/sim';
+import { FLUID_IDS } from '../../../src/contracts/settings';
 import openingCode from '../../../src/sim/coupling/openings.wgsl?raw';
 import type { Fabric } from '../../../src/sim/fabric/fabric';
 import type { Fluid } from '../../../src/sim/fluid/fluid';
@@ -201,7 +202,8 @@ function triangles(): Uint32Array {
   return index;
 }
 
-const FLAG = { crossed: 256, reachedObject: 128, touched: 1024, onFabric: 16, near: 512 } as const;
+// The flags of the contacts of one substep are not kept here: the readback `fluid.contact` has them.
+const FLAG = { crossed: 256, reachedObject: 128, touched: 1024 } as const;
 
 /**
  * How many particles are alive and inside a closed fabric tube, and how many carry each flag. The flags are counted over
@@ -217,7 +219,6 @@ async function shares() {
     crossed: count(FLAG.crossed),
     reachedObject: count(FLAG.reachedObject),
     touched: count(FLAG.touched),
-    onFabric: count(FLAG.onFabric),
     inside: tube ? countInside(await fabricPositions(), triangles(), now.position) : NaN,
   };
 }
@@ -281,7 +282,39 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   return result;
 }
 
+/**
+ * Puts a ball of `count` particles of the pour fluid at `centre`, at rest, in place of all the fluid: for timing with
+ * every particle of the tier alive. They are poured first, so that their slots exist.
+ */
+async function drop(centre: Vec3, count: number): Promise<void> {
+  const { particleSpacing: spacing } = TIER_SPECS[loaded];
+  const radius = Math.cbrt((3 * count) / (4 * Math.PI)) * spacing * 1.1;
+  const points: Vec3[] = [];
+  const reach = Math.ceil(radius / spacing);
+  for (let x = -reach; x <= reach; x++) {
+    for (let y = -reach; y <= reach; y++) {
+      for (let z = -reach; z <= reach; z++) {
+        const p: Vec3 = [x * spacing, y * spacing, z * spacing];
+        if (Math.hypot(...p) <= radius) points.push(p);
+      }
+    }
+  }
+  points.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+  await pourTotal(0, centre[1] + radius, count);
+  const { fluid } = inner();
+  const slots = fluid.outputs.fluid.count;
+  const position = new Float32Array(slots * 4);
+  for (let i = 0; i < Math.min(slots, points.length); i++) {
+    position.set([...points[i]!.map((v, k) => v + centre[k]!), 1], i * 4);
+  }
+  device.queue.writeBuffer(fluid.buffers.position, 0, position);
+  device.queue.writeBuffer(fluid.buffers.velocity, 0, new Float32Array(slots * 4));
+  device.queue.writeBuffer(fluid.buffers.flags, 0, new Uint32Array(slots).fill(64 | FLUID_IDS.indexOf(settings['pour.fluid'])));
+  await settle();
+}
+
 const api = {
+  drop,
   openings, errors, settings, load, set, fabric, step, frames, settle, play, pour, pourStroke, pourTotal, setBudget, living,
   shares, fabricPositions, triangles, view,
   /** Settings back to their first values, and no fluid. */
