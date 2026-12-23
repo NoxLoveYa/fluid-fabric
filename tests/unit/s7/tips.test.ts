@@ -8,8 +8,8 @@ import { thinEnds } from '../../../src/simCpu/fabric/thinEnds';
 import { meshOf } from '../s1/meshes';
 import { restStateOf, Scene } from './scene';
 
-/** A flat thread across a round part cuts this far into it. More than that and the part sticks out of the net. */
-const SAGITTA = 0.015;
+/** How deep under the surface the net may be and still be seen: about the radius of a thread. */
+const SEEN = 0.004;
 /** How far from a tip its surface is looked at. */
 const CAP = 0.1;
 /** Where the search for a tip starts from: the ears, then the feet. Nose and tail stick out of the open hems. */
@@ -41,7 +41,7 @@ async function bare(scene: Scene): Promise<number[]> {
       origin: [at[0] + normal[0] * 0.15, at[1] + normal[1] * 0.15, at[2] + normal[2] * 0.15],
       direction: [-normal[0], -normal[1], -normal[2]], atRest: false,
     });
-    return !hit || hit.distance > 0.15 + SAGITTA;
+    return !hit || hit.distance > 0.15 + SEEN;
   }).length);
 }
 
@@ -57,7 +57,7 @@ describe('CPU fabric over thin ends', () => {
       for (let v = 1; v < scene.world.fabric.count; v++) if (far(scene.vertex(v), tip) < far(scene.vertex(vertex), tip)) vertex = v;
       const normal = scene.world.fabric.homeNormal(vertex);
       const long = Math.hypot(normal[0], normal[1]);
-      scene.grab({ vertex, normal, side: [-normal[1] / long, normal[0] / long, 0] }, 0.3, 40);
+      scene.grab({ vertex, normal, side: [-normal[1] / long, normal[0] / long, 0] }, 0.2, 40);
       scene.release();
     }
     scene.run(150);

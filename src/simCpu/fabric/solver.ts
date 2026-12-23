@@ -33,6 +33,8 @@ const RUNG_THIN = 0.3;
 const PINCH_STEP = 0.001;
 /** Friction of a held vertex: it slides along the object only as far as this many times the push out of it. */
 const GRIP = 6;
+/** How much farther out than the others a vertex at a thin end rests. */
+const LIFT = 0.012;
 // shortcut: one pass per tick over the 128 rows of a lite tube leaves its long threads so stiff that they bridge the
 // inner side of every bend (0.12 off the knot at rest, more in a pull). On a closed tube the solver therefore takes
 // some threads longer and corrects some only in part, per constraint family. Tune again if the lite grid or its
@@ -76,8 +78,8 @@ export class FabricSolver {
   /** Vertices that the guard against NaN has put back. */
   bad = 0;
 
-  /** Vertices over a thin end of the object, which friction keeps from sliding off it. */
-  private readonly held: Uint8Array;
+  /** From thinEnds: a 2 is kept from sliding off by friction, and a 2 or a 1 rests farther out. */
+  private readonly ends: Uint8Array;
   private readonly field: DistanceField;
   /** The constraints in the order of the 12 batches. */
   private readonly from: Int32Array;
@@ -101,7 +103,7 @@ export class FabricSolver {
     this.closedV = closedV;
     this.count = count;
     this.field = field;
-    this.held = thinEnds(grid, field);
+    this.ends = thinEnds(grid, field);
     this.rest = rest;
     this.position = new Float64Array(count * 4);
     this.previous = new Float64Array(count * 4);
@@ -474,7 +476,7 @@ export class FabricSolver {
   /** Keeps the fabric at its distance from the object, with a little friction along it (collide of solver.wgsl). */
   private collide(params: Float32Array, grips: boolean): void {
     const { position: p, previous: q, anchor: home, state, sample, count } = this;
-    const offset = params[10]!;
+    const clear = params[10]!;
     const released = params[25]!;
     for (let v = 0; v < count; v++) {
       const i = v * 4;
@@ -482,6 +484,7 @@ export class FabricSolver {
       if (strength === 0) continue;
       const word = state[v]!;
       const free = (word & FREE) !== 0;
+      const offset = this.ends[v] === 0 ? clear : clear + LIFT;
       // A free piece that has lain on the object for a while slips through it.
       if (free && word >>> 25 === 127) continue;
       const since = free ? 0 : released;
@@ -512,14 +515,15 @@ export class FabricSolver {
             ey += sample[1]! * more;
             ez += sample[2]! * more;
           }
-          // A torn rim has to draw back, and a vertex on its way home has to get there.
-          if (grips && this.held[v] !== 0 && p[i + 3] !== 0 && !free && (word & OPEN) === 0) {
+          // A torn rim has to draw back, so it slides freely.
+          if (grips && this.ends[v] === 2 && p[i + 3] !== 0 && !free && (word & OPEN) === 0) {
             const mx = ex - q[i]!, my = ey - q[i + 1]!, mz = ez - q[i + 2]!;
             const away = mx * nx + my * ny + mz * nz;
             const tx = mx - nx * away, ty = my - ny * away, tz = mz - nz * away;
             const slide = Math.sqrt(tx * tx + ty * ty + tz * tz);
             const grip = GRIP * (offset - distance);
-            const share = slide > grip ? grip / slide : 1;
+            // Only the slide away from home is held: a pulled vertex has to get back over the end.
+            const share = tx * (ex - hx) + ty * (ey - hy) + tz * (ez - hz) <= 0 ? 0 : slide > grip ? grip / slide : 1;
             ex -= tx * share;
             ey -= ty * share;
             ez -= tz * share;

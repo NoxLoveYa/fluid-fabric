@@ -1,5 +1,6 @@
 // Which vertices of the wrapped fabric lie over a thin end of the object, such as the tip of a part, a foot or a rim.
-// A net under tension slides off such an end, so the solver holds these by friction (collide of solver.ts).
+// A net under tension slides off such an end, so the solver holds these by friction, and it lifts them and their
+// neighbours, because the flat cells of the lite grid would cut through the round of the end (collide of solver.ts).
 
 import { sampleField, type DistanceField } from '../../geometry/distanceField';
 import type { FabricGrid } from '../../geometry/fabricGrid';
@@ -12,7 +13,7 @@ const TOUCHING = 0.025;
 /** Eight directions along the surface. */
 const WAYS = Array.from({ length: 8 }, (_, k) => [Math.cos((k * Math.PI) / 4), Math.sin((k * Math.PI) / 4)] as const);
 
-/** 1 for each vertex that lies over a thin end. */
+/** 2 for each vertex that lies over a thin end, 1 for each neighbour of one, else 0. */
 export function thinEnds(grid: FabricGrid, field: DistanceField): Uint8Array {
   const { positions } = grid;
   const ends = new Uint8Array(positions.length / 3);
@@ -41,7 +42,16 @@ export function thinEnds(grid: FabricGrid, field: DistanceField): Uint8Array {
       x - nx * down + AROUND * (a * sx + b * tx),
       y - ny * down + AROUND * (a * sy + b * ty),
       z - nz * down + AROUND * (a * sz + b * tz),
-    ) > 0) ? 1 : 0;
+    ) > 0) ? 2 : 0;
+  }
+  const around = grid.cells[0];
+  for (let v = 0; v < ends.length; v++) {
+    if (ends[v] !== 2) continue;
+    const i = v % around;
+    for (let row = v - i - around; row <= v - i + around; row += around) {
+      if (row < 0 || row >= ends.length) continue;
+      for (let di = -1; di <= 1; di++) ends[row + ((i + di + around) % around)] ||= 1;
+    }
   }
   return ends;
 }
