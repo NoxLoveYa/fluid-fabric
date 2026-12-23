@@ -23,12 +23,13 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `fabricPosition`, `fabricPrevious` | `vec4f` | V each | position, inverse mass; previous position, share of weight added by wetness |
 | `fabricAnchor` | `vec4f` | V | place on the object, anchor stiffness |
 | `fabricRest` | `f32` | 6 V | rest lengths of the six constraints |
-| `fabricState` | `u32` | V | bits 0–5 edges, bit 6 cell, bits 8–15 damage, bits 16–23 curl |
+| `fabricState` | `u32` | V | bits 0–5 broken edges, 6 dead cell, 7 open, 8–15 damage, 16–21 ticks since the edge tore (63 = done: the curl of a rim, the stretch of the threads across a cut), 22 fresh cut, 23 ladder cell, 24 free piece, 25–31 looseness |
 | `fabricImpulse` | `atomic<i32>` | 4 V | fixed-point displacement from the fluid, and the steps for which the vertex still counts as loaded |
 | `fabricCellStart`, `fabricSorted` | `u32` | 131,072 and V | vertex hash |
 | `tearSnapshot` | `u32` | 9 V | undo ring of eight steps, and the stroke in progress |
-| `looseThread` | `vec4f` | 2 × 8 per thread | position and previous position |
-| `maps.records`, `maps.deposits` | 32 bytes | N each | what each particle gives the maps in a tick (`maps/records.wgsl`) |
+| `tearCounts` | `atomic<u32>` | 16 | counts and stroke state of the tearing; the places are named in `tearing/shaders/grid.wgsl`. `LOSS` (12) is read by the fabric solver: the share of a pull's guide that broken threads have taken |
+| `looseThreads` | `vec4f` | 2 × 8 per thread | eight points from the rim, then their places one tick before. Fourth numbers, points: root vertex, length of a piece, age in ticks, radius; places before: root on a forward edge (2 × axis + share, 0 = the vertex) and the sprout direction. A ring: the newest takes the place of the oldest |
+| `looseThreadSnapshot`, `looseThreadCounts` | `vec4f`, `u32` | 9 copies and 9 | the threads and their number, per undo step || `maps.records`, `maps.deposits` | 32 bytes | N each | what each particle gives the maps in a tick (`maps/records.wgsl`) |
 | `objectFilm.voxels` | `atomic<u32>` | SDF resolution³ | film on the object: fluid (bits 0-1), amount in 1/1024 (from bit 2) |
 
 On High, the particle buffers take about 34 MB, more than half of it the neighbour lists, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB; the voxel buffer of the object film adds 8 MB and the two record buffers of the maps 4 MB. Rules for all kernels:
