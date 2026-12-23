@@ -18,7 +18,7 @@ const VISIBLE = 0.004;
 
 /** The defaults that part F1 proposes. The shots show them, except for hero-default. */
 const PROPOSED: SettingsPatch = {
-  'post.toneMapping': 'neutral', 'object.clearcoat': 0.8, 'background.colorA': '#f7d9b8', 'background.colorB': '#d9703f',
+  'post.toneMapping': 'neutral', 'object.clearcoat': 0.8, 'background.colorA': '#f7d9b8', 'background.colorB': '#e39468',
 };
 /** Threads so thin that the object can be judged on its own. */
 const BARE: SettingsPatch = { ...PROPOSED, 'fabric.threadThickness': 0.02 };
@@ -89,12 +89,9 @@ const patch = (page: Page, settings: SettingsPatch) => page.evaluate((s) => wind
 const setAsset = (page: Page, ...args: Parameters<NonNullable<Window['stageChecks']>['setAsset']>) =>
   page.evaluate(([slot, picture]) => window.stageChecks!.setAsset(slot, picture), args);
 
-/** Draws one frame and gives its PNG. */
+/** Draws and gives the PNG. The simulation stands still, because its moving cloth would count as a change. */
 async function draw(page: Page): Promise<Buffer> {
-  const data = await page.evaluate(async () => {
-    await window.__fluidFabric!.advance(1);
-    return window.__fluidFabric!.capture();
-  });
+  const data = await page.evaluate(() => window.__fluidFabric!.capture());
   return Buffer.from(data.slice(data.indexOf(',') + 1), 'base64');
 }
 
@@ -110,6 +107,8 @@ const compare = (page: Page, pngs: readonly Buffer[]) => page.evaluate(async (im
   const pixels: Uint8ClampedArray[] = [];
   for (const image of images) {
     const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${image}`)).blob());
+    // The net leaves some pixels translucent, so the picture before would shine through.
+    pen.clearRect(0, 0, width, height);
     pen.drawImage(bitmap, 0, 0, width, height);
     pixels.push(pen.getImageData(0, 0, width, height).data);
   }
@@ -209,8 +208,7 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
 
     test('stands in for missing pictures, and takes new outputs', async ({ page }) => {
       const { noErrors } = await open(page, backend);
-      // The cloth of the stub moves a little from frame to frame, which would count as a change.
-      await patch(page, BARE);
+      await patch(page, PROPOSED);
       const plain = await draw(page);
       await patch(page, { 'background.mode': 'image', 'decal.object.pattern': 'image' });
       const missing = await draw(page);
@@ -267,9 +265,12 @@ test('shots of the object, and of the default scene', async ({ page }) => {
   await save('metal', await draw(page));
   await patch(page, { 'object.metalness': 0, 'object.roughness': 0.5, 'object.color': '#1f1d24', 'object.clearcoat': 1 });
   await save('clearcoat', await draw(page));
-  await patch(page, { ...PROPOSED, 'fabric.threadThickness': 0.3, 'decal.object.pattern': 'stripes', 'decal.object.scale': 0.8, 'decal.object.color': '#6a35d9' });
+  await patch(page, {
+    ...PROPOSED, 'object.color': '#e9e2d8', 'object.roughness': 0.35, 'fabric.threadThickness': 0.08,
+    'decal.object.pattern': 'stripes', 'decal.object.scale': 0.8, 'decal.object.color': '#6a35d9',
+  });
   await save('decal-object', await draw(page));
-  await patch(page, { ...BARE, 'object.color': '#e9e2d8', 'object.roughness': 0.35, 'decal.object.pattern': 'none' });
+  await patch(page, { ...BARE, 'decal.object.pattern': 'none' });
   await pour(page, 70);
   await page.evaluate(() => window.__fluidFabric!.setCamera([-0.05, 0.95, 1.55], [-0.12, 0.62, 0]));
   await page.evaluate(() => window.__fluidFabric!.advance(90));

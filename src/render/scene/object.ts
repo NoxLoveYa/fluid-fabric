@@ -91,7 +91,7 @@ export function createObjectLayer(decal: Decal, openness: Openness): ObjectLayer
     thick(filmAt(vec3(0, 0, step)).a).sub(thick(filmAt(vec3(0, 0, -step)).a)),
   ).div(2 * step);
   const slope = rise.sub(normal.mul(dot(rise, normal)));
-  const filmNormal = transformNormalToView(normalize(normal.sub(slope.mul(FILM_RELIEF))));
+  const filmNormal = transformNormalToView(normalize(normal.sub(slope.mul(cover.mul(FILM_RELIEF)))));
 
   const base = mix(color, mark.rgb, printed);
   const pigment = wet.rgb.div(max(wet.a, 0.004));

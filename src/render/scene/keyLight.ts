@@ -121,7 +121,8 @@ function softShadow(
           // A wide blur on a slope would shade itself, so the needed gap grows with the radius.
           sum.addAssign(texture(depth, at).compare(coord.z.sub(radius.mul(0.05))).r);
         });
-        lit.assign(sum.div(samples));
+        // Fades into the full shadow, which would show a seam otherwise.
+        lit.assign(sum.div(samples).mul(blocked.sub(SEARCH_SAMPLES).negate().div(4).min(1)));
       });
     });
     return lit;
