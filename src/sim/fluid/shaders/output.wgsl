@@ -11,7 +11,7 @@
 @group(0) @binding(24) var<storage, read_write> outVelocity: array<vec4f>;  // velocity, fluid
 
 // Drawing radius over the particle spacing: neighbours at rest spacing overlap well.
-const DRAW_RADIUS = 0.75;
+const DRAW_RADIUS = 0.8;
 
 // The longest eigenvector of a symmetric matrix by power iteration from the given start.
 fn principal(m: mat3x3f, start: vec3f) -> vec3f {
