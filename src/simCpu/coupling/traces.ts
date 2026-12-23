@@ -40,7 +40,10 @@ export class Traces {
   /** After the substeps of a tick: what the particles leave, and what becomes of it. */
   tick(particles: Particles | null, contacts: Contacts, wipe: Wipe | null): void {
     this.ticks++;
-    if (wipe) this.maps.wipe(wipe);
+    if (wipe) {
+      this.maps.wipe(wipe);
+      this.film.wipe(wipe);
+    }
     if (particles) {
       transfer(this.maps, contacts, particles, this.ticks);
       this.film.tick(particles, this.dt);

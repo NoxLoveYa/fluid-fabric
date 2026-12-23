@@ -5,6 +5,8 @@ import type { Settings } from '../../contracts/settings';
 import { FLUID_IDS } from '../../contracts/settings';
 import { HALF_EXTENT, type DistanceField } from '../../geometry/distanceField';
 import { linearColor } from '../../sim/coupling/maps/params';
+import type { Wipe } from '../../sim/fluid/params';
+import { smoothstep } from '../fabric/solver';
 import { ADHERES, FLUID_MASK, type Particles, random } from '../fluid/particles';
 import { readField } from './object';
 
@@ -58,6 +60,30 @@ export class ObjectFilm {
   dryOnly(dt: number): void {
     this.ticks++;
     this.dry(dt);
+  }
+
+  /** One tick under the brush, as fast as the film of the fabric goes (maps/maps.ts). */
+  wipe({ origin: [ox, oy, oz], direction: [dx, dy, dz], radius, reach }: Wipe): void {
+    const { voxels, held } = this;
+    const step = (2 * HALF_EXTENT) / FILM_SIZE;
+    const perSlice = Math.ceil(FILM_SIZE / SLICES) * FILM_SIZE ** 2;
+    for (let slice = 0; slice < SLICES; slice++) {
+      if (held[slice] === 0) continue;
+      for (let voxel = slice * perSlice, end = voxel + perSlice; voxel < end; voxel++) {
+        const word = voxels[voxel]!;
+        if (word === 0) continue;
+        const ax = ((voxel % FILM_SIZE) + 0.5) * step - HALF_EXTENT - ox;
+        const ay = ((Math.floor(voxel / FILM_SIZE) % FILM_SIZE) + 0.5) * step - HALF_EXTENT - oy;
+        const az = (Math.floor(voxel / FILM_SIZE ** 2) + 0.5) * step - HALF_EXTENT - oz;
+        const along = Math.min(reach, Math.max(0, ax * dx + ay * dy + az * dz));
+        const away = Math.hypot(ax - dx * along, ay - dy * along, az - dz * along);
+        const under = 1 - smoothstep(0.6, 1, away / Math.max(radius, 1e-6));
+        if (under <= 0) continue;
+        const left = Math.floor((word >>> 2) * (1 - 0.25 * under));
+        if (left === 0) held[slice]!--;
+        this.store(voxel, left, word & 3);
+      }
+    }
   }
 
   private trace({ x, bits, share, live }: Particles): void {
