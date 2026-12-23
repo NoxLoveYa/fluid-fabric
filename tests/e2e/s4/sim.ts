@@ -282,7 +282,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 
 const api = {
-  openings,  errors, settings, load, set, fabric, step, frames, settle, play, pour, pourStroke, pourTotal, setBudget, living,
+  openings, errors, settings, load, set, fabric, step, frames, settle, play, pour, pourStroke, pourTotal, setBudget, living,
   shares, fabricPositions, triangles, view,
   /** Settings back to their first values, and no fluid. */
   async restart(patch: Partial<Settings> = {}) {

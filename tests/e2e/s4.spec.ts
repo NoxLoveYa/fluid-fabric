@@ -130,7 +130,16 @@ test.describe('coupling', () => {
         }
       }
       const last = await s.shares();
+      // What the readback for tools says of the sides: closed latex has nothing on its inner side.
+      const contact = await s.contact();
+      let inner = 0;
+      let outer = 0;
+      for (let i = 0; i < contact.length; i += 4) {
+        if (contact[i] === -1) inner++;
+        if (contact[i] === 1) outer++;
+      }
       return {
+        inner, outer,
         emitted, live: last.live, finalShare: last.inside / emitted, worstShare: Math.max(...insideShare),
         reachedObject: last.reachedObject / emitted, touched: last.touched / emitted, leastPulled: Math.min(...pulled),
       };
@@ -140,6 +149,8 @@ test.describe('coupling', () => {
     expect(result.emitted).toBeGreaterThanOrEqual(19_900);
     expect(result.leastPulled, 'the drag moves the fabric').toBeGreaterThanOrEqual(0.15);
     expect(result.touched).toBeGreaterThanOrEqual(0.9);
+    expect(result.outer, 'fluid.contact knows the particles on the fabric').toBeGreaterThan(1000);
+    expect(result.inner / result.live).toBeLessThanOrEqual(0.001);
     expect(result.finalShare).toBeLessThanOrEqual(0.001);
     expect(result.reachedObject).toBeLessThanOrEqual(0.001);
   });
