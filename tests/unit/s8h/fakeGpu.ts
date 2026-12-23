@@ -42,6 +42,9 @@ export function fakeGpu() {
     /** Making a buffer or texture of this label throws. */
     broken: null as string | null,
     holdSettle: false,
+    /** Reads of buffers whose label starts with this wait in `reads`. */
+    holdReads: null as string | null,
+    reads: [] as (() => void)[],
     /** Told each buffer and texture as it is made. */
     made: null as ((label: string) => void) | null,
     resource(label: string): Resource {
@@ -80,7 +83,9 @@ export function fakeGpu() {
     // What is read back is all zeros.
     createBuffer: ({ label, size }: { label?: string; size: number }) => Object.assign(gpu.resource(label ?? 'buffer'), {
       size,
-      mapAsync: async () => {},
+      mapAsync: () => (gpu.holdReads && label?.startsWith(gpu.holdReads)
+        ? new Promise<void>((resolve) => gpu.reads.push(resolve))
+        : Promise.resolve()),
       getMappedRange: () => new ArrayBuffer(size),
       unmap() {},
     }),

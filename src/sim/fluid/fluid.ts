@@ -233,6 +233,8 @@ export async function createFluid(context: FluidContext, field: FieldTexture, se
   let bad = 0;
   /** Counters that were on their way at a clear are out of date. */
   let epoch = 0;
+  /** Substeps that have put particles out. */
+  let emissions = 0;
 
   const groups = () => Math.ceil(current.slots / 64);
   const overSlots = (pass: GPUComputePassEncoder, ...kernels: Kernel[]) => {
@@ -286,6 +288,7 @@ export async function createFluid(context: FluidContext, field: FieldTexture, se
           const stream = between(from ?? pour, pour, (i + 1) / substeps);
           emitGroups = nozzle.emit(data, (at + PARAMS_BYTES) / 4, stream, ring, tier.particleSpacing, dt);
           if (emitGroups > 0) {
+            emissions++;
             poured.add(pour.fluid);
             const [first, count] = new Uint32Array(data, at + PARAMS_BYTES, 2);
             newest = { first: first!, count: count!, at: stream.position };
@@ -378,7 +381,7 @@ export async function createFluid(context: FluidContext, field: FieldTexture, se
       const staging = free.pop();
       if (!staging) return null;
       encoder.copyBufferToBuffer(b.counts, 0, staging, 0, 16);
-      const sentAt = epoch;
+      const [sentAt, emitted] = [epoch, emissions];
       return async () => {
         try {
           await staging.mapAsync(GPUMapMode.READ);
@@ -391,6 +394,12 @@ export async function createFluid(context: FluidContext, field: FieldTexture, se
         if (sentAt !== epoch) return;
         bad = removed!;
         live = alive!;
+        // With nothing alive and nothing new since, the slots are free again, and no pass runs over them.
+        if (live === 0 && emissions === emitted) {
+          ring.clear();
+          outputs.fluid.count = outputs.strings.count = 0;
+          return;
+        }
         if (springsExist) outputs.strings.count = Math.min(maxStrings, strings! + STRING_MARGIN);
       };
     },

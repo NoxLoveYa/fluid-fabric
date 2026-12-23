@@ -147,9 +147,9 @@ describe('the creation of a simulation', () => {
 });
 
 describe('a running simulation', () => {
-  const frame = (tool?: 'cut', timeScale = 1): FrameInput => ({
+  const frame = (tool?: 'cut' | 'pour', timeScale = 1, phase: 'down' | 'up' = 'down'): FrameInput => ({
     deltaSeconds: 0.05, timeScale, gravity: [0, -5, 0], cameraForward: [0, 0, -1],
-    pointers: tool ? [{ pointerId: 1, tool, phase: 'down', origin: [0, 0, 4], direction: [0, 0, -1], pressure: 1 }] : [],
+    pointers: tool ? [{ pointerId: 1, tool, phase, origin: [0, 0, 4], direction: [0, 0, -1], pressure: 1 }] : [],
   });
   const running = async (): Promise<Simulation> => {
     const made = create();
@@ -193,5 +193,34 @@ describe('a running simulation', () => {
     fake.passes.length = 0;
     simulation.step(frame());
     expect(fake.passes.includes('fabricEdit/cut')).toBe(cuts);
+  });
+
+  const fluidPasses = () => fake.passes.filter((label) => label?.startsWith('fluid.'));
+
+  it('spends nothing on a fluid of which nothing is left', async () => {
+    const simulation = await running();
+    for (let i = 0; i < 3; i++) simulation.step(frame('pour'));
+    simulation.step(frame('pour', 1, 'up'));
+    // The counters say that no particle lives. A few frames, as not every one of them finds a buffer to read into.
+    for (let i = 0; i < 3; i++) {
+      await idle();
+      simulation.step(frame());
+    }
+    fake.passes.length = 0;
+    simulation.step(frame());
+    expect(fluidPasses()).toEqual([]);
+  });
+
+  it('keeps what left the nozzle after the counters were read', async () => {
+    const simulation = await running();
+    fake.holdReads = 'fluid.readCounts';
+    for (let i = 0; i < 2; i++) simulation.step(frame('pour'));
+    simulation.step(frame('pour', 1, 'up'));
+    // The read of the first frame: the second one has poured since.
+    fake.reads[0]!();
+    await idle();
+    fake.passes.length = 0;
+    simulation.step(frame());
+    expect(fluidPasses()).not.toEqual([]);
   });
 });
