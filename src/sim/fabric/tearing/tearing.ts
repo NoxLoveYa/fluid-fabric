@@ -78,6 +78,8 @@ export interface TornFabric {
 export interface Tearing {
   /** Dead cells. */
   readonly torn: number;
+  /** Grows on undo and reset: what was asked about the cloth before them no longer holds. */
+  readonly epoch: number;
   /** The loose threads at torn rims. */
   readonly threads: SegmentOutputs;
   /** The buffers behind `threads`, which tests read back. */
@@ -244,6 +246,9 @@ export async function createTearing(
   return {
     get torn() {
       return torn;
+    },
+    get epoch() {
+      return epoch;
     },
     get threads() {
       return loose.outputs;

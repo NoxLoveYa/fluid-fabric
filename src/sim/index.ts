@@ -63,6 +63,8 @@ class GpuSimulation implements Simulation {
   private readonly badInIntervals: number[] = [];
   private badSeen = 0;
   private disposed = false;
+  /** Everything that was made for the object that is shown. */
+  private objectPool?: GpuPool;
   private readonly unwatch: () => void;
   private loading: Promise<void> = Promise.resolve();
   private pendingHits: SimEvents['pointerHit'][] = [];
@@ -221,6 +223,8 @@ class GpuSimulation implements Simulation {
       : null;
     if (!readPick) this.tools.putBack(requests);
 
+    // A cut that is answered after an undo or a reset belongs to the cloth from before.
+    const torn = tearing.epoch;
     const readTime = timer.finish(encoder);
     device.queue.submit([encoder.finish()]);
     void readFluid?.();
@@ -236,7 +240,9 @@ class GpuSimulation implements Simulation {
       if (this.disposed || fabric !== this.fabric) return;
       requests.forEach((request, i) => {
         if (request.purpose === 'hit') this.pendingHits.push(pointerHit(request.pointerId, request.ray, hits[i]!, fabric.field));
-        else if (request.purpose === 'cut') tearing.cut(request.stroke!, hits[i]!);
+        else if (request.purpose === 'cut') {
+          if (tearing.epoch === torn) tearing.cut(request.stroke!, hits[i]!);
+        }
         else this.tools.answer(request, hits[i]!);
       });
     });
@@ -327,65 +333,70 @@ class GpuSimulation implements Simulation {
     const state = await rest;
     if (this.disposed) return;
 
-    // Fabric and fluid make all of their buffers before they first wait, so the scope holds these and nothing else.
-    this.device.pushErrorScope('out-of-memory');
-    const sdf = createFieldTexture(this.context.pool.scope(), state.field);
-    const making = createFabric(this.context, state, sdf);
-    const pouring = createFluid({ ...this.context, modules: this.fluidModules }, sdf, this.seed);
-    const scope = this.device.popErrorScope();
-    const [made, poured] = await Promise.allSettled([making, pouring]);
-    const full = await scope;
-    const discard = () => {
-      if (made.status === 'fulfilled') made.value.destroy();
-      if (poured.status === 'fulfilled') poured.value.destroy();
-      sdf.destroy();
+    // One scope for the whole object, so that a failure or a dispose also destroys what a part made before it failed.
+    const pool = this.context.pool.scope();
+    const context = { ...this.context, pool };
+    // Running out of memory is silent unless a scope asks. Each part makes its buffers before it first waits, so its
+    // scope holds these and nothing else.
+    const scopes: Promise<GPUError | null>[] = [];
+    const scoped = <T>(make: () => T): T => {
+      this.device.pushErrorScope('out-of-memory');
+      try {
+        return make();
+      } finally {
+        scopes.push(this.device.popErrorScope());
+      }
     };
-    if (made.status === 'rejected' || poured.status === 'rejected' || full) {
-      discard();
-      if (made.status === 'rejected') throw made.reason;
-      if (poured.status === 'rejected') throw poured.reason;
-      throw new Error(`Out of graphics memory: ${full!.message}`);
-    }
-    const [fabric, fluid] = [made.value, poured.value];
+    const check = async (parts: readonly PromiseSettledResult<unknown>[]): Promise<void> => {
+      const full = (await Promise.all(scopes)).find((error) => error);
+      const failed = parts.find((part) => part.status === 'rejected');
+      if (!full && !failed) return;
+      pool.destroy();
+      if (full) throw Object.assign(new Error(`Out of graphics memory: ${full.message}`), { code: 'out-of-memory' });
+      throw failed!.reason;
+    };
+
+    const [sdf, making, pouring] = scoped(() => {
+      const field = createFieldTexture(pool.scope(), state.field);
+      return [
+        field, createFabric(context, state, field), createFluid({ ...context, modules: this.fluidModules }, field, this.seed),
+      ] as const;
+    });
+    await check(await Promise.allSettled([making, pouring]));
+    if (this.disposed) return pool.destroy();
+    const [fabric, fluid] = await Promise.all([making, pouring]);
 
     // The maps read what the coupling finds; the tearing needs neither.
-    const joining = createCoupling({ ...this.context, modules: this.couplingModules, tier: this.spec }, fabric, fluid);
-    const soaking = joining.then((coupling) =>
-      createMaps({ ...this.context, modules: this.mapsModules, tier: this.spec }, fabric, fluid, coupling.maps));
-    const ripping = createTearing({ ...this.context, modules: this.tearingModules }, fabric, this.seed, {
+    const joining = scoped(() =>
+      createCoupling({ ...context, modules: this.couplingModules, tier: this.spec }, fabric, fluid));
+    const soaking = joining.then((coupling) => scoped(() =>
+      createMaps({ ...context, modules: this.mapsModules, tier: this.spec }, fabric, fluid, coupling.maps)));
+    const ripping = scoped(() => createTearing({ ...context, modules: this.tearingModules }, fabric, this.seed, {
       torn: (event) => this.emit('tear', event),
       depth: (steps) => this.emit('undoDepth', steps),
-    });
-    const [joined, soaked, tearable] = await Promise.allSettled([joining, soaking, ripping]);
-    const discardAll = () => {
-      for (const part of [soaked, joined, tearable]) if (part.status === 'fulfilled') part.value.destroy();
-      discard();
-    };
-    if (joined.status === 'rejected' || soaked.status === 'rejected' || tearable.status === 'rejected') {
-      discardAll();
-      throw [joined, soaked, tearable].find((part) => part.status === 'rejected')!.reason;
-    }
+    }));
+    await check(await Promise.allSettled([joining, soaking, ripping]));
+    if (this.disposed) return pool.destroy();
+    const [coupling, maps, tearing] = await Promise.all([joining, soaking, ripping]);
     this.settle(fabric);
     // A new object waits until it has settled, and the old one stays meanwhile. The first one has nothing to stay, and
     // the renderer is set up while the GPU settles; the queue holds its first frame back until then.
     if (this.fabric) await this.device.queue.onSubmittedWorkDone();
-    if (this.disposed) {
-      discardAll();
-      return;
-    }
-
+    if (this.disposed) return pool.destroy();
     const old = this.fabric as Fabric | undefined;
     const oldFluid = this.fluid as Fluid | undefined;
     const oldCoupling = this.coupling as Coupling | undefined;
     const oldMaps = this.maps as Maps | undefined;
     const oldTearing = this.tearing as Tearing | undefined;
     const oldSdf = this.sdf as FieldTexture | undefined;
+    const oldPool = this.objectPool;
+    this.objectPool = pool;
     this.sdf = sdf;
     this.fabric = fabric;
     this.fluid = fluid;
-    this.coupling = joined.value;
-    this.maps = soaked.value;
-    this.tearing = tearable.value;
+    this.coupling = coupling;
+    this.maps = maps;
+    this.tearing = tearing;
     this.fluid.setBudget(this.budget);
     this.nozzle = null;
     this.tools.clear();
@@ -399,8 +410,8 @@ class GpuSimulation implements Simulation {
       fabric: fabric.outputs,
       fluid: this.fluid.outputs.fluid,
       strings: this.fluid.outputs.strings,
-      threads: tearable.value.threads,
-      objectFilm: { map: soaked.value.objectFilm.texture, halfExtent: HALF_EXTENT },
+      threads: tearing.threads,
+      objectFilm: { map: maps.objectFilm.texture, halfExtent: HALF_EXTENT },
     };
     if (!old) return;
     // The stage lets go of the old attributes when it binds the new ones, so they are destroyed only after that.
@@ -412,6 +423,7 @@ class GpuSimulation implements Simulation {
     old.destroy();
     oldFluid?.destroy();
     oldSdf?.destroy();
+    oldPool?.destroy();
   }
 
   private settle(fabric: Fabric): void {
@@ -438,7 +450,6 @@ class GpuSimulation implements Simulation {
       fabric.adopt(pass);
       fabric.writeOutputs(pass);
     });
-    this.previousInner = innerStep(1, substeps, iterations);
   }
 
   private async watchGuard(fabric: Fabric, fluid: Fluid): Promise<void> {
