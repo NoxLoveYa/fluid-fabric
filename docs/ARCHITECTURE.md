@@ -124,7 +124,9 @@ The rest lengths are the wrapped lengths divided by 1.15, so the fabric is under
 
 ### Holding on, pulling and tearing
 
-On the GPU a new fabric first runs 960 ticks without anchors, and the shape that it settles into becomes its rest shape. Hems are fixed. All remaining vertices have a weak spring to its place on the object, which weakens with damage. Where a new fabric settles without tension, the spring is up to six times stronger, because the threads do not hold that place. This keeps the fabric from drifting, lets it snap back, and lets torn flaps hang.
+On the GPU a new fabric first runs 960 ticks without anchors, and the shape that it settles into becomes its rest shape. Hems are fixed. All remaining vertices have a weak spring to their place on the object, which weakens with damage. This keeps the fabric from drifting and lets torn flaps hang.
+
+A grab moves one vertex and guides those around it, along the pull only, into a tent with a rounded tip, because threads under a point load make a needle. The reach grows with the pull and the tool radius and shrinks with stretch. From 0.4 to 2.5 s after a release, in an upright scene, every vertex is moved home, and one whose way home leads into the object passes through it.
 
 Tearing never splits vertices. Each vertex stores one word with six edge bits, one cell bit and a damage value.
 
