@@ -7,19 +7,23 @@ const OPTIONAL_FEATURES: readonly GPUFeatureName[] = ['timestamp-query', 'float3
 /** The browser offers neither WebGPU nor WebGL2. */
 export class NoGraphicsError extends Error {}
 
-/** Uses WebGL2 when it is forced, and when the browser offers no WebGPU adapter. Rejects with NoGraphicsError. */
+/** Uses WebGL2 when it is forced, and when the browser gives no WebGPU adapter or device. Rejects with NoGraphicsError. */
 export async function createGpuContext(canvas: HTMLCanvasElement, forceWebgl2: boolean): Promise<GpuContext> {
   // No powerPreference: Chromium on Windows ignores it and logs a warning, which the checks count as an error.
   const adapter = forceWebgl2 ? null : ((await navigator.gpu?.requestAdapter()) ?? null);
-  if (!adapter) {
+  // A browser can offer an adapter and then refuse the device. WebGL2 still works there.
+  const device = adapter && (await adapter.requestDevice({
+    requiredFeatures: OPTIONAL_FEATURES.filter((feature) => adapter.features.has(feature)),
+  }).catch((error: unknown) => {
+    console.warn(error);
+    return null;
+  }));
+  if (!device) {
     if (!document.createElement('canvas').getContext('webgl2')) throw new NoGraphicsError('No WebGPU and no WebGL2');
     const renderer = new WebGPURenderer({ canvas, antialias: true, forceWebGL: true });
     await renderer.init();
     return { backend: 'webgl2', renderer, device: null };
   }
-  const device = await adapter.requestDevice({
-    requiredFeatures: OPTIONAL_FEATURES.filter((feature) => adapter.features.has(feature)),
-  });
   const renderer = new WebGPURenderer({ canvas, antialias: true, device });
   await renderer.init();
   return { backend: 'webgpu', renderer, device };

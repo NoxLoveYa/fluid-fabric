@@ -1,5 +1,6 @@
 // What the page says when there is no scene to show, and short messages over the scene.
 
+import { isOutOfMemory } from '../app/outOfMemory';
 import type { SimErrorCode } from '../contracts/simulation';
 import { el, uniqueId } from './dom';
 
@@ -7,11 +8,14 @@ const MESSAGE_SECONDS = 6;
 
 const loading = document.querySelector<HTMLElement>('#loading')!;
 const notice = document.querySelector<HTMLElement>('#notice')!;
+/** Always in the page. Many screen readers say nothing about text that appears together with its element. */
+const spoken = document.querySelector<HTMLElement>('#spoken')!;
 const covered = () => document.querySelectorAll<HTMLElement>('#scene, #interface');
 
 export function hideLoading(): void {
   loading.classList.add('gone');
-  loading.addEventListener('transitionend', () => loading.remove(), { once: true });
+  // Not on 'transitionend': with reduced motion there is no transition.
+  setTimeout(() => loading.remove(), 500);
   document.documentElement.dataset.ready = '';
 }
 
@@ -22,11 +26,10 @@ interface NoticeOptions {
   readonly stays?: boolean;
   readonly seconds?: number;
   readonly action?: { readonly label: string; readonly run: () => void };
-  readonly link?: { readonly label: string; readonly href: string } | undefined;
 }
 let hideTimer = 0;
 
-export function notify(message: string, { stays, seconds = MESSAGE_SECONDS, action, link }: NoticeOptions = {}): void {
+export function notify(message: string, { stays, seconds = MESSAGE_SECONDS, action }: NoticeOptions = {}): void {
   clearTimeout(hideTimer);
   notice.replaceChildren(el('p', {}, message));
   if (action) {
@@ -37,13 +40,13 @@ export function notify(message: string, { stays, seconds = MESSAGE_SECONDS, acti
     });
     notice.append(button);
   }
-  if (link) notice.append(el('a', { class: 'text-button', href: link.href }, link.label));
-  if (stays && !link) {
+  if (stays) {
     const close = el('button', { type: 'button', class: 'text-button quiet' }, 'Dismiss');
     close.addEventListener('click', hideNotice);
     notice.append(close);
   }
   notice.hidden = false;
+  spoken.textContent = message;
   if (!stays) hideTimer = window.setTimeout(hideNotice, seconds * 1000);
 }
 
@@ -52,6 +55,7 @@ function hideNotice(): void {
   notice.hidden = true;
   // Whoever looks for a message must not find one that is over: the loading message would come back after every quick task.
   notice.replaceChildren();
+  spoken.textContent = '';
 }
 
 // ---------- full screens ----------
@@ -92,7 +96,10 @@ function showScreen(title: string, text: string, detail: string | null, actions:
   );
   function close(): void {
     screen.remove();
-    for (const part of covered()) part.inert = false;
+    // A new screen can have taken its place.
+    if (document.querySelector('.screen')) return;
+    // The interface stays out of reach when the user had hidden it.
+    for (const part of covered()) part.inert = part.classList.contains('hidden');
     document.querySelector<HTMLElement>('#scene')!.focus();
   }
   for (const part of covered()) part.inert = true;
@@ -141,7 +148,34 @@ export const describeProblem = (code: SimErrorCode, message: string) =>
 
 /** For fatal errors. The screen closes when `restart` is done, and says why when it fails. */
 export function showStopped(code: SimErrorCode, detail: string, restart: (lowQuality: boolean) => Promise<void>): void {
-  const again = { label: 'Start again', run: () => restart(false) };
-  const low = { label: 'Start at low quality', run: () => restart(true) };
+  // When the memory runs out during the restart, the screen for that takes the place of this one.
+  const run = (lowQuality: boolean) => () => restart(lowQuality).catch((error: unknown) => {
+    if (!isOutOfMemory(error)) throw error;
+    showStopped('out-of-memory', error instanceof Error ? error.message : String(error), restart);
+  });
+  const again = { label: 'Start again', run: run(false) };
+  const low = { label: 'Start at low quality', run: run(true) };
   showScreen(...STOPPED[code], detail, code === 'out-of-memory' ? [low, again] : [again]);
+}
+
+/** For a start that failed. There is nothing to restart yet, so both ways load the page again. */
+export function showStartFailed(error: unknown): void {
+  const reload = (lowQuality: boolean) => () => new Promise<void>(() => {
+    if (lowQuality) {
+      const address = new URL(location.href);
+      address.searchParams.set('tier', 'low');
+      history.replaceState(null, '', address);
+    }
+    location.reload();
+  });
+  const again = { label: 'Try again', run: reload(false) };
+  const low = { label: 'Start at low quality', run: reload(true) };
+  if (isOutOfMemory(error)) showScreen(...STOPPED['out-of-memory'], null, [low, again]);
+  else {
+    showScreen(
+      'The scene did not start',
+      'Something went wrong while it was being set up. Trying again often helps. If it does not, start at low quality.',
+      null, [again, low],
+    );
+  }
 }
