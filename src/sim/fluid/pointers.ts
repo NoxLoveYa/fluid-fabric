@@ -1,12 +1,15 @@
-// The held pointers of the fluid tools: pour and wipe. Blow acts on fabric and fluid alike, so it comes from the
-// fabric tools. No GPU here.
+// The held pointers of the fluid tools: pour, wipe, and poke, which the fabric feels too. Blow acts on fabric and fluid
+// alike, so it comes from the fabric tools. No GPU here.
 
 import type { PointerSample, SimTool, Vec3 } from '../../contracts/simulation';
 import { HALF_EXTENT, type DistanceField } from '../../geometry/distanceField';
 import { raycastField } from '../fabric/pointerHit';
-import type { Wipe } from './params';
+import type { Poke, Wipe } from './params';
 
-export const FLUID_TOOLS: ReadonlySet<SimTool> = new Set(['pour', 'wipe']);
+export const FLUID_TOOLS: ReadonlySet<SimTool> = new Set(['pour', 'wipe', 'poke']);
+
+/** A finger goes no deeper into a lump than this. */
+const DENT_DEEPEST = 0.08;
 
 export class FluidPointers {
   private readonly held = new Map<number, PointerSample>();
@@ -50,6 +53,15 @@ export class FluidPointers {
     }).filter((hit) => hit !== null);
     const reach = hits.length > 0 ? Math.max(...hits) : Math.hypot(...origin) + HALF_EXTENT;
     return { origin, direction, from, radius, reach: reach + radius };
+  }
+
+  /** The finger of a held poke pointer: along its ray up to just behind the object, or through the scene beside it. */
+  poke(field: DistanceField, radius: number, strength: number): Poke | null {
+    const sample = this.of('poke');
+    if (!sample) return null;
+    const { origin, direction, pressure } = sample;
+    const reach = (raycastField(field, origin, direction) ?? Math.hypot(...origin) + HALF_EXTENT) + 0.02;
+    return { origin, direction, radius, reach, depth: Math.min(DENT_DEEPEST, radius) * strength * pressure };
   }
 
   clear(): void {

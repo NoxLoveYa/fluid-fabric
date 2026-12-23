@@ -176,6 +176,85 @@ test('a pour of jelly lands as a lump, not as beads, and stays up on the knot', 
   noErrors();
 });
 
+test('jelly quivers after a pull and after a poke, and then rests', async ({ page }) => {
+  const noErrors = await open(page);
+  const found = await page.evaluate(async () => {
+    const app = window.__fluidFabric!;
+    app.patchSettings({ 'pour.fluid': 'jelly' });
+    const act = async (tool: 'pour' | 'grab' | 'poke', phase: 'down' | 'move' | 'up', x: number, y: number, frames: number) => {
+      app.setTool(tool);
+      app.pointer({ phase, x: x / 1280, y: y / 720 });
+      await app.advance(frames);
+    };
+    // Frame by frame: the middle of what is drawn of the lump, and of its quarter that sticks out farthest.
+    const record = async (frames: number) => {
+      const trace: { middle: number[]; outer: number[] }[] = [];
+      for (let f = 0; f < frames; f++) {
+        await app.advance(1);
+        const particle = await app.simulation.readback('fluid.position');
+        const live: number[][] = [];
+        for (let p = 0; p < particle.length; p += 4) {
+          if (particle[p + 3]! > 0 && particle[p + 1]! > 0.3) live.push([particle[p]!, particle[p + 1]!, particle[p + 2]!]);
+        }
+        const out = (p: number[]) => 0.2 * p[0]! + 0.75 * p[1]! + 0.63 * p[2]!;
+        const mean = (list: number[][]) => [0, 1, 2].map((a) => list.reduce((sum, p) => sum + p[a]!, 0) / Math.max(1, list.length));
+        live.sort((a, b) => out(b) - out(a));
+        trace.push({ middle: mean(live), outer: mean(live.slice(0, live.length >> 2)) });
+      }
+      return trace;
+    };
+    // Along the direction in which it starts off from where it comes to rest.
+    const swing = (points: number[][], from: number) => {
+      const rest = [0, 1, 2].map((a) => points.slice(-10).reduce((sum, p) => sum + p[a]!, 0) / 10);
+      const offsets = points.map((p) => p.map((v, a) => v - rest[a]!));
+      const start = offsets[from]!;
+      const length = Math.hypot(...start) || 1;
+      return offsets.map((o) => o.reduce((sum, v, a) => sum + (v * start[a]!) / length, 0));
+    };
+    const travel = (points: number[][]) => Math.max(...points.slice(-20).map((p) => Math.hypot(...p.map((v, a) => v - points.at(-1)![a]!))));
+
+    await act('pour', 'down', 690, 215, 60);
+    await act('pour', 'up', 690, 215, 180);
+    await act('grab', 'down', 765, 232, 4);
+    for (let i = 1; i <= 8; i++) await act('grab', 'move', 765 + 12 * i, 232 - 7 * i, 1);
+    await app.advance(20);
+    app.pointer({ phase: 'up', x: 861 / 1280, y: 176 / 720 });
+    const pulled = await record(120);
+    await act('poke', 'down', 690, 225, 20);
+    app.pointer({ phase: 'up', x: 690 / 1280, y: 225 / 720 });
+    const poked = await record(120);
+
+    // The turns of the swing after the pull: 3 mm or more one way, then 3 mm back.
+    const middle = swing(pulled.map((t) => t.middle), 0);
+    const turns: number[] = [];
+    let way = -1;
+    let far = middle[0]!;
+    for (const value of middle) {
+      if ((value - far) * way > 0) far = value;
+      else if (Math.abs(value - far) > 0.003) {
+        turns.push(far);
+        way = -way;
+        far = value;
+      }
+    }
+    const outer = swing(poked.map((t) => t.outer), 3).slice(0, 60);
+    return {
+      turns: turns.length,
+      amplitude: Math.max(0, ...turns.slice(1).map((value, i) => Math.abs(value - turns[i]!))),
+      dent: Math.max(...outer) - Math.min(...outer),
+      pullTravel: travel(pulled.map((t) => t.middle)),
+      pokeTravel: travel(poked.map((t) => t.outer)),
+    };
+  });
+  console.log('wobble', JSON.stringify(found));
+  expect(found.turns, 'turns of the lump after a pull').toBeGreaterThanOrEqual(3);
+  expect(found.amplitude, 'largest swing between two turns').toBeGreaterThan(0.008);
+  expect(found.dent, 'how far the outer side moves after a poke').toBeGreaterThan(0.008);
+  expect(found.pullTravel, 'movement in the last 20 frames after the pull').toBeLessThan(0.004);
+  expect(found.pokeTravel, 'movement in the last 20 frames after the poke').toBeLessThan(0.004);
+  noErrors();
+});
+
 test('a flick of the wet net keeps its ink', async ({ page }) => {
   const noErrors = await open(page);
   const at = (tool: 'pour' | 'grab', phase: 'down' | 'move' | 'up', x: number, y: number, frames: number) =>

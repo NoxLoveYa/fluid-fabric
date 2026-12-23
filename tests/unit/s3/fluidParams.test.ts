@@ -69,6 +69,16 @@ describe('fluidNumbers', () => {
     }
   });
 
+  it('wobbles an elastic fluid alone, a firmer one faster and for longer', () => {
+    expect([of('ink').wobbleGain, of('water').wobbleGain, of('glue').wobbleGain]).toEqual([0, 0, 0]);
+    const [soft, firm] = [0.6, 1].map((e) => of('jelly', { 'fluid.jelly.elasticity': e }));
+    expect(soft!.wobbleGain).toBeGreaterThan(0);
+    expect(firm!.wobbleStiffness).toBeGreaterThan(soft!.wobbleStiffness);
+    const ratio = (n: typeof soft) => n!.wobbleDamping / (2 * Math.sqrt(n!.wobbleStiffness));
+    expect(ratio(firm)).toBeLessThan(ratio(soft));
+    expect(ratio(firm)).toBeGreaterThan(0);
+  });
+
   it('pulls only a firm fluid towards the object after it has touched the net', () => {
     expect([of('ink').objectGrip, of('water').objectGrip, of('glue').objectGrip]).toEqual([0, 0, 0]);
     expect(of('jelly').objectGrip).toBeGreaterThan(0);

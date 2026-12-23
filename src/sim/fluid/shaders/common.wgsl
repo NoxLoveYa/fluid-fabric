@@ -7,7 +7,7 @@ struct Fluid {
   spring: vec4f,  // elastic stiffness, pull-only stiffness, plastic flow of one substep, breaking stretch
   extra: vec4f,   // mass density, 1 with springs, longest rest length, chance to splash
   thread: vec4f,  // seconds that a thread lasts (0 none), depth at which it breaks at the latest, static friction, firmness
-  lump: vec4f,    // of a firm fluid: added pull towards the object after it has touched the net
+  lump: vec4f,    // added pull towards the object after touching the net, then the wobble: spring, damping, share drawn
 }
 
 struct Params {
@@ -22,6 +22,9 @@ struct Params {
   wipeDirection: vec4f,  // w: farthest distance along the ray
   fluids: array<Fluid, 4>,
   wipeFrom: vec4f,       // the ray of the brush at the last tick
+  pokeOrigin: vec4f,     // w: radius, 0 without a poke
+  pokeDirection: vec4f,  // w: farthest distance along the ray
+  poke: vec4f,           // x: depth of the dent
 }
 
 struct Particle {
