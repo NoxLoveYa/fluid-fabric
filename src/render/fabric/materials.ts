@@ -30,7 +30,10 @@ function curled(): Node<'vec3'> {
   return positionLocal.add(attribute('normal', 'vec4').xyz.mul(curl.mul(curl).mul(CURL)));
 }
 
-/** shortcut: tells lifted cloth from its stretch, so slack flaps count as resting; use the object depth once F3 has it. */
+/**
+ * shortcut: tells lifted cloth from its stretch, so slack flaps count as resting; the shadow camera cannot see the
+ * distance to the object, so upgrade when the simulation stores it per vertex.
+ */
 const lifted = () => smoothstep(LIFTED[0], LIFTED[1], attribute('position', 'vec4').w);
 
 export function clothMaterial(look: FabricLook, type: FabricType, maps: FabricMaps, openness: Openness, front: boolean): MeshPhysicalNodeMaterial {
