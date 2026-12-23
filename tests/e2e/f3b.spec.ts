@@ -83,8 +83,12 @@ const measureRope = (page: Page) => page.evaluate(async () => {
   const { width, height, data } = await window.passes!.read('fluid surface');
   const rows: { left: number; right: number; bumps: number }[] = [];
   for (let y = Math.round(height * 0.25); y < height * 0.56; y++) {
-    const inside = Array.from({ length: width }, (_, x) => x).filter((x) => x > width * 0.4 && x < width * 0.6 && data[(y * width + x) * 4 + 2]! > 0.5);
-    const [left, right] = [inside[0]!, inside.at(-1)!];
+    // The widest run of fluid is the rope. Loose drops that fly beside it have an outline of their own.
+    let [left, right] = [0, -1];
+    for (let x = Math.round(width * 0.4), from = x; x < width * 0.6; x++) {
+      if (!(data[(y * width + x) * 4 + 2]! > 0.5)) from = x + 1;
+      else if (x - from > right - left) [left, right] = [from, x];
+    }
     // Turns back of the normal from left to right. One round body has none.
     let bumps = 0;
     for (let x = left + 3; x < right - 2; x++) bumps += Math.max(0, data[(y * width + x) * 4]! - data[(y * width + x + 1) * 4]!);
@@ -96,20 +100,21 @@ const measureRope = (page: Page) => page.evaluate(async () => {
     rows.push({ left: cross(left, left - 1), right: cross(right, right + 1), bumps });
   }
   const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
-  const stray = (values: number[]) => Math.sqrt(mean(values.slice(20, -20).map((v, i) => (v - mean(values.slice(i, i + 41))) ** 2)));
+  // Over 21 rows, two particles: a strand that falls in a bend is no fault of its surface. Most of the outline counts, not
+  // the few rows where a drop touches it.
+  const stray = (values: number[]) => values.slice(10, -10).map((v, i) => Math.abs(v - mean(values.slice(i, i + 21)))).sort((p, q) => p - q)[Math.floor((values.length - 20) * 0.8)]!;
   return { rows: rows.length, wave: (stray(rows.map((r) => r.left)) + stray(rows.map((r) => r.right))) / 2, bumps: mean(rows.map((r) => r.bumps)) };
 });
 
-/** How far the outline may stray, in pixels. Before: ink 0.29 to 3.5, jelly 0.24, glue 0.28. Now: ink 0.20 to 0.46, jelly and glue 0.18. */
-const STRAY = { ink: 0.5, jelly: 0.22, glue: 0.23 } as const;
 for (const fluid of ['ink', 'jelly', 'glue'] as const) test(`a falling rope of ${fluid} is one smooth round body`, async ({ page }) => {
   await pour(page, fluid, 45);
   await shoot(page, `rope-${fluid}`, ROPE);
   const rope = await measureRope(page);
   console.log(`rope ${fluid}: outline strays ${rope.wave.toFixed(3)} px, normal turns back by ${rope.bumps.toFixed(4)}`);
   expect(rope.rows).toBeGreaterThan(150);
-  expect(rope.wave).toBeLessThan(STRAY[fluid]);
-  // Before: 0.22 to 0.57. Now: 0.02 to 0.07.
+  // Twelve runs each. Before: 0.156 to 0.186 pixels. Now: 0.085 to 0.093.
+  expect(rope.wave).toBeLessThan(0.13);
+  // Before: 0.22 to 0.57. Now: 0.02.
   expect(rope.bumps).toBeLessThan(0.1);
 });
 
