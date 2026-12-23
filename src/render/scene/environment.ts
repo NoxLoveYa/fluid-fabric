@@ -30,14 +30,21 @@ export function createEnvironment(renderer: WebGPURenderer, first: EnvironmentNa
     const { dome: sky, panels: lights } = RIGS[name];
     scene.add(new Mesh(domeGeometry(sky), dome), ...lights.map((panel, i) => panelMesh(panel, panels, i + 1)));
     const target = generator.fromScene(scene, 0, 0.1, 100, { size: faceSize, ...(renderTarget && { renderTarget }) });
-    for (const child of scene.children) (child as Mesh).geometry.dispose();
+    for (const child of scene.children as Mesh[]) {
+      child.geometry.dispose();
+      // The materials live on, and without this three.js would keep a render object for every one of these meshes.
+      child.dispatchEvent({ type: 'dispose' } as never);
+    }
     return target;
   }
 
   const target = draw(first);
+  let drawn = first;
   return {
     texture: target.texture,
-    show: (name) => void draw(name, target),
+    show(name) {
+      if (name !== drawn) draw((drawn = name), target);
+    },
     dispose() {
       target.dispose();
       generator.dispose();
