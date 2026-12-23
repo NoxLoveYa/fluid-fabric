@@ -56,11 +56,40 @@ describe('CPU simulation', () => {
     expect([simulation.kind, tier, generation]).toEqual(['cpu', 'lite', 1]);
     expect(fabric.position.array.length).toBe(fabric.vertexCount * 4);
     expect(fabric.position.array.some((x) => x !== 0)).toBe(true);
-    expect([...simulation.capabilities.tools].sort()).toEqual(['blow', 'cut', 'grab', 'poke']);
+    expect([...simulation.capabilities.tools].sort()).toEqual(['blow', 'cut', 'grab', 'poke', 'pour']);
     const changed: SimOutputs[] = [];
     simulation.on('outputsChanged', (outputs) => changed.push(outputs));
     await simulation.loadObject(await meshOf('sphere'));
     expect(changed.map((outputs) => outputs.generation)).toEqual([2]);
+    simulation.dispose();
+  }, 120_000);
+
+  it('pours: particles in the outputs, the readbacks, the stats and the nozzle', async () => {
+    const { host } = standIn();
+    const simulation = await create(host);
+    const pointers = [{
+      pointerId: 1, tool: 'pour' as const, phase: 'down' as const, pressure: 1,
+      origin: [0, 0.3, 3] as const, direction: [0, 0, -1] as const,
+    }];
+    for (let i = 0; i < 20; i++) {
+      simulation.step({ ...FRAME, pointers: i === 0 ? pointers : [] });
+      await simulation.idle();
+    }
+    const { count, maxCount, position, velocity } = simulation.outputs.fluid;
+    expect(count).toBeGreaterThan(0);
+    expect(maxCount).toBe(4096);
+    expect(simulation.stats.liveParticles).toBe(count);
+    expect(simulation.nozzle?.fluid).toBe('ink');
+    expect(position.array.slice(0, 4).some((x) => x !== 0)).toBe(true);
+    // Ink is the first of FLUID_IDS.
+    expect(velocity.array[3]).toBe(0);
+    for (const source of ['fluid.position', 'fluid.axis', 'fluid.velocity', 'fluid.contact'] as const) {
+      expect((await simulation.readback(source)).length).toBe(count * 4);
+    }
+    simulation.dispatch({ type: 'reset', scope: 'fluid' });
+    simulation.step(FRAME);
+    await simulation.idle();
+    expect([simulation.outputs.fluid.count, simulation.nozzle]).toEqual([0, null]);
     simulation.dispose();
   }, 120_000);
 

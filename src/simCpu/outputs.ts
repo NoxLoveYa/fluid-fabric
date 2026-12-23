@@ -5,6 +5,7 @@ import {
   InstancedBufferAttribute, LinearFilter, RepeatWrapping, RGBAFormat, RGFormat, UnsignedByteType,
   type Texture,
 } from 'three/webgpu';
+import { TIER_SPECS } from '../contracts/quality';
 import type { TierId } from '../contracts/settings';
 import type { FabricOutputs, SimOutputs } from '../contracts/simulation';
 import { HALF_EXTENT } from '../geometry/distanceField';
@@ -13,8 +14,10 @@ import type { FrameBuffers } from './protocol';
 
 export interface CpuOutputs {
   readonly outputs: SimOutputs;
-  /** Copies a frame of the worker into the attributes and the cell map. */
-  apply(buffers: FrameBuffers): void;
+  /** Copies a frame of the worker into the attributes and the cell map; `particles` of them are alive. */
+  apply(buffers: FrameBuffers, particles: number): void;
+  /** vec4 per live particle, the 'fluid.contact' readback. */
+  readonly contact: Float32Array;
   dispose(): void;
 }
 
@@ -60,16 +63,37 @@ export function createOutputs({ cells, closedV, uvWorldSize }: FabricGrid, tier:
     stainMap: rgba(), filmMap: rgba(),
     moistureMap: map(new DataTexture(new Uint16Array(2), 1, 1, RGFormat, HalfFloatType)),
   };
-  // No fluid yet, and the fallback has neither strings nor loose threads.
+  const capacity = TIER_SPECS[tier].maxParticles;
+  const particles = () => own(new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage));
+  const fluid = {
+    maxCount: capacity, count: 0, drawArgs: null, position: particles(), axis: particles(), velocity: particles(),
+  };
+  const contact = new Float32Array(capacity * 4);
+  // The fallback has neither strings nor loose threads.
   const none = () => ({ maxCount: 0, count: 0, drawArgs: null, a: empty(), b: empty() });
   return {
     outputs: {
       generation, tier, fabric,
-      fluid: { maxCount: 0, count: 0, drawArgs: null, position: empty(), axis: empty(), velocity: empty() },
+      fluid,
       strings: none(), threads: none(),
       objectFilm: { map: own(volume), halfExtent: HALF_EXTENT },
     },
-    apply(buffers) {
+    contact,
+    apply(buffers, count) {
+      fluid.count = count;
+      contact.set(buffers.particleContact);
+      if (count > 0) {
+        for (const [attribute, values] of [
+          [fluid.position, buffers.particlePosition], [fluid.axis, buffers.particleAxis],
+          [fluid.velocity, buffers.particleVelocity],
+        ] as const) {
+          // Only the live particles go to the graphics card.
+          (attribute.array as Float32Array).set(values.subarray(0, count * 4));
+          attribute.clearUpdateRanges();
+          attribute.addUpdateRange(0, count * 4);
+          attribute.needsUpdate = true;
+        }
+      }
       for (const [attribute, values] of [
         [position, buffers.position], [normal, buffers.normal], [tangent, buffers.tangent], [strain, buffers.strain],
       ] as const) {

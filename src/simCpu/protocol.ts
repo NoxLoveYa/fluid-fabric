@@ -5,9 +5,10 @@ import type { Settings, TierId } from '../contracts/settings';
 import type { SimCommand } from '../contracts/simulation';
 import type { RestState } from '../geometry/restState';
 import type { SurfaceArrays } from './fabric/surface';
+import type { FluidArrays } from './fluid/output';
 import type { WorldFrame, WorldResult } from './world';
 
-export interface FrameBuffers extends SurfaceArrays {
+export interface FrameBuffers extends SurfaceArrays, FluidArrays {
   readonly position: Float32Array<ArrayBuffer>;
   readonly normal: Float32Array<ArrayBuffer>;
   readonly tangent: Float32Array<ArrayBuffer>;
@@ -26,6 +27,10 @@ export type FromWorker =
   | { readonly type: 'frame'; readonly result: WorldResult; readonly buffers: FrameBuffers }
   | { readonly type: 'failed'; readonly message: string };
 
-export function transferablesOf({ position, normal, tangent, strain, cellMap }: FrameBuffers): ArrayBuffer[] {
-  return [position.buffer, normal.buffer, tangent.buffer, strain.buffer, cellMap.buffer];
+export function transferablesOf(buffers: FrameBuffers): ArrayBuffer[] {
+  const { position, normal, tangent, strain, cellMap } = buffers;
+  const { particlePosition, particleAxis, particleVelocity, particleContact } = buffers;
+  return [
+    position, normal, tangent, strain, cellMap, particlePosition, particleAxis, particleVelocity, particleContact,
+  ].map((array) => array.buffer);
 }

@@ -1,19 +1,23 @@
-// One scene of the CPU simulation: the tools, the ticks, the picks and the events of a frame. It runs in the worker,
-// and the unit tests drive it directly.
+// One scene of the CPU simulation: fabric and fluid, the tools, the ticks, the picks and the events of a frame. It runs
+// in the worker, and the unit tests drive it directly.
 
 import { TIER_SPECS, type TierSpec } from '../contracts/quality';
 import type { Settings, TierId } from '../contracts/settings';
-import type { PointerHit, PointerSample, SimCommand, Vec3 } from '../contracts/simulation';
+import type { PointerHit, PointerSample, SimCommand, Simulation, Vec3 } from '../contracts/simulation';
 import { PRETENSION, type FabricGrid } from '../geometry/fabricGrid';
 import type { RestState } from '../geometry/restState';
 import { packParams, type Step, type ToolUniform } from '../sim/fabric/params';
 import { pointerHit } from '../sim/fabric/pointerHit';
 import { FABRIC_TOOLS, FabricTools } from '../sim/fabric/tools';
+import { substepSeconds } from '../sim/fluid/params';
 import { innerStep } from '../sim/frame';
 import { pickFabric } from './fabric/pick';
 import { FabricSolver } from './fabric/solver';
 import { SurfaceWriter, type SurfaceArrays } from './fabric/surface';
+import { FabricContact } from './coupling/fabric';
 import { CpuTearing, type TearNews } from './fabric/tearing';
+import type { FluidArrays } from './fluid/output';
+import { CpuFluid } from './fluid/solver';
 
 /** Ticks that a new fabric runs without anchors before its shape becomes the rest shape, as on the GPU. */
 const SETTLE_TICKS = 960;
@@ -30,6 +34,8 @@ export interface WorldFrame {
   readonly pointers: readonly PointerSample[];
   /** Inner steps of one substep, from the budget. */
   readonly iterations: number;
+  /** The most particles that may live, from the budget. The tier's number when absent. */
+  readonly maxParticles?: number;
 }
 
 export interface WorldResult extends TearNews {
@@ -38,15 +44,19 @@ export interface WorldResult extends TearNews {
   readonly hits: PointerHit[];
   readonly tornCells: number;
   readonly unstable: boolean;
+  readonly liveParticles: number;
+  readonly nozzle: Simulation['nozzle'];
 }
 
 export class CpuWorld {
   readonly fabric: FabricSolver;
   readonly tearing: CpuTearing;
+  readonly fluid: CpuFluid;
   readonly grid: FabricGrid;
   private readonly spec: TierSpec;
   private readonly surface: SurfaceWriter;
   private readonly tools = new FabricTools();
+  private readonly contact: FabricContact;
   private settings: Readonly<Settings>;
   private previousInner: number;
   private refresh = true;
@@ -61,6 +71,8 @@ export class CpuWorld {
     this.fabric = new FabricSolver(state.grid, state.field);
     this.tearing = new CpuTearing(this.fabric, state.grid, seed >>> 0);
     this.surface = new SurfaceWriter(this.fabric);
+    this.fluid = new CpuFluid(state.field, tier, seed >>> 0);
+    this.contact = new FabricContact(this.fabric, state.grid, this.spec);
     this.previousInner = innerStep(1, this.spec.substepsPerTick, this.spec.fabricIterations);
     this.settle();
   }
@@ -74,8 +86,14 @@ export class CpuWorld {
       if (!this.tearing.undo()) return;
       this.depth = this.tearing.depth;
     } else {
-      // Fluid and stains come with part S7b.
-      if (command.scope === 'fluid' || command.scope === 'stains') return;
+      // Part S7d: the stain maps and the film of the object are cleared here ('all' and 'stains').
+      if (command.scope === 'all' || command.scope === 'stains') this.contact.clear();
+      if (command.scope === 'stains') return;
+      if (command.scope !== 'fabric') {
+        this.fluid.clear();
+        this.refresh = true;
+        if (command.scope === 'fluid') return;
+      }
       this.fabric.restore();
       this.tearing.reset();
       this.depth = 0;
@@ -85,9 +103,10 @@ export class CpuWorld {
   }
 
   frame(input: WorldFrame): WorldResult {
-    const { fabric, tearing, tools, settings } = this;
+    const { fabric, tearing, fluid, contact, tools, settings } = this;
     const { ticks, timeScale, iterations } = input;
     tools.handle(input.pointers, input.cameraForward);
+    fluid.handle(input.pointers);
     if (input.pointers.some(({ phase, tool }) => phase === 'down' && FABRIC_TOOLS.has(tool))) tearing.beginStroke();
 
     const substeps = this.spec.substepsPerTick;
@@ -103,9 +122,19 @@ export class CpuWorld {
     const spacingV = (this.grid.uvWorldSize[1] * PRETENSION) / this.grid.cells[1];
 
     const cut = tearing.prepare();
+    fluid.setBudget(input.maxParticles ?? this.spec.maxParticles);
+    const dt = substepSeconds(timeScale, substeps);
+    fluid.plan(settings, input.gravity, dt, ticks * substeps, input.seconds);
+    contact.plan(settings, dt, inner, ticks * substeps * dt);
+    const blow = uniforms.find((tool) => tool.kind === 'blow') ?? null;
     for (let tick = 0; tick < ticks; tick++) {
-      // Part S7b: the fluid moves around this loop, and pushes the fabric through fabric.push and fabric.weight.
-      for (let i = 0; i < substeps * iterations; i++) fabric.step(params, uniforms, iterations);
+      for (let substep = 0; substep < substeps; substep++) {
+        const wet = fluid.active;
+        // The particles move around the fabric, and push it through fabric.push and fabric.weight.
+        if (wet) fluid.begin(blow, contact);
+        for (let i = 0; i < iterations; i++) fabric.step(params, uniforms, iterations);
+        if (wet) fluid.solve(contact);
+      }
       tearing.step(uniforms, released, spacingV);
     }
 
@@ -124,11 +153,13 @@ export class CpuWorld {
     this.refresh = false;
     return {
       changed, hits, torn: news.torn, depth, tornCells: tearing.torn, unstable: this.unstable(input.seconds),
+      liveParticles: fluid.output.count, nozzle: fluid.nozzle,
     };
   }
 
-  write(out: SurfaceArrays): void {
+  write(out: SurfaceArrays & FluidArrays): void {
     this.surface.write(out);
+    this.fluid.output.write(out);
   }
 
   private params(

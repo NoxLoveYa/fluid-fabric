@@ -1,4 +1,4 @@
-// The WebGL2 fallback: the fabric is simulated in a worker (world.ts) on the CPU. `step` sends one frame there and never
+// The WebGL2 fallback: fabric and fluid are simulated in a worker (world.ts) on the CPU. `step` sends one frame there and never
 // waits; the answer is copied into the outputs when it arrives. While the worker is busy, ticks beyond those of one
 // frame are dropped, so nothing queues up.
 
@@ -47,9 +47,9 @@ export async function createWithHost(options: SimulationOptions, host: Host): Pr
 export class CpuSimulation implements Simulation {
   readonly kind = 'cpu';
   readonly capabilities: SimCapabilities = {
-    tools: FABRIC_TOOLS, tearing: true, undoTear: true, strings: false, looseThreads: false,
+    tools: new Set([...FABRIC_TOOLS, 'pour' as const]), tearing: true, undoTear: true, strings: false, looseThreads: false,
   };
-  readonly nozzle = null;
+  nozzle: Simulation['nozzle'] = null;
   stats: SimStats = { liveParticles: 0, tornCells: 0, ticksLastFrame: 0, gpuMsPerTick: null };
 
   private readonly worker: ReturnType<Host['spawn']>;
@@ -59,6 +59,7 @@ export class CpuSimulation implements Simulation {
   private settings: Settings;
   private settingsChanged = false;
   private iterations: number;
+  private maxParticles: number;
   private readonly clock = new TickClock();
   /** Ticks, seconds and pointer samples that wait for the worker. */
   private ticks = 0;
@@ -77,6 +78,7 @@ export class CpuSimulation implements Simulation {
   constructor(private readonly options: SimulationOptions, private readonly host: Host) {
     this.settings = { ...options.settings };
     this.iterations = TIER_SPECS[options.tier].fabricIterations;
+    this.maxParticles = TIER_SPECS[options.tier].maxParticles;
     this.worker = host.spawn();
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => this.receive(data);
     this.worker.onerror = (event) => this.fail(event.message || 'the simulation worker failed');
@@ -93,6 +95,7 @@ export class CpuSimulation implements Simulation {
 
   setBudget(budget: SimBudget): void {
     this.iterations = Math.min(MAX_ITERATIONS, Math.max(1, Math.round(budget.fabricIterations)));
+    this.maxParticles = budget.maxLiveParticles;
   }
 
   dispatch(command: SimCommand): void {
@@ -124,6 +127,7 @@ export class CpuSimulation implements Simulation {
       input: {
         ticks: this.ticks, seconds: this.seconds, timeScale: input.timeScale, gravity: input.gravity,
         cameraForward: input.cameraForward, pointers: this.samples, iterations: this.iterations,
+        maxParticles: this.maxParticles,
       },
     }, transferablesOf(buffers));
     this.settingsChanged = false;
@@ -162,16 +166,21 @@ export class CpuSimulation implements Simulation {
         const { data } = (fabric.cellMap as unknown as { image: { data: Uint8Array } }).image;
         return Float32Array.from(data, (value) => value / 255);
       }
-      // Part S7b: the maps, the film of the object and the particles. All of them are empty now.
+      // Part S7d: the maps and the film of the object. All of them are empty now.
       case 'fabric.stainMap':
       case 'fabric.filmMap':
       case 'objectFilm': return new Float32Array(4);
       case 'fabric.moistureMap': return new Float32Array(2);
-      case 'fluid.position':
-      case 'fluid.axis':
-      case 'fluid.velocity':
-      case 'fluid.contact': return new Float32Array(0);
+      case 'fluid.position': return this.particles(this.outputs.fluid.position.array as Float32Array);
+      case 'fluid.axis': return this.particles(this.outputs.fluid.axis.array as Float32Array);
+      case 'fluid.velocity': return this.particles(this.outputs.fluid.velocity.array as Float32Array);
+      case 'fluid.contact': return this.particles(this.current!.contact);
     }
+  }
+
+  /** The live particles of an array. */
+  private particles(array: Float32Array): Float32Array {
+    return array.slice(0, this.outputs.fluid.count * 4);
   }
 
   dispose(): void {
@@ -222,13 +231,14 @@ export class CpuSimulation implements Simulation {
     const load = this.loaded!;
     const old = this.current;
     const made = createOutputs(load.grid, this.options.tier, (old?.outputs.generation ?? 0) + 1);
-    made.apply(buffers);
+    made.apply(buffers, 0);
+    this.nozzle = null;
     this.current = made;
     this.buffers = buffers;
     this.loaded = null;
     this.samples = [];
     this.pendingHits = [];
-    this.stats = { ...this.stats, tornCells: 0 };
+    this.stats = { ...this.stats, tornCells: 0, liveParticles: 0 };
     if (old) {
       // The stage lets go of the old attributes when it binds the new ones, so they are disposed only after that.
       this.emit('outputsChanged', made.outputs);
@@ -240,10 +250,11 @@ export class CpuSimulation implements Simulation {
   }
 
   private take(result: WorldResult, buffers: FrameBuffers): void {
-    if (result.changed) this.current!.apply(buffers);
+    if (result.changed) this.current!.apply(buffers, result.liveParticles);
+    this.nozzle = result.nozzle;
     this.buffers = buffers;
     this.framePending = false;
-    this.stats = { ...this.stats, tornCells: result.tornCells };
+    this.stats = { ...this.stats, tornCells: result.tornCells, liveParticles: result.liveParticles };
     this.pendingHits.push(...result.hits);
     if (result.torn) this.emit('tear', result.torn);
     if (result.depth !== undefined) this.emit('undoDepth', result.depth);
