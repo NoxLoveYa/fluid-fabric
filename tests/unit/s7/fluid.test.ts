@@ -110,3 +110,21 @@ describe('CPU fluid', () => {
     expect(missed(2)).toBeGreaterThan(0.5);
   });
 });
+
+describe('broken CPU fluid', () => {
+  it('raises unstable for bad numbers, and not for particles that leave the scene', async () => {
+    const scene = await Scene.of('knot');
+    scene.pour([0.3, 0.2, 0]);
+    scene.run(60);
+    const { fluid } = scene.world;
+    const { position, mass } = fluid['particles'];
+    const live = [...mass.keys()].filter((s) => mass[s]! > 0);
+    expect(live.length).toBeGreaterThan(120);
+    for (const s of live.slice(0, 10)) position[s * 3 + 1] = -100;
+    expect(scene.run(1).unstable).toBe(false);
+    expect(fluid.bad).toBe(0);
+    for (const s of live.slice(10, 111)) position[s * 3] = NaN;
+    expect(scene.run(1).unstable).toBe(true);
+    expect(fluid.bad).toBe(101);
+  }, 60_000);
+});

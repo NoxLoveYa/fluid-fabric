@@ -454,8 +454,11 @@ export class FabricSolver {
     }
   }
 
-  /** The distance field at a place into `sample`: the normal times its length, then the distance. */
-  private read(x: number, y: number, z: number): void {
+  /**
+   * The distance field at a place into `sample`: the normal times its length, then the distance. Only the channels from
+   * `first` to before `end`.
+   */
+  private read(x: number, y: number, z: number, first: number, end = 4): void {
     const { resolution, data } = this.field;
     const h = voxelSize(resolution);
     const last = resolution - 1;
@@ -469,7 +472,7 @@ export class FabricSolver {
     const row = resolution * 4;
     const slice = row * resolution;
     const at = ((iz * resolution + iy) * resolution + ix) * 4;
-    for (let c = 0; c < 4; c++) {
+    for (let c = first; c < end; c++) {
       const o = at + c;
       const a = data[o]! + (data[o + 4]! - data[o]!) * fx;
       const b = data[o + row]! + (data[o + row + 4]! - data[o + row]!) * fx;
@@ -496,15 +499,21 @@ export class FabricSolver {
       if (free && word >>> 25 === 127) continue;
       const since = free ? 0 : released;
       const x = p[i]!, y = p[i + 1]!, z = p[i + 2]!;
-      this.read(x, y, z);
+      // Most vertices need only the distance; the gradient is read for those that may be pushed or lost.
+      this.read(x, y, z, 3);
       const distance = sample[3]!;
-      const long = Math.max(Math.sqrt(sample[0]! ** 2 + sample[1]! ** 2 + sample[2]! ** 2), 1e-6);
-      const nx = sample[0]! / long, ny = sample[1]! / long, nz = sample[2]! / long;
       const hx = home[i]!, hy = home[i + 1]!, hz = home[i + 2]!;
       // A loaded vertex that merely sags is kept out of the object like any other.
       const sags = this.loaded[v]! > 0 && Math.hypot(x - hx, y - hy, z - hz) <= SAG;
-      let lost = !sags && strength < 0 && since > 0 && since < FREE_UNTIL && Math.hypot(x - hx, y - hy, z - hz) > BACK
-        && (distance < 0 || (hx - x) * nx + (hy - y) * ny + (hz - z) * nz < 0);
+      const astray = !sags && strength < 0 && since > 0 && since < FREE_UNTIL && Math.hypot(x - hx, y - hy, z - hz) > BACK;
+      if (!astray && !(distance < offset)) {
+        home[i + 3] = Math.abs(strength);
+        continue;
+      }
+      this.read(x, y, z, 0, 3);
+      const long = Math.max(Math.sqrt(sample[0]! ** 2 + sample[1]! ** 2 + sample[2]! ** 2), 1e-6);
+      const nx = sample[0]! / long, ny = sample[1]! / long, nz = sample[2]! / long;
+      let lost = astray && (distance < 0 || (hx - x) * nx + (hy - y) * ny + (hz - z) * nz < 0);
       if (!lost && distance < offset) {
         let ex = x + nx * (offset - distance), ey = y + ny * (offset - distance), ez = z + nz * (offset - distance);
         // Judged from outside the object: the threads press a vertex into it on every step.
@@ -513,9 +522,10 @@ export class FabricSolver {
         lost = !sags && since > FREE_FROM && since < FREE_UNTIL && way > LOST && wx * nx + wy * ny + wz * nz < -0.5 * way;
         if (!lost) {
           // Near the middle of a thin wall the interpolated field reads too far out, so one push can fall short.
-          this.read(ex, ey, ez);
+          this.read(ex, ey, ez, 3);
           const left = sample[3]!;
           if (left < offset) {
+            this.read(ex, ey, ez, 0, 3);
             const l = Math.max(Math.sqrt(sample[0]! ** 2 + sample[1]! ** 2 + sample[2]! ** 2), 1e-6);
             const more = (offset - left) / l;
             ex += sample[0]! * more;

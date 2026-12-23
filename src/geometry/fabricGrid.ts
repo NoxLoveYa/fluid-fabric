@@ -8,6 +8,7 @@ import type { DistanceField } from './distanceField';
 import { clearSurface, FABRIC_OFFSET } from './fabric/clearance';
 import { stretchSleeve } from './fabric/sleeve';
 import { loopFrames, resampleLoop } from './mesh/curve';
+import type { TriangleMesh } from './mesh/mesh';
 import { outerSurface } from './mesh/outer';
 import { add, read, scale } from './mesh/vec3';
 
@@ -35,13 +36,16 @@ export interface FabricGrid {
   readonly uvWorldSize: readonly [number, number];
 }
 
-export function buildFabricGrid(mesh: ObjectMeshData, field: DistanceField, cells: readonly [number, number]): FabricGrid {
+/** `surface` is outerSurface(mesh), for a caller that has it. */
+export function buildFabricGrid(
+  mesh: ObjectMeshData, field: DistanceField, cells: readonly [number, number], surface?: TriangleMesh,
+): FabricGrid {
   const [cu, cv] = cells;
   if (cu % 4 !== 0 || cv % 4 !== 0) throw new Error('fabric axes must be multiples of four');
   const { topology } = mesh;
   if (topology.kind === 'tube') return withRestLengths(sweep(topology.centreLine, topology.radius + FABRIC_OFFSET, cu, cv), cells, true);
   // One search tree over the outer surface serves both steps.
-  const surface = outerSurface(mesh);
+  surface ??= outerSurface(mesh);
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(surface.positions, 3));
   // The tree reorders the index, so it gets its own copy.

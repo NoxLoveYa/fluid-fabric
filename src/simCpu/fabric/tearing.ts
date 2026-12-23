@@ -11,22 +11,25 @@ import { TEAR_CHARACTERS, tearLimits, type TearCharacter } from '../../sim/fabri
 import { cutCells, type CutGrid, type CutPoint } from '../../sim/fabric/tearing/cutPath';
 import { SNAPSHOT_SLOTS, TearHistory } from '../../sim/fabric/tearing/history';
 import { freePieces } from '../../sim/fabric/tearing/pieces';
+import { random } from '../fluid/particles';
 import { CURL, DEAD, FREE, OPEN, RUN, YOUNG, smoothstep, type FabricSolver } from './solver';
 
 // The constants of tear.wgsl.
 const SETTLED = 0.6;
-const FLAWS = 0.06;
 const START = [0.04, 0.42] as const;
 const FLANK = 0.6;
 const SLOWEST = 0.2;
 const HAUL = 0.6;
-const HAULS = [0.55, 1.6] as const;
 const PUSH = 0.1;
 const DRAGGED = 0.7;
 const GOING_HOME = 2.5;
 const SEEN_START = 0.35;
 const SEEN_RUN = -0.1;
 const OUT_OF_SIGHT = -2.2;
+// Not those of tear.wgsl (0.06, and a haul from 0.55 to 1.6): the long threads of the lite grid strain less beside a
+// broken one. With these a pull tears about as large a share of the fabric as on High, and a far flick no more.
+const FLAWS = 0.08;
+const HAULS = [0.45, 1.35] as const;
 // Cells of the lite grid are about three times as wide as on High, where the character was tuned. Its counts of threads
 // and rings are scaled by that, so that a rip runs and the cloth comes loose about as far as there. `draw` is a share.
 const WIDER = 3;
@@ -64,8 +67,8 @@ export class CpuTearing {
   private timeScale = 1;
   private cuts: number[] = [];
   private freeing: Uint32Array | null = null;
-  /** True once a cell can be dead or open, so that the passes over the state are needed. */
-  private damaged = false;
+  /** True while the pass over the cells may change something: after a break, and as long as something ages or falls. */
+  private stale = false;
   private tick = 0;
   /** The counts of the stroke under way (tearing/shaders/grid.wgsl): broken threads, and 1 + their family. */
   private stroke = 0;
@@ -132,7 +135,7 @@ export class CpuTearing {
       state[v] = (state[v]! & ~CURL) | DEAD | YOUNG;
       this.news.broken++;
       this.countDeath(v);
-      this.damaged = true;
+      this.stale = true;
     }
     this.cuts = [];
     if (this.freeing) {
@@ -141,7 +144,7 @@ export class CpuTearing {
         if (this.freeing[v] && (state[v]! & FREE) === 0) state[v] = (state[v]! & 0x01ffffff) | FREE;
       }
       this.freeing = null;
-      this.damaged = true;
+      this.stale = true;
     }
     // No time passes here: nothing ages until the next tick.
     this.spread(0, 0);
@@ -163,7 +166,7 @@ export class CpuTearing {
     this.pace(pull, spacingV);
     // A step of the age per tick of the fabric, so that slow motion slows it too.
     const step = Math.floor((this.tick + 1) * this.timeScale) - Math.floor(this.tick * this.timeScale);
-    if (this.damaged) this.spread(step, this.tick & 1);
+    if (this.stale) this.spread(step, this.tick & 1);
   }
 
   /** What happened since the last call. Finds the pieces that are cut free. */
@@ -193,9 +196,11 @@ export class CpuTearing {
       if ((state[v]! & FREE) === 0 && this.fabric.fromHome(v) > SNAGGED) this.fabric.sendHome(v);
     }
     this.forget();
+    // The step may have begun after a piece came apart and before it was marked free.
+    this.freeing = freePieces(state, this.grid);
     this.torn = this.tornAt[from]!;
     this.fabric.torn = this.torn > 0;
-    this.damaged = state.some((word) => word !== 0);
+    this.stale = state.some((word) => word !== 0);
     return true;
   }
 
@@ -205,7 +210,7 @@ export class CpuTearing {
     this.history.clear();
     this.torn = 0;
     this.fabric.torn = false;
-    this.damaged = false;
+    this.stale = false;
   }
 
   private forget(): void {
@@ -237,7 +242,7 @@ export class CpuTearing {
       this.fabric.state[v] = this.fabric.state[v]! | (1 << family);
       this.stroke++;
       this.news.broken++;
-      this.damaged = true;
+      this.stale = true;
     }
     this.proposed = -1;
     // The guide of a pull lets go as threads break, over a few ticks.
@@ -251,7 +256,9 @@ export class CpuTearing {
     if (this.runFrom === 0 || pull < 0) return;
     const most = Math.min((RUN_LENGTH[0] + RUN_LENGTH[1] * pull) / spacingV, RUN_MOST * this.fabric.cellRows);
     const step = Math.round((256 * RUN_SPEED * this.timeScale) / TICK_RATE);
-    this.runRows = Math.max(this.runRows, Math.min(Math.floor(most * 256), this.runRows + step));
+    const rows = Math.max(this.runRows, Math.min(Math.floor(most * 256), this.runRows + step));
+    if (rows !== this.runRows) this.stale = true;
+    this.runRows = rows;
   }
 
   private countDeath(v: number): void {
@@ -262,11 +269,9 @@ export class CpuTearing {
     this.news.z += p[v * 4 + 2]!;
   }
 
+  /** From 0 to 1, the `hash` of tearing/shaders/grid.wgsl. */
   private hash(a: number, b: number): number {
-    let n = (Math.imul(a, 2654435761) ^ Math.imul(b, 40503) ^ this.seed) >>> 0;
-    n = (Math.imul(n, 747796405) + 2891336453) >>> 0;
-    n = Math.imul((n >>> ((n >>> 28) + 4)) ^ n, 277803737) >>> 0;
-    return ((n >>> 22) ^ n) / 4294967295;
+    return random((Math.imul(a, 2654435761) ^ Math.imul(b, 40503) ^ this.seed) >>> 0);
   }
 
   /** The vertex at a place, or -1 beyond the border of an open grid. */
@@ -380,7 +385,7 @@ export class CpuTearing {
         }
       }
       if (broken === 0) continue;
-      let damage = Math.min(255, ((word >>> 8) & 255) + Math.floor((worst + SLOWEST) * this.rate + this.hash(v, this.tick)));
+      let damage = Math.max(0, Math.min(255, ((word >>> 8) & 255) + Math.floor((worst + SLOWEST) * this.rate + this.hash(v, this.tick))));
       let next = word;
       if (damage >= 255) {
         if (rip === 0) {
@@ -393,7 +398,7 @@ export class CpuTearing {
           damage = 160;
           this.stroke++;
           this.news.broken++;
-          this.damaged = true;
+          this.stale = true;
         }
       }
       state[v] = (next & ~0xff00) | (damage << 8);
@@ -431,17 +436,23 @@ export class CpuTearing {
     const { columns, cellRows, closedV, count, rest, state, position } = this.fabric;
     const hasCell = (j: number) => closedV || (j >= 0 && j < cellRows);
     let dead = 0;
+    // Whether another pass with the same threads could still change something.
+    let more = false;
     for (let v = 0; v < count; v++) {
       const i = v % columns;
       const j = (v - i) / columns;
       if (!hasCell(j)) continue;
+      const before = state[v]!;
       if (this.runFrom !== 0) this.ladder(v, this.runFrom - 1);
       const word = state[v]!;
+      // A free piece dies when it has fallen out of sight.
+      if (word !== before || (word & (FREE | DEAD)) === FREE) more = true;
       if ((word & DEAD) === 0) {
         const borders = (word & 1) + ((word >>> 1) & 1) + (this.bitsAt(i, j + 1) & 1) + ((this.bitsAt(i + 1, j) >>> 1) & 1);
         const fallen = (word & FREE) !== 0 && position[v * 4 + 1]! < OUT_OF_SIGHT;
         if (borders < 2 && !fallen) continue;
         state[v] = word | DEAD;
+        more = true;
         this.countDeath(v);
       }
       dead++;
@@ -498,8 +509,12 @@ export class CpuTearing {
           this.news.matured++;
         }
       }
-      state[v] = (edges | (word & (DEAD | FREE | RUN)) | young | (open ? OPEN : 0) | (damage << 8) | (curl << 16)
+      const next = (edges | (word & (DEAD | FREE | RUN)) | young | (open ? OPEN : 0) | (damage << 8) | (curl << 16)
         | (upper << 25)) >>> 0;
+      // The ages of an open rim and of a free piece grow only on some ticks.
+      if (next !== word || (open && curl < 63) || ((word & FREE) !== 0 && upper < 127)) more = true;
+      state[v] = next;
     }
+    this.stale = more;
   }
 }

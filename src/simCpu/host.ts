@@ -41,7 +41,7 @@ export function createHost(
         post({ type: 'frame', result, written, buffers: message.buffers }, transferablesOf(message.buffers));
       }
     } catch (error) {
-      post({ type: 'failed', message: error instanceof Error ? error.message : String(error) }, []);
+      post({ type: 'failed', message: error instanceof Error ? error.message : String(error), during: message.type }, []);
     }
   };
 }

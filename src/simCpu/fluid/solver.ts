@@ -66,6 +66,8 @@ export interface FluidContact {
 }
 
 export class CpuFluid {
+  /** Particles removed because they held a bad number, since the start. */
+  bad = 0;
   readonly particles: Particles;
   readonly output: FluidOutput;
   readonly spacing: number;
@@ -213,7 +215,10 @@ export class CpuFluid {
       const x = position[i]!, y = position[i + 1]!, z = position[i + 2]!;
       let vx = velocity[i]!, vy = velocity[i + 1]!, vz = velocity[i + 2]!;
       // Below the scene, or beyond the sides of the distance field cube, there is no puddle. A bad number goes too.
-      if (!(y >= GONE_BELOW && Math.abs(x) <= HALF_EXTENT && Math.abs(z) <= HALF_EXTENT && Number.isFinite(vx + vy + vz))) {
+      const finite = Number.isFinite(x + y + z + vx + vy + vz);
+      if (!(finite && y >= GONE_BELOW && Math.abs(x) <= HALF_EXTENT && Math.abs(z) <= HALF_EXTENT)) {
+        // Only the bad numbers are counted, as on the GPU.
+        if (!finite) this.bad++;
         mass[s] = 0;
         flags[s] = flags[s]! & ~ALIVE;
         continue;

@@ -2,11 +2,14 @@
 
 import { describe, expect, it } from 'vitest';
 import { FILM_SIZE } from '../../../src/simCpu/coupling/objectFilm';
+import { createHost } from '../../../src/simCpu/host';
+import type { FrameBuffers, FromWorker } from '../../../src/simCpu/protocol';
+import { defaultSettings } from '../../../src/contracts/settings';
 import { HALF_EXTENT } from '../../../src/geometry/distanceField';
 import type { Vec3 } from '../../../src/contracts/simulation';
 import { type CpuMaps, NUMBERS, STAIN_FULL } from '../../../src/simCpu/coupling/maps/maps';
 import { DEAD } from '../../../src/simCpu/fabric/solver';
-import { Scene } from './scene';
+import { restStateOf, Scene } from './scene';
 
 const LONG = 90_000;
 /** The top of the fabric over the knot, and the way the fluid falls on it. */
@@ -185,5 +188,33 @@ describe('CPU maps', () => {
     expect(underBrush(maps.stain, 4, 3)).toBeLessThan(coveredStain * 0.3);
     expect(scene.last.liveParticles).toBeGreaterThan(0);
     expect(filmVolume(maps)).toBeGreaterThan(beside * 0.5);
+  }, LONG);
+});
+
+describe('a reset while paused', () => {
+  it('clears all four maps over the next frames', async () => {
+    let buffers!: FrameBuffers;
+    const handle = createHost((message: FromWorker) => {
+      if (message.type === 'failed') throw new Error(message.message);
+      buffers = message.buffers;
+    });
+    handle({ type: 'load', state: await restStateOf('knot'), settings: defaultSettings(), tier: 'lite', seed: 1 });
+    const frame = (ticks: number, phase?: 'down') => handle({
+      type: 'frame', settings: null, buffers,
+      input: {
+        ticks, seconds: 1 / 60, timeScale: 1, gravity: [0, -9.8, 0], cameraForward: DOWN, iterations: 1,
+        pointers: phase ? [{
+          pointerId: 1, tool: 'pour', phase, pressure: 1, origin: [TOP[0], TOP[1] + 3, TOP[2]], direction: DOWN,
+        }] : [],
+      },
+    });
+    const written = () => [buffers.stainMap, buffers.filmMap, buffers.moistureMap, buffers.objectFilm]
+      .map((map) => map.some((value) => value !== 0));
+    frame(2, 'down');
+    for (let i = 0; i < 120; i++) frame(2);
+    expect(written()).toEqual([true, true, true, true]);
+    handle({ type: 'command', command: { type: 'reset', scope: 'all' } });
+    for (let i = 0; i < 4; i++) frame(0);
+    expect(written()).toEqual([false, false, false, false]);
   }, LONG);
 });

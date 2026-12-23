@@ -1,4 +1,5 @@
 import type { BuildObject } from '../contracts/geometry';
+import { readUpload } from './upload/readUpload';
 import { buildBalloonDog } from './objects/balloonDog';
 import { buildKnot } from './objects/knot';
 import { buildSphere } from './objects/sphere';
@@ -14,7 +15,6 @@ const BUILT_IN = {
 };
 
 export const buildObject: BuildObject = async (source) => {
-  // The loaders of uploads are large, so they load only when a file is opened.
-  if (source.kind === 'upload') return (await import('./upload/upload')).buildUpload(source.file);
+  if (source.kind === 'upload') return readUpload(source.file);
   return BUILT_IN[source.kind]();
 };
