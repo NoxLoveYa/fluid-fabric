@@ -26,6 +26,8 @@ const KNOT = 1.8;
 const KNOT_AREA = 0.28;
 /** A dried stain has its dark rim within this distance of its edge. */
 const RIM = 0.011;
+/** A stain with clean cloth this far around it is a speck: a plain round dot. */
+const SPECK = 0.026;
 /** Share of living cells around the place where cloth ends. A sheet ends inside of them, because scraps have steps. */
 export const CUT = { sheet: 0.64, threads: 0.5 } as const;
 /** A dead cell that is pulled to more than this, or pressed below it, is a scrap and no fringe. */
@@ -243,7 +245,12 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
 
   // Fibres carry pigment and water along the threads, so the edge of a stain is feathered.
   const wick = weave.along.mul(speckle).mul(0.045).add(vec2(blotch, speckle.sub(blotch)).mul(0.05));
-  const soakedUv = uv.add(wick.div(look.worldSize)).toVar();
+  const stained = (share: Float) => smoothstep(0.03, 0.42, share);
+  const stainAt = (place: Vec2, x: number, y: number, far: number) => texture(fabric.stainMap, place.add(vec2(x, y).mul(far).div(look.worldSize))).a.clamp(0, 1);
+  const AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+  // The noise is larger than a speck and would tear it to shreds, and a rim would leave nothing but its outline.
+  const speck = smoothstep(0.5, 0.2, AROUND.reduce<Float>((sum, [x, y]) => sum.add(stained(stainAt(uv, x, y, SPECK))), float(0)).div(4)).toVar();
+  const soakedUv = uv.add(wick.mul(speck.oneMinus()).div(look.worldSize)).toVar();
   const stain = texture(fabric.stainMap, soakedUv).toVar();
   const water = texture(fabric.moistureMap, soakedUv).toVar();
   let dye: Vec3 = vec3(1).mul(look.color);
@@ -256,15 +263,13 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   const pigment = stain.rgb.div(max(stain.a, 0.004)).toVar();
   const moist = smoothstep(0.02, 0.5, water.r).toVar();
   // The noise bites only where there is little pigment.
-  const bite = speckle.add(streaks).sub(0.5).mul(amount.oneMinus()).mul(amount).mul(0.9).toVar();
+  const bite = speckle.add(streaks).sub(0.5).mul(amount.oneMinus()).mul(amount).mul(speck.oneMinus()).mul(0.9).toVar();
   // Clear water leaves no colour behind, it only darkens.
   const strength = smoothstep(0.02, 0.35, opacityOf(look.fluids, pigment)).toVar();
-  const stained = (share: Float) => smoothstep(0.03, 0.42, share);
   const taken = stained(amount.add(bite)).mul(strength).toVar();
   // Drying carries pigment to the edge, where it stays as a dark line of the same width everywhere.
-  const beside = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) =>
-    texture(fabric.stainMap, soakedUv.add(vec2(x!, y!).mul(RIM).div(look.worldSize))).a.clamp(0, 1)).reduce<Float>((a, b) => min(a, b), float(1));
-  const rim = taken.mul(stained(beside.add(bite)).oneMinus()).mul(moist.oneMinus()).toVar();
+  const beside = AROUND.reduce<Float>((least, [x, y]) => min(least, stainAt(soakedUv, x, y, RIM)), float(1));
+  const rim = taken.mul(max(stained(beside.add(bite)).oneMinus(), speck)).mul(moist.oneMinus()).toVar();
 
   // Pigment closes the fibres: a sheer thread that took it up hides more.
   const sheer = covered.mul(thread).mul(body).toVar();
