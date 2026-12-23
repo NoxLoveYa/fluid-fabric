@@ -31,7 +31,7 @@ const SPECK = 0.026;
 /** Share of living cells around the place where cloth ends. A sheet ends inside of them, because scraps have steps. */
 export const CUT = { sheet: 0.76, threads: 0.5 } as const;
 /** A dead cell that is pulled to more than this, or pressed below it, is a scrap and no fringe. */
-const SCRAP = { stretched: 1.35, pressed: 0.5 } as const;
+const SCRAP = { stretched: 1.35, pressed: 0.5, drawn: 1.8, crushed: 0.45 } as const;
 
 export interface FabricMaps {
   readonly fabric: FabricOutputs;
@@ -169,7 +169,10 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   // The fringe reaches into the dead cells beside the cloth. One that hangs between two torn pieces is a long dark scrap.
   const cellHere = texture(fabric.cellMap, uv.div(texel).floor().add(0.5).mul(texel)).r;
   const pull = pulledApart(uv, look.worldSize);
-  const scrap = cellHere.lessThan(0.5).and(pull.x.greaterThan(SCRAP.stretched).or(pull.y.lessThan(SCRAP.pressed)));
+  const torn = cellHere.lessThan(0.5).and(pull.x.greaterThan(SCRAP.stretched).or(pull.y.lessThan(SCRAP.pressed)));
+  // A living cell of a net that is drawn out or crushed beside a hole shows a piece of its cord as a dark splinter.
+  const around = [[-1, 0], [1, 0], [0, -1], [0, 1]].map(([x, y]) => aliveAt(float(x!), float(y!)));
+  const scrap = type === 'fishnet' ? torn.or(min(min(around[0]!, around[1]!), min(around[2]!, around[3]!)).lessThan(0.5).and(pull.x.greaterThan(SCRAP.drawn).or(pull.y.lessThan(SCRAP.crushed)))) : torn;
   const kept = select(scrap, 0, smoothstep(softEnd.negate(), softEnd, left.sub(CUT[type === 'latex' ? 'sheet' : 'threads']))).toVar();
 
   const weave = weaveAt(look, type, at, pixelX, pixelY, min(own.mul(leaning).mul(mix(1, 1.25, ending)), type === 'knit' ? 1 : cloth.widest), float(0));

@@ -21,7 +21,7 @@ const SPRING = 0.22;
 /** The end of a thick cord is much stiffer than yarn. */
 const CORD_SPRING = 0.75;
 /** How far behind the torn edge a cord begins, in cells: the net frays, and is not drawn up to the edge itself. */
-const TUCK = 0.8;
+const TUCK = 2.3;
 /** Cells that a cord has to go on into the cloth. */
 const HOLD = 3;
 /** Where a hidden thread is drawn: out of every view. */
