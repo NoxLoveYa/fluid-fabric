@@ -6,8 +6,8 @@ import type { PointerHit } from '../../contracts/simulation';
 import type { FluidLook } from '../fluid/look';
 
 /** Half the width of the white line and of its dark border, in pixels of a picture 1080 pixels high. */
-const LINE = 0.8;
-const BORDER = 2.3;
+const LINE = 0.85;
+const BORDER = 2.7;
 /** The rope is so thin that its ring would be a dot. In the same pixels. */
 const SMALLEST = 7;
 /** Seen from the side, the ring turns towards the camera until the cosine of the angle is this. */
@@ -35,7 +35,7 @@ export function createRing(look: FluidLook) {
         const off = abs(from.sub(radius)).div(max(fwidth(from), 1e-6)).div(pixels).toVar();
         If(across.lessThan(-1e-3).and(off.lessThan(BORDER + 1)), () => {
           const shown = mix(HIDDEN, 1, smoothstep(0.05, 0.02, away.sub(distance()))).toVar();
-          result.assign(mix(result, vec3(0.05, 0.045, 0.055), smoothstep(BORDER + 0.7, LINE, off).mul(0.6).mul(shown)));
+          result.assign(mix(result, vec3(0.05, 0.045, 0.055), smoothstep(BORDER + 0.7, LINE, off).mul(0.78).mul(shown)));
           result.assign(mix(result, vec3(1), smoothstep(LINE + 0.5, LINE - 0.5, off).mul(shown)));
         });
       });

@@ -16,7 +16,7 @@ import type { ObjectSource } from './contracts/geometry';
 import type { AssetSlot } from './contracts/persistence';
 import { TICK_RATE, TIER_SPECS } from './contracts/quality';
 import { FLUID_IDS, SETTINGS_SCHEMA, type SettingKey } from './contracts/settings';
-import type { SimError, Simulation } from './contracts/simulation';
+import type { PointerHit, SimError, Simulation } from './contracts/simulation';
 import { createStage } from './render';
 import { createInterface, TOOLS } from './ui';
 import { createLibrary } from './ui/library';
@@ -60,6 +60,10 @@ async function start(): Promise<void> {
   let quality = new QualityController(levelsOf(tier));
   /** True from a fatal error until the restart is complete. No frame runs in that time. */
   let stopped = false;
+  /** Where the pointer last touched the object or the fabric. */
+  let pointed: PointerHit | null = null;
+  /** True from the moment the pointer leaves the scene until it comes back. A late answer must not bring the ring back. */
+  let away = false;
   let simulation = await build();
   let stage = await openStage();
   watchDevice();
@@ -75,7 +79,7 @@ async function start(): Promise<void> {
     built.on('error', (error) => {
       if (built === simulation) handleError(error);
     });
-    built.on('pointerHit', (hit) => stage.setPointerHit(hit.target === 'none' ? null : hit, settings['tool.radius']));
+    built.on('pointerHit', (hit) => (pointed = hit.target === 'none' ? null : hit));
     built.on('undoDepth', (undoDepth) => state.update({ undoDepth }));
     state.update({ undoDepth: 0 });
     return built;
@@ -147,6 +151,15 @@ async function start(): Promise<void> {
 
   const camera = new OrbitCamera(stage.camera, () => reducedMotion.matches);
   const input = new SceneInput(scene, { queue: pointers, camera, store, state });
+  scene.addEventListener('pointerleave', () => (away = true));
+  for (const type of ['pointerenter', 'pointermove'] as const) scene.addEventListener(type, () => (away = false));
+
+  /** The ring shows the size of the tool. Tilt and orbit touch nothing, and a recording shows only the scene. */
+  function point(): void {
+    const { tool } = state.values;
+    const hit = away || tool === 'tilt' || tool === 'orbit' ? null : pointed;
+    stage.setPointerHit(hit, library.recording ? 0 : settings[tool === 'pour' ? 'pour.radius' : 'tool.radius']);
+  }
 
   // Loading runs one at a time and in order. The frame loop goes on with the old object until the new one is there.
   let loading: Promise<void> = Promise.resolve();
@@ -232,7 +245,8 @@ async function start(): Promise<void> {
     slot: ui.library, store, files, showFile, seed,
     canvas: () => canvas,
     draw() {
-      stage.setPointerHit(null, 0);
+      // Without the ring, but with the focus where it is.
+      stage.setPointerHit(away ? null : pointed, 0);
       stage.render();
     },
     onCovered: (covered) => camera.uncover(covered),
@@ -307,7 +321,9 @@ async function start(): Promise<void> {
       cameraForward: cameraForward.toArray(),
       pointers: pointers.take(stage.camera),
     });
-    if (!stopped) stage.render();
+    if (stopped) return;
+    point();
+    stage.render();
   }
 
   await files.restore();
