@@ -9,7 +9,7 @@ Updated 2026-12-23. Work is in progress.
 - P2: springs, four fluids and ropes. All seven gates pass, so the fluid method stays. Details are in `proto/RESULTS.md`. High takes 1.9 ms with ink and 2.5 ms with glue. Two High and two Medium ink runs shared the GPU with another process; one of them reached 4.23 ms, above the 4.0 ms limit.
 - C0: contracts, stub simulation and shell. `npm run dev`, then open `/?sim=stub`.
 - S1: five objects, GLB and OBJ upload, fabric grid, distance field in a worker and five weave tiles. Known: on an open uploaded shell, such as a bowl, the fabric has jagged steps at the rim and touches the shell.
-- S2: GPU base and the real fabric on every object. Without `sim=stub` the app now runs it on WebGPU, still without fluid. The fabric takes 0.14 ms per tick on High (limit 0.45). S2b improves the pull and frees hooked fabric.
+- S2: GPU base and the real fabric on every object. Without `sim=stub` the app now runs it on WebGPU, still without fluid. The fabric takes 0.14 ms per tick on High (limit 0.45). A pull makes a broad tent, and hooked fabric is home 2 s after a release. Open: in an open bowl the fabric still enters the thin wall during a drag, up to 0.021 on Medium (1 of 16 drags) and 0.036 on Low (all 16), limit 0.005.
 - F1: stage, six environments, object material, decals and backgrounds. Shadow and object took 1.12 to 1.15 ms at 2560 x 1440 with the placeholder layers of that time, above the 1.0 ms budget; F4 measures again and brings it down.
 - F2: the look of five fabrics, with strain, torn edges, stains, film and decal. The whole frame takes 0.79 to 0.97 ms at 2560 x 1440 with the coarse mesh of the stub; measure again with the real fabric. F3 corrected the nylon and the knit.
 - F3: one smooth, glossy surface for all four fluids, sorted with the fabric at every pixel, on both backends. Its passes and the composite take 0.89 to 1.20 ms on High (limit 1.5); one run on a busy GPU took 1.60 ms. Tested with hand-made fluid, not yet with real particles.
@@ -20,13 +20,16 @@ Updated 2026-12-23. Work is in progress.
 
 | Part | Worktree | Branch |
 |---|---|---|
-| S2b: pull shape, hooked fabric | `C:\bs\bs-projects\wt\ff-ui` | `s2b-pull` |
 | S3 | `C:\bs\bs-projects\wt\ff-sim` | `s3-fluid` |
 | F4 | `C:\bs\bs-projects\wt\ff-render` | `f4-post` |
 
 For S5: `moistureMap` is `rg16float`, which a compute shader cannot write without an optional feature. Use a render pass or another format.
 
-For S8: where the fabric settles without tension, as between the parts of the balloon dog, its anchor is up to six times stronger (`SLACK_ANCHOR`), so it sags less when the scene is tilted.
+For S4 and S6: from 0.4 to 2.5 s after any release, `integrate` in `solver.wgsl` moves the whole fabric home and takes its mass away. In that time fluid cannot weigh it down (S4), and torn flaps would be pulled back into place (S6). Limit it to dry, undamaged fabric that is really hooked. A negative `anchor.w` marks a vertex that is passing through the object: read the strength with `abs()`.
+
+For S6: in a pull the highest edge stretch lies 0.12 to 0.24 from the grabbed point, not at the tip. It is 1.87, 2.17, 2.77 and 4.52 at pulls of 0.1, 0.2, 0.4 and 0.8.
+
+For S7: the CPU version needs the cone guide, the way home, the pass-through mark and the two collision pushes.
 
 For F4: with the real fabric, the wall shows faint straight lines and the soft shadow on the floor shows speckles next to the object (`s2/tent-front.png`). Fabric that hangs away from the object casts no shadow, because the shadow camera does not know that distance.
 
