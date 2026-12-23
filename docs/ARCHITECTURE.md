@@ -130,7 +130,7 @@ The rest lengths are the wrapped lengths divided by 1.15, so the fabric is under
 
 On the GPU a new fabric first runs 960 ticks without anchors, and the shape that it settles into becomes its rest shape. Hems are fixed. All remaining vertices have a weak spring to their place on the object, which weakens with damage. This keeps the fabric from drifting and lets torn flaps hang.
 
-A grab moves one vertex and guides those around it, along the pull only, into a tent with a rounded tip, because threads under a point load make a needle. The reach grows with the pull and the tool radius and shrinks with stretch. From 0.4 to 2.5 s after a release, in an upright scene, every vertex is moved home, and one whose way home leads into the object passes through it.
+A grab moves one vertex and guides those around it, along the pull only, into a tent with a rounded tip, because threads under a point load make a needle. The reach grows with the pull and the tool radius and shrinks with stretch. From 0.4 to 2.5 s after a release, in an upright scene, every vertex is moved home, and one whose way home leads into the object passes through it. A vertex that fluid touched in the last 0.25 s and that is within 0.25 units of home is left to sag.
 
 Tearing never splits vertices. Each vertex stores one word with six edge bits, one cell bit and a damage value.
 
@@ -153,12 +153,13 @@ The SDF covers the cube from -1.6 to +1.6 and is stored as an `rgba16float` 3D t
 
 ### Fluid and fabric
 
-1. Fabric vertices go into their own hash once per substep.
+1. Fabric vertices go into their own hash once per substep. The fluid is sorted and every side is taken before the fabric moves; contacts are found again after it.
 2. Each particle finds the nearest vertex and then tests the eight triangles around it. The result is the cell, the position inside the cell, and a signed distance.
-3. **Tunnelling** is prevented by memory, not by thickness. A particle stores the side it is on. The side is set from the positions at the *start* of the substep, before either body moved, and it changes only through an opening. A particle that is found on the wrong side is put back. The speed clamps on both bodies guarantee that contact is found before a crossing.
-4. **Openings** use `openingClearance` from the contract. The particle may change sides when the clearance is larger than its radius, scaled up by surface tension, or when the cell is torn. Otherwise it collides with the threads and sticks.
-5. **Fine weaves** (nylon, knit) have openings smaller than a particle. There, fluid soaks in and seeps: mass moves to `stainMap`, and a small share comes out on the inner side at a rate set by the mean opening.
-6. **Fluid pushes fabric** through fixed-point atomic sums at the three vertices of the contact triangle. Moisture and film also add weight to a vertex, so soaked fabric sags.
+3. **Tunnelling** is prevented by memory, not by thickness. A particle stores the side it is on while it stays near (within the larger of 0.045 and 3.6 spacings). The side is set from the positions at the *start* of the substep and changes only through an opening. A particle found on the wrong side is put back.
+4. **Openings** use `openingClearance` from the contract. An opening wider than two contact radii, times 1 + surface tension, holds only a weak film that a moving or heavy particle pushes through and that breaks by chance (S6 lets a torn cell pass everything). Otherwise the particle collides with the threads and sticks.
+5. **Fine weaves** (nylon, knit, lace) have openings smaller than a particle. A whole particle seeps through by chance (nylon 0.02, knit 0.08, lace 0.35 per second at an open spot). S5 moves that mass into `stainMap`.
+6. **Fluid pushes fabric** through fixed-point atomic sums at the three vertices of the contact triangle. S5 adds the weight of moisture and film.
+7. **A moving surface** drags the fluid on it with most of its stickiness, and shears it off above 1 to 3.5 units/s. Without this grip a pulled net passes up through the ink. The constants are in `src/sim/coupling/params.ts`.
 
 Openings exist only in a function, so the net size can change live without rebuilding a mesh. The simulation and the renderer sample the same tile, and a parity test compares both ports with the TypeScript reference in `src/contracts/weave.ts`.
 
