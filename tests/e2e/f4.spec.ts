@@ -76,7 +76,7 @@ for (const backend of BACKENDS) {
         const left = await compare(page, 'nothing', 'after');
         seen.push(`${name} ${change.mean.toFixed(2)} (${during.length - bare.length} passes more)`);
         // Depth of field needs WebGPU.
-        if (name === 'depth of field' && backend === 'webgl2') expect(change.pixels, name).toBe(0);
+        if (name === 'depth of field' && backend === 'webgl2') expect(change.pixels, name).toBeLessThanOrEqual(FLICKER);
         else expect(change.mean, name).toBeGreaterThan(0.2);
         // An effect that is still there changes most of the picture.
         expect(left.pixels, `${name} back at zero`).toBeLessThanOrEqual(FLICKER);

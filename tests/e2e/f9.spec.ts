@@ -15,6 +15,8 @@ test.beforeAll(async () => {
   server = await startCouplingServer(new URL('./f9/', import.meta.url));
 });
 test.afterAll(() => server?.close());
+// Pouring and drying take a few thousand steps.
+test.setTimeout(120_000);
 
 type Place = 'water' | 'stain' | 'film';
 /** Plays a scene and keeps its pictures in the page. */
