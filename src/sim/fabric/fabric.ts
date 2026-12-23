@@ -6,6 +6,7 @@ import { compileModule, dispatch, type GpuPool, type Kernel, type KernelFactory 
 import type { DistanceField } from '../../geometry/distanceField';
 import type { FabricGrid } from '../../geometry/fabricGrid';
 import type { RestState } from '../../geometry/restState';
+import type { FieldTexture } from '../fieldTexture';
 import { createFabricResources, type FabricResources } from './outputs';
 import { PARAMS_BYTES, writeParams, type Step, type ToolUniform } from './params';
 import { createPicker, type Picker } from './picking';
@@ -56,8 +57,8 @@ export interface Fabric extends FabricResources {
     /** What tearing counts (tearing/shaders/grid.wgsl). */
     readonly tearCounts: GPUBuffer;
   };
-  /** The distance field of the object. */
-  readonly sdf: { readonly view: GPUTextureView; readonly sampler: GPUSampler };
+  /** The distance field of the object, which the caller owns. */
+  readonly sdf: FieldTexture;
   readonly picker: Picker;
   writeStep(step: Step, tools: readonly ToolUniform[]): void;
   /** Inner steps of one substep. */
@@ -71,7 +72,7 @@ export interface Fabric extends FabricResources {
   destroy(): void;
 }
 
-export async function createFabric(context: FabricContext, { field, grid }: RestState): Promise<Fabric> {
+export async function createFabric(context: FabricContext, { field, grid }: RestState, sdf: FieldTexture): Promise<Fabric> {
   const { renderer, factory, modules, tier } = context;
   const pool = context.pool.scope();
   const { device } = pool;
@@ -100,18 +101,6 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
     impulse: pool.buffer('fabricImpulse', vertices * 16),
     tearCounts: pool.buffer('tearCounts', COUNT_BYTES),
   };
-  const sdf = device.createTexture({
-    label: 'objectSdf', size: [field.resolution, field.resolution, field.resolution], dimension: '3d', format: 'rgba16float',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-  });
-  pool.own(() => sdf.destroy());
-  device.queue.writeTexture(
-    { texture: sdf }, new Float16Array(field.data), { bytesPerRow: field.resolution * 8, rowsPerImage: field.resolution },
-    [field.resolution, field.resolution, field.resolution],
-  );
-  const sdfView = sdf.createView();
-  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-
   const resources = createFabricResources(renderer, pool, grid, tier.texelsPerCell);
 
   const p = { buffer: params };
@@ -134,7 +123,7 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
     }
   }
   const collide = await solver('collide', {
-    0: p, 1: position, 2: previous, 3: anchor, 7: sdfView, 8: sampler, 9: impulse, 10: torn,
+    0: p, 1: position, 2: previous, 3: anchor, 7: sdf.view, 8: sdf.sampler, 9: impulse, 10: torn,
   });
   const rescale = await solver('rescale', { 0: p, 1: position, 2: previous });
   const adopt = await solver('adopt', { 0: p, 1: position, 2: previous, 3: anchor });
@@ -155,7 +144,7 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
     field,
     vertices,
     state,
-    sdf: { view: sdfView, sampler },
+    sdf,
     picker,
     writeStep: (step, tools) => writeParams(device, params, grid, step, tools),
     substep(pass, iterations) {

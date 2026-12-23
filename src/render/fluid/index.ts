@@ -118,6 +118,8 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
   const shadow: InstancedMesh[] = [];
 
   function release(): void {
+    // Three.js keeps the uniform buffers of a mesh until it hears this.
+    for (const { meshes } of drawn) for (const mesh of meshes) mesh.dispatchEvent({ type: 'dispose' } as never);
     for (const { geometry } of drawn.map(({ meshes }) => meshes[0]!)) {
       // Disposing a geometry destroys the GPU buffers of its attributes, and most of these belong to the simulation.
       geometry.setIndex(null);

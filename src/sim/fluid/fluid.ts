@@ -5,9 +5,9 @@ import type { WebGPURenderer } from 'three/webgpu';
 import { MAX_TICKS_PER_FRAME, type TierSpec } from '../../contracts/quality';
 import { FLUID_IDS, type FluidId, type Settings } from '../../contracts/settings';
 import type { ReadbackSource, Vec3 } from '../../contracts/simulation';
-import type { DistanceField } from '../../geometry/distanceField';
 import { compileModule, dispatch, type GpuPool, type Kernel, type KernelFactory } from '../../gpu/kernel';
 import { readBuffer } from '../../gpu/readback';
+import type { FieldTexture } from '../fieldTexture';
 import { between, EMISSION_BYTES, Nozzle, SlotRing, type Stream } from './emission';
 import { fluidNumbers } from './fluidParams';
 import { PARAMS_BYTES, writeParams, type Blow, type Poke, type Wipe } from './params';
@@ -102,7 +102,7 @@ const STRING_MARGIN = 512;
 /** The tag of such a tether for shaders/threads.wgsl: the state TAIL, of whichever generation the slot holds. */
 const TAIL_TAG = 0x80000002;
 
-export async function createFluid(context: FluidContext, field: DistanceField, seed: number): Promise<Fluid> {
+export async function createFluid(context: FluidContext, field: FieldTexture, seed: number): Promise<Fluid> {
   const { renderer, factory, modules, tier } = context;
   const pool = context.pool.scope();
   const { device } = pool;
@@ -111,18 +111,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
   const maxSubsteps = MAX_TICKS_PER_FRAME * tier.substepsPerTick;
 
   // The same field as the fabric collides with.
-  // shortcut: a second copy (16.8 MB at High), share the texture of createFabric when it hands it out.
-  const sdf = device.createTexture({
-    label: 'fluid.sdf', size: [field.resolution, field.resolution, field.resolution], dimension: '3d',
-    format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-  });
-  pool.own(() => sdf.destroy());
-  device.queue.writeTexture(
-    { texture: sdf }, new Float16Array(field.data), { bytesPerRow: field.resolution * 8, rowsPerImage: field.resolution },
-    [field.resolution, field.resolution, field.resolution],
-  );
-  const sdfView = sdf.createView();
-  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const { view: sdfView, sampler } = field;
 
   const uniform = (label: string, size: number) => pool.buffer(label, size, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const paramsBuffer = uniform('fluid.params', PARAMS_BYTES);

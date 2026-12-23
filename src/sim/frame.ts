@@ -1,5 +1,5 @@
 // The order of one frame. Later parts add their passes here, at the place in the substep where they belong
-// (docs/ARCHITECTURE.md, "One solver, four fluids").
+// (docs/SIMULATION.md, "One solver, four fluids").
 
 import { MAX_TICKS_PER_FRAME, TICK_RATE } from '../contracts/quality';
 import type { PassTimer } from '../gpu/timing';

@@ -12,7 +12,7 @@ import { compileModule, dispatch, type GpuPool, type Kernel, type KernelFactory 
 import { readBuffer } from '../../../gpu/readback';
 import type { FabricHit } from '../picking';
 import paramsCode from '../shaders/params.wgsl?raw';
-import { TEAR_CHARACTERS, tearLimits, type TearCharacter } from './character';
+import { seenStart, TEAR_CHARACTERS, tearLimits, type TearCharacter } from './character';
 import { cutCells, type CutGrid, type CutPoint } from './cutPath';
 import { SNAPSHOT_SLOTS, TearHistory } from './history';
 import { createLooseThreads } from './looseThreads';
@@ -266,6 +266,7 @@ export async function createTearing(
       floats.set([shortest, longest, share, radius], 10);
       words[14] = maxThreads;
       words[22] = character.ring;
+      floats[23] = seenStart(context.tier.tubeGrid[0]);
       const step = timeScale / TICK_RATE;
       floats.set([...gravity.map((g) => g * step * step), timeScale > 0 ? timeScale / speed : 1], 16);
       if (timeScale > 0) speed = timeScale;

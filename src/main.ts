@@ -31,6 +31,7 @@ const useStub = parameters.get('sim') === 'stub';
 /** Loading that is shorter than this is not worth a message. */
 const QUIET_LOADING_MS = 300;
 const LOADING_MESSAGE = 'Preparing the scene…';
+const EVERY_SETTING: ReadonlySet<SettingKey> = new Set(Object.keys(SETTINGS_SCHEMA) as SettingKey[]);
 
 start().catch((error: unknown) => {
   hideLoading();
@@ -91,7 +92,7 @@ async function start(): Promise<void> {
     opened.setWeaveTile(await loadWeaveTile(settings['fabric.type']));
     opened.bind(simulation, object);
     for (const [slot, picture] of pictures) opened.setAsset(slot, picture);
-    opened.applySettings(settings, new Set(Object.keys(SETTINGS_SCHEMA) as SettingKey[]));
+    opened.applySettings(settings, EVERY_SETTING);
     return opened;
   }
 
@@ -225,7 +226,10 @@ async function start(): Promise<void> {
     const old = simulation;
     const oldTier = tier;
     tier = wantedTier();
-    const built = await build();
+    const built = await build().catch((error: unknown) => {
+      tier = oldTier;
+      throw error;
+    });
     // The user began to pour while the new simulation was made, and it would clear that.
     if (automatic && touched) {
       tier = oldTier;
@@ -233,6 +237,8 @@ async function start(): Promise<void> {
       return;
     }
     simulation = built;
+    // What changed while it was built reached only the old one.
+    simulation.applySettings(settings, EVERY_SETTING);
     quality = new QualityController(levelsOf(tier));
     state.update({ undoDepth: 0 });
     touched = false;

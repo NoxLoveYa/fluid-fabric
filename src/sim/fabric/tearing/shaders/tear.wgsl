@@ -21,9 +21,8 @@ const START = vec2f(0.04, 0.42);
 const FLANK = 0.6;
 /**
  * A rip starts on a part of the cloth that faces the camera, and runs no further round than to where it can still be
- * seen: the least share of its normal towards the camera for each.
+ * seen: the least share of its normal towards the camera for each. The first depends on the grid (`rule.seenStart`).
  */
-const SEEN_START = 0.35;
 const SEEN_RUN = -0.1;
 /** A thread over its limit takes damage at least as fast as one this far over it, or a rip would hang for seconds. */
 const SLOWEST = 0.2;
@@ -93,7 +92,7 @@ fn mayStart(at: vec2i, family: u32) -> bool {
     let far = length(offset);
     if (far < START.x || far > START.y) { return false; }
     if (rule.ladder == 1u && family != 0u) { return false; }
-    return abs(offset[family]) > FLANK * far && seen(at, SEEN_START);
+    return abs(offset[family]) > FLANK * far && seen(at, rule.seenStart);
   }
   // No tool holds: a new rip may start, unless the fabric is on its way home.
   return params.cloth.y <= 0.0 || params.cloth.y >= GOING_HOME;

@@ -1,7 +1,8 @@
-// Parts S8a and S8b: what the simulation costs per tick (one frame of 1/60 s) in the whole app on High, Medium and Low,
+// Parts S8a and S8b: what the simulation costs per frame of 1/60 s, which is two ticks, in the whole app on High, Medium and Low,
 // at rest, while pouring and while a rip is dragged. It must be the only GPU work on the machine.
 
 import { expect, test } from '@playwright/test';
+import { TICK_RATE } from '../../src/contracts/quality';
 import type { SimGpuMs } from '../../src/contracts/simulation';
 import { collectErrors } from '../helpers/errors';
 import { startProductionServer, type AppServer } from '../helpers/server';
@@ -24,7 +25,7 @@ for (const fluid of ['ink', 'jelly'] as const) for (const tier of ['high', 'medi
   await page.goto(`${server.url}?test=1&tier=${tier}`);
   await page.waitForFunction(() => window.__fluidFabric !== undefined);
   const load = gpuLoad();
-  const measured = await page.evaluate(async (fluid) => {
+  const measured = await page.evaluate(async ({ fluid, ticksPerFrame }) => {
     const app = window.__fluidFabric!;
     await app.ready;
     app.patchSettings({ 'pour.fluid': fluid });
@@ -43,7 +44,7 @@ for (const fluid of ['ink', 'jelly'] as const) for (const tier of ['high', 'medi
       }
       const median = (part: keyof SimGpuMs) => +times.map((t) => t[part]).sort((a, b) => a - b)[times.length >> 1]!.toFixed(3);
       const totals = times.map((t) => t.fabric + t.fluid + t.coupling + t.maps).sort((a, b) => a - b);
-      const quantile = (share: number) => +(totals[Math.floor((totals.length - 1) * share)] ?? 0).toFixed(3);
+      const quantile = (share: number) => +(ticksPerFrame * (totals[Math.floor((totals.length - 1) * share)] ?? 0)).toFixed(3);
       return {
         samples: times.length, fabric: median('fabric'), fluid: median('fluid'), coupling: median('coupling'),
         maps: median('maps'), output: median('output'), median: quantile(0.5), p95: quantile(0.95),
@@ -58,7 +59,7 @@ for (const fluid of ['ink', 'jelly'] as const) for (const tier of ['high', 'medi
     await at('grab', 'up', 1080, 90, 30);
     const torn = await sample(90, () => app.advance(1));
     return { rest, pouring, rip, torn };
-  }, fluid);
+  }, { fluid, ticksPerFrame: TICK_RATE / 60 });
   console.log(`S8 perf ${tier} ${fluid}, GPU load before: ${load} %. ${JSON.stringify(measured)}`);
 
   expect(errors).toEqual([]);

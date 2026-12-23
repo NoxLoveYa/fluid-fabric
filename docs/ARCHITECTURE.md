@@ -102,6 +102,8 @@ Environments are small procedural scenes of glowing panels and gradients, conver
 | Fluid depth, thickness, filter, normals | renderer |
 | Composite, post effects, output | renderer |
 
+Each object has one distance field texture, owned by the simulation and shared by fabric, fluid and film. After a tier change the new simulation receives all current settings. On grids of at most 32 cells around the tube (Low, Lite) a rip starts only on cloth that faces the camera by at least 0.6 (else 0.35). Low forms no drips to the strand below.
+
 Ticks are fixed at 120 per real second, and slow motion shortens the time step instead of skipping ticks, so it stays smooth. When a frame takes too long, the simulation drops ticks and slows down; it never tries to catch up.
 
 On WebGPU, `stage.render()` holds all its passes back and submits them once (`src/render/frameBatch.ts`). So during a frame, never destroy a texture or buffer that the frame already uses, do not map one, and do not give a data texture `flipY`: three.js flips it through a temporary texture that it destroys at once.
