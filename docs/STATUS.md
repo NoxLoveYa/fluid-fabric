@@ -24,7 +24,5 @@ S1, F1 and F5 started before the gate decision because none of them depends on t
 
 - The app shows abstract objects only, in every style.
 - A toon style is added as part F8, after the realistic rendering. Its settings enter the contracts when F8 starts, so the running parts are not disturbed.
-
-## Open question for the owner
-
-Is there a mid-range laptop for the speed test after P2? Without one, laptop performance stays an assumption.
+- The interface style of F5 is approved. Later parts continue it.
+- No laptop speed test. The Medium budget on a laptop stays an estimate, and automatic quality scaling has to cover the difference.
