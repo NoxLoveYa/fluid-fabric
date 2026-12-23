@@ -13,34 +13,44 @@ const FRAME: FrameInput = {
   deltaSeconds: 1 / 60, timeScale: 1, gravity: [0, -9.8, 0], cameraForward: [0, 0, -1], pointers: [],
 };
 
-/** Delivers as a worker does: later, with the transferred buffers moved. */
+/** Delivers as a worker does: later, with the transferred buffers moved. While `hold` is set, nothing is handled. */
 function standIn() {
   const sent: ToWorker['type'][] = [];
+  const waiting: ToWorker[] = [];
   const terminate = vi.fn();
-  let onmessage: ((event: MessageEvent<FromWorker>) => void) | null = null;
+  const worker: ReturnType<Host['spawn']> = {
+    onmessage: null,
+    onerror: null,
+    onmessageerror: null,
+    postMessage(message: ToWorker, options?: Transferable[] | StructuredSerializeOptions) {
+      sent.push(message.type);
+      const data = structuredClone(message, { transfer: options as ArrayBuffer[] });
+      if (port.hold) waiting.push(data);
+      else setTimeout(() => handle(data));
+    },
+    terminate,
+  };
+  const deliver = (data: FromWorker) => worker.onmessage?.call(worker as Worker, { data } as MessageEvent<FromWorker>);
   const handle = createHost((message, transfer) => {
     const data = structuredClone(message, { transfer });
-    setTimeout(() => onmessage?.({ data } as MessageEvent<FromWorker>));
+    setTimeout(() => deliver(data));
   });
+  const port = {
+    hold: false,
+    deliver,
+    fail: (message: string) => worker.onerror?.call(worker as Worker, { message } as ErrorEvent),
+    release() {
+      port.hold = false;
+      for (const data of waiting.splice(0)) setTimeout(() => handle(data));
+    },
+  };
   const host: Host = {
-    spawn: () => ({
-      set onmessage(listener: typeof onmessage) {
-        onmessage = listener;
-      },
-      onerror: null,
-      postMessage(message: ToWorker, options?: Transferable[] | StructuredSerializeOptions) {
-        sent.push(message.type);
-        const data = structuredClone(message, { transfer: options as ArrayBuffer[] });
-        setTimeout(() => handle(data));
-      },
-      terminate,
-    }),
+    spawn: () => worker,
     // A copy, as the geometry worker would hand over: the worker side keeps what it gets.
     build: async () => structuredClone(await restStateOf('sphere')),
   };
-  return { host, sent, terminate };
+  return { host, sent, terminate, port };
 }
-
 async function create(host: Host) {
   return createWithHost({
     context: { backend: 'webgl2' } as GpuContext, object: await meshOf('sphere'), settings: defaultSettings(), tier: 'lite',
@@ -143,6 +153,47 @@ describe('CPU simulation', () => {
     // What waited is capped to the ticks of one frame.
     simulation.step(FRAME);
     expect(simulation.stats.ticksLastFrame).toBe(3);
+    await simulation.idle();
+    simulation.dispose();
+  }, 120_000);
+
+  it('does not open, and does not wait, when the worker cannot start', async () => {
+    const { host, port } = standIn();
+    const build: Host['build'] = (request) => {
+      port.fail('the script was blocked');
+      return host.build(request);
+    };
+    await expect(create({ ...host, build })).rejects.toThrow('the script was blocked');
+  }, 120_000);
+
+  it('keeps a load that waits when a frame fails', async () => {
+    const { host, sent, port } = standIn();
+    const simulation = await create(host);
+    const errors: unknown[] = [];
+    simulation.on('error', (error) => errors.push(error));
+    port.hold = true;
+    sent.length = 0;
+    const load = simulation.loadObject(await meshOf('sphere'));
+    await vi.waitFor(() => expect(sent).toEqual(['load']));
+    port.deliver({ type: 'failed', message: 'a bad frame', during: 'frame' });
+    port.release();
+    await load;
+    expect(errors).toEqual([{ code: 'unstable', message: 'a bad frame', fatal: true }]);
+    simulation.dispose();
+  }, 120_000);
+
+  it('does not let a command overtake the pointer input before it', async () => {
+    const { host, sent } = standIn();
+    const simulation = await create(host);
+    sent.length = 0;
+    simulation.step(FRAME);
+    simulation.step({ ...FRAME, pointers: [{
+      pointerId: 1, tool: 'cut', phase: 'down', pressure: 1, origin: [0, 0, 3], direction: [0, 0, -1],
+    }] });
+    simulation.dispatch({ type: 'undoTear' });
+    await simulation.idle();
+    simulation.step(FRAME);
+    expect(sent).toEqual(['frame', 'frame', 'command']);
     await simulation.idle();
     simulation.dispose();
   }, 120_000);

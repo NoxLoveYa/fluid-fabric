@@ -29,7 +29,7 @@ function fromHalf(texture: Texture): Float32Array {
 
 /** What the unit tests replace, since there are no workers in Node. */
 export interface Host {
-  spawn(): Pick<Worker, 'postMessage' | 'terminate' | 'onmessage' | 'onerror'>;
+  spawn(): Pick<Worker, 'postMessage' | 'terminate' | 'onmessage' | 'onerror' | 'onmessageerror'>;
   build(request: RestStateRequest): Promise<RestState>;
 }
 
@@ -72,6 +72,10 @@ export class CpuSimulation implements Simulation {
   private ticks = 0;
   private seconds = 0;
   private samples: PointerSample[] = [];
+  /** Commands that were given after input that still waits. */
+  private held: SimCommand[] = [];
+  /** Why the worker is gone, or null. */
+  private dead: Error | null = null;
   private sinceStats = 0;
   private framePending = false;
   /** The load that waits for the worker. */
@@ -88,7 +92,8 @@ export class CpuSimulation implements Simulation {
     this.maxParticles = TIER_SPECS[options.tier].maxParticles;
     this.worker = host.spawn();
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => this.receive(data);
-    this.worker.onerror = (event) => this.fail(event.message || 'the simulation worker failed');
+    this.worker.onerror = (event) => this.die(event.message || 'the simulation worker failed');
+    this.worker.onmessageerror = () => this.die('the simulation worker sent an unreadable message');
   }
 
   get outputs(): SimOutputs {
@@ -107,7 +112,9 @@ export class CpuSimulation implements Simulation {
 
   dispatch(command: SimCommand): void {
     if (this.disposed) return;
-    this.post({ type: 'command', command });
+    // A command must not overtake the pointer input that was given before it.
+    if (this.samples.length > 0) this.held.push(command);
+    else this.post({ type: 'command', command });
   }
 
   step(input: FrameInput): void {
@@ -137,6 +144,7 @@ export class CpuSimulation implements Simulation {
         maxParticles: this.maxParticles,
       },
     }, transferablesOf(buffers));
+    for (const command of this.held.splice(0)) this.post({ type: 'command', command });
     this.settingsChanged = false;
     this.ticks = 0;
     this.seconds = 0;
@@ -223,6 +231,8 @@ export class CpuSimulation implements Simulation {
     const cells = object.topology.kind === 'tube' ? spec.tubeGrid : spec.sleeveGrid;
     const state = await this.host.build({ object, cells, resolution: spec.sdfResolution });
     if (this.disposed) return;
+    // A worker that has failed never answers.
+    if (this.dead) throw this.dead;
     await new Promise<void>((resolve, reject) => {
       this.loaded = { grid: state.grid, resolve, reject };
       this.post({ type: 'load', state, settings: this.settings, tier, seed });
@@ -232,13 +242,14 @@ export class CpuSimulation implements Simulation {
 
   private receive(message: FromWorker): void {
     if (this.disposed) return;
-    if (message.type === 'failed') this.fail(message.message);
+    if (message.type === 'failed') this.fail(message.message, message.during);
     else if (message.type === 'loaded') this.adopt(message.buffers);
     else this.take(message.result, message.written, message.buffers);
   }
 
   private adopt(buffers: FrameBuffers): void {
-    const load = this.loaded!;
+    const load = this.loaded;
+    if (!load) return;
     const old = this.current;
     const made = createOutputs(load.grid, this.options.tier, (old?.outputs.generation ?? 0) + 1);
     made.apply(buffers, 0, 0);
@@ -247,6 +258,7 @@ export class CpuSimulation implements Simulation {
     this.buffers = buffers;
     this.loaded = null;
     this.samples = [];
+    this.held = [];
     this.pendingHits = [];
     this.stats = { ...this.stats, tornCells: 0, liveParticles: 0 };
     if (old) {
@@ -272,10 +284,17 @@ export class CpuSimulation implements Simulation {
     this.release();
   }
 
-  private fail(message: string): void {
-    const load = this.loaded;
-    this.loaded = null;
-    this.framePending = false;
+  private die(message: string): void {
+    this.dead = new Error(message);
+    this.fail(message, 'load');
+  }
+
+  /** Only a failed load ends the load that waits. */
+  private fail(message: string, during: ToWorker['type']): void {
+    const load = during === 'load' ? this.loaded : null;
+    if (load) this.loaded = null;
+    // A failed command does not cost a frame.
+    if (during !== 'command') this.framePending = false;
     if (load) load.reject(new Error(message));
     else this.emit('error', { code: 'unstable', message, fatal: true });
     this.release();
