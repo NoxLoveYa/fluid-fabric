@@ -142,6 +142,18 @@ test('ink, water and jelly make no thread', async () => {
   expect(result).toEqual({ ink: 0, water: 0, jelly: 0 });
 });
 
+test('taking stringiness away lets go of every thread', async () => {
+  await place('glue', {});
+  await page.evaluate(() => window.s3!.frames(30));
+  // Bit 13 of the particle flags: hangs from a thread that gives way, so no spring joins it to the rest.
+  const sagging = () => page.evaluate(async () => Array.from((await window.s3!.slots()).flags).filter((f) => f & 8192).length);
+  expect(await sagging()).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    window.s3!.set({ 'fluid.glue.stringiness': 0 });
+    return window.s3!.frames(2);
+  });
+  expect(await sagging()).toBe(0);
+});
 async function shot(name: string, eye: [number, number, number], at: [number, number, number]) {
   const png = await page.evaluate(([e, a]) => window.s3!.view(e!, a!, 35, 1280), [eye, at]);
   await writeFile(`${SHOTS}${name}.png`, Buffer.from(png.split(',')[1]!, 'base64'));

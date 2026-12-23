@@ -286,7 +286,8 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
       const active = [...poured].map((id) => fluidNumbers(settings, id, dt)).filter((n) => n.springs);
       springsExist = active.length > 0;
       springsPull = active.some((n) => n.springStiffness > 0 || n.stringStiffness > 0);
-      threadsExist = active.some((n) => n.threadLife > 0);
+      // Stays on: only these kernels take the SAGS flag off again, also when no fluid pulls threads any more.
+      threadsExist ||= active.some((n) => n.threadLife > 0);
       if (substeps > 0) device.queue.writeBuffer(steps, 0, data, 0, substeps * stride);
     },
 
