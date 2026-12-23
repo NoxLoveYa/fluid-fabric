@@ -5,7 +5,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
-import { FABRIC_TYPE_PATCH, type SettingsPatch } from '../../src/contracts/settings';
+import { FABRIC_TYPE_PATCH, SETTINGS_SCHEMA, type SettingsPatch } from '../../src/contracts/settings';
 import { collectErrors } from '../helpers/errors';
 import { startProductionServer, type AppServer } from '../helpers/server';
 import { trackGpu } from './s8d-resources';
@@ -25,7 +25,7 @@ test.afterAll(async () => {
 });
 
 /** Defines `window.__soak` in the page: the scripted use and what is measured between equal states. */
-function script(looks: Record<string, SettingsPatch>): void {
+function script({ looks, environments }: { looks: Record<string, SettingsPatch>; environments: readonly string[] }): void {
   const app = window.__fluidFabric!;
   const tier = app.backend === 'webgpu' ? 'high' : 'auto';
   const defaults: SettingsPatch = { ...app.getSettings(), 'quality.tier': tier, 'post.grain': 0 };
@@ -126,6 +126,8 @@ function script(looks: Record<string, SettingsPatch>): void {
       [`object ${kind}`, () => patch({ 'object.kind': kind }, 45)]),
     ...(['medium', 'low', 'high'] as const).map((to): [string, () => Promise<void>] =>
       [`tier ${to}`, () => patch({ 'quality.tier': to }, 45)]),
+    ...environments.map((name): [string, () => Promise<void>] =>
+      [`light ${name}`, () => patch({ 'light.environment': name as 'studio' }, 45)]),
   ];
 
   /** The state that every checkpoint is taken in: the default scene, newly built and at rest. */
@@ -255,7 +257,8 @@ for (const { backend, minutes, query } of [
   await page.waitForFunction(() => window.__fluidFabric !== undefined);
   await page.evaluate(() => window.__fluidFabric!.ready);
   const cdp = await page.context().newCDPSession(page);
-  await page.evaluate(script, FABRIC_TYPE_PATCH);
+  const environments = (SETTINGS_SCHEMA['light.environment'] as { readonly options: readonly string[] }).options;
+  await page.evaluate(script, { looks: FABRIC_TYPE_PATCH, environments });
   await page.evaluate(() => window.__soak.home());
 
   // The first cycle warms every cache: every object, fabric, weave tile, tier and pipeline has been used after it.

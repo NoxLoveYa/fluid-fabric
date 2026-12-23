@@ -1,8 +1,9 @@
 // Decal patterns. They are drawn on a square from -1 to 1, and whoever uses them decides how the square lies on a surface.
 
-import { Color, DataTexture, LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace, Texture, Vector2, type Node } from 'three/webgpu';
-import { atan, cos, dot, Fn, float, fract, fwidth, If, length, max, round, select, sin, smoothstep, texture, uniform, vec2, vec4 } from 'three/tsl';
+import { Color, Vector2, type Node } from 'three/webgpu';
+import { atan, cos, dot, Fn, float, fract, fwidth, If, length, max, round, select, sin, smoothstep, uniform, vec2, vec4 } from 'three/tsl';
 import type { SettingsPatch } from '../../contracts/settings';
+import { createPicture } from './picture';
 
 export type DecalPattern = NonNullable<SettingsPatch['decal.object.pattern']>;
 /** The order gives the number that the shader compares with. */
@@ -25,7 +26,7 @@ export function createDecal(): Decal {
   const opacity = uniform(1);
   /** Half width and half height of the image inside the square. */
   const fit = uniform(new Vector2(1, 1));
-  const image = texture(emptyTexture());
+  const image = createPicture();
   let hasImage = false;
   let chosen: DecalPattern = 'none';
   // Without a file there is nothing to show, so the decal stays away.
@@ -36,7 +37,7 @@ export function createDecal(): Decal {
     const soft = max(length(fwidth(p)).mul(0.6), 1e-4).toVar();
     const inUv = p.div(fit).mul(vec2(0.5, -0.5)).add(0.5).toVar();
     // Sampled outside the branches, because WGSL allows that only in uniform control flow.
-    const picture = image.sample(inUv).toVar();
+    const picture = image.at(inUv).toVar();
     const out = vec4(color, 0).toVar();
     If(pattern.equal(PATTERNS.indexOf('stripes')), () => {
       out.a.assign(stripes(p, soft));
@@ -69,40 +70,16 @@ export function createDecal(): Decal {
       opacity.value = share;
     },
     setImage(bitmap) {
-      const old = image.value;
       hasImage = bitmap !== null;
-      image.value = bitmap ? imageTexture(bitmap) : emptyTexture();
+      image.set(bitmap);
       if (bitmap) {
         const longest = Math.max(bitmap.width, bitmap.height);
         fit.value.set(bitmap.width / longest, bitmap.height / longest);
       }
-      old.dispose();
       update();
     },
-    dispose: () => image.value.dispose(),
+    dispose: () => image.dispose(),
   };
-}
-
-/** The first row of the picture is at v = 0. */
-export function imageTexture(image: ImageBitmap): Texture {
-  const result = new Texture(image);
-  result.colorSpace = SRGBColorSpace;
-  // Neither backend flips an ImageBitmap in the same way, so the shaders count from the top instead.
-  result.flipY = false;
-  result.magFilter = LinearFilter;
-  result.minFilter = LinearMipmapLinearFilter;
-  result.generateMipmaps = true;
-  result.anisotropy = 8;
-  result.needsUpdate = true;
-  return result;
-}
-
-/** One texel stands in until there is an image. It has the same kind of format, so the shader stays valid. */
-export function emptyTexture(): Texture {
-  const result = new DataTexture(new Uint8Array(4), 1, 1);
-  result.colorSpace = SRGBColorSpace;
-  result.needsUpdate = true;
-  return result;
 }
 
 type Shape = (p: Node<'vec2'>, soft: Node<'float'>) => Node<'float'>;

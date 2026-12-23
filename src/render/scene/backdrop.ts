@@ -9,11 +9,11 @@ import {
   texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl';
 import type { Settings } from '../../contracts/settings';
-import { emptyTexture, imageTexture } from './decal';
 import { setBack } from '../toon/hull';
 import { arrives, toned, type ToonLook } from '../toon/look';
 import { KeyLitMaterial } from './keyLit';
 import { FLOOR_EXTENT, type Occlusion } from './occlusion';
+import { createPicture } from './picture';
 import { halftone, speedLines } from './prints';
 import { directionOf, type Rig } from './rigs';
 
@@ -37,7 +37,7 @@ export function createBackdrop(toon: ToonLook): Backdrop {
   const colorA = uniform(new Color());
   const colorB = uniform(new Color());
   const mode = uniform(0);
-  const image = texture(emptyTexture());
+  const image = createPicture();
   const imageAspect = uniform(1);
   const emptyFloor = new DataTexture(new Uint8Array(4), 1, 1);
   const contact = texture(emptyFloor);
@@ -78,12 +78,17 @@ export function createBackdrop(toon: ToonLook): Backdrop {
       mix(colorA, colorB, halftone(onScreen, aspect)), mode.equal(5).select(mix(colorA, colorB, speedLines(onScreen, aspect)), gradient),
     )));
     const paper = (printed as unknown as Node<'vec3'>).toVar();
+    /** The chosen picture, cut to cover the screen. Where it is transparent, colour A shows. */
+    const picture = () => {
+      const covering = vec2(aspect.div(imageAspect).min(1), imageAspect.div(aspect).min(1));
+      const seen = image.at(screenUV.sub(0.5).mul(covering).add(0.5)).toVar();
+      return mix(colorA, seen.rgb, seen.a);
+    };
 
     if (drawn) {
       // Flat paper with one hard shadow on the floor. Behind speed lines there is no floor.
       const down = arrives(toon, keyLight).oneMinus().mul(smoothstep(0.5, 0.2, bent)).mul(mode.equal(5).select(0, 0.8));
-      const seen = image.sample(screenUV.sub(0.5).mul(vec2(aspect.div(imageAspect).min(1), imageAspect.div(aspect).min(1))).add(0.5)).rgb;
-      return toned(toon, mode.equal(3).select(seen, paper) as unknown as Node<'vec3'>, down);
+      return toned(toon, mode.equal(3).select(picture(), paper) as unknown as Node<'vec3'>, down);
     }
 
     // Its light: everywhere, in a pool behind the object, and in the two glows of the environment.
@@ -100,11 +105,9 @@ export function createBackdrop(toon: ToonLook): Backdrop {
     light.addAssign(keyLight.mul(slant).mul(hidden.mul(0.7).oneMinus()));
 
     // A picture keeps its own light. Only the shadows fall on it.
-    const covering = vec2(aspect.div(imageAspect).min(1), imageAspect.div(aspect).min(1));
-    const picture = image.sample(screenUV.sub(0.5).mul(covering).add(0.5)).rgb;
     const onFloor = bent.oneMinus();
     const dark = hidden.mul(0.85).oneMinus().mul(mix(1, shadow.mul(0.45).add(0.55), onFloor));
-    return mode.equal(3).select(picture.mul(dark), paper.mul(light));
+    return mode.equal(3).select(picture().mul(dark), paper.mul(light));
   });
 
   const build = (isDrawn: boolean) => {
@@ -150,18 +153,16 @@ export function createBackdrop(toon: ToonLook): Backdrop {
       keyToward.value.set(...directionOf(key.azimuth + rotation, key.elevation));
     },
     setImage(bitmap) {
-      const old = image.value;
       hasImage = bitmap !== null;
-      image.value = bitmap ? imageTexture(bitmap) : emptyTexture();
+      image.set(bitmap);
       if (bitmap) imageAspect.value = bitmap.width / bitmap.height;
-      old.dispose();
       update();
     },
     dispose() {
       mesh.geometry.dispose();
       material.dispose();
       drawn.dispose();
-      image.value.dispose();
+      image.dispose();
       emptyFloor.dispose();
     },
   };

@@ -15,8 +15,13 @@ class Queue {
     const all = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
     buffer.bytes.set(all.slice(from * unit, count === undefined ? undefined : (from + count) * unit), offset);
   }
-  writeTexture() {}
-  copyExternalImageToTexture() {}
+  // Stand-ins for the two writes of a picture: they note the value that the texture holds from now on.
+  writeTexture(texture: { value: number }, value: number) {
+    texture.value = value;
+  }
+  copyExternalImageToTexture(texture: { value: number }, value: number) {
+    texture.value = value;
+  }
 }
 const createBuffer = ({ label = '', size }: { label?: string; size: number }) => ({ label, bytes: new Uint8Array(size), destroy() {} });
 const device = () => ({
@@ -53,6 +58,26 @@ test('every pass sees the values that were written before it, and all go in one 
     expect(seen).toEqual([1, 2, 3, 4, 5]);
     expect(submits).toBe(1);
   }
+});
+
+test.each(['writeTexture', 'copyExternalImageToTexture'] as const)('%s keeps its place between the passes', (write) => {
+  const gpu = device();
+  const batch = createFrameBatch(gpu as unknown as GPUDevice);
+  const [texture, buffer] = [{ value: 0 }, createBuffer({ size: 4 })];
+  const seen: number[][] = [];
+  const queue = gpu.queue as unknown as Record<typeof write, (to: { value: number }, value: number) => void>
+    & { submit(c: Command[]): void; writeBuffer(...v: unknown[]): void };
+  const pass = () => queue.submit([() => seen.push([texture.value, buffer.bytes[0]!])]);
+  submits = 0;
+  batch.run(() => {
+    pass();
+    queue.writeBuffer(buffer, 0, new Uint8Array([7, 0, 0, 0]));
+    queue[write](texture, 1);
+    pass();
+  });
+  // The first pass sees neither the new buffer nor the new picture, and the second one both.
+  expect(seen).toEqual([[0, 0], [1, 7]]);
+  expect(submits).toBe(2);
 });
 
 test('the queue is itself again after a frame, also after one that fails', () => {

@@ -16,6 +16,10 @@ export const FARTHEST = 0.12;
 /** Triangles are merged into patches of about this size, and those into clusters that stand in for them from afar. */
 const PATCH_SIZE = 0.05;
 const CLUSTER_SIZE = 0.3;
+/** The bake leaves no edge longer than this: about one patch, and more than any built-in object has. */
+const LONGEST_EDGE = PATCH_SIZE;
+/** No more cuts than this, so that a huge or strange model cannot hold up its loading. */
+export const MOST_CUTS = 100_000;
 /** A point closer than this to the middle of a cluster looks at its patches. */
 const NEAR = 0.35;
 
@@ -56,6 +60,47 @@ function add(sums: Map<number, Sum>, key: number, x: number, y: number, z: numbe
 function finish([x, y, z, nx, ny, nz, area]: Sum): Sum {
   const shown = Math.hypot(nx, ny, nz) || 1e-9;
   return [x / area, y / area, z / area, nx / shown, ny / shown, nz / shown, shown];
+}
+
+/**
+ * A copy for the bake without large triangles, since the bake measures from vertices and merges whole triangles. The
+ * longest edge is halved until it is short, level by level, so that the cap leaves the whole surface equally coarse.
+ */
+export function refine(object: ObjectMeshData): ObjectMeshData {
+  const points = Array.from(object.positions);
+  const directions = Array.from(object.normals);
+  /** Triangles still to look at. The halves of a cut one join at the end. */
+  const queue = Array.from(object.indices);
+  const done: number[] = [];
+  const middles = new Map<number, number>();
+  const square = (a: number, b: number) =>
+    (points[a * 3]! - points[b * 3]!) ** 2 + (points[a * 3 + 1]! - points[b * 3 + 1]!) ** 2 + (points[a * 3 + 2]! - points[b * 3 + 2]!) ** 2;
+  let cuts = 0;
+  for (let at = 0; at < queue.length; at += 3) {
+    let [a, b, c] = [queue[at]!, queue[at + 1]!, queue[at + 2]!];
+    const [ab, bc, ca] = [square(a, b), square(b, c), square(c, a)];
+    const longest = Math.max(ab, bc, ca);
+    if (longest <= LONGEST_EDGE ** 2 || cuts === MOST_CUTS) {
+      done.push(a, b, c);
+      continue;
+    }
+    // Turned until the longest edge runs from a to b.
+    if (ab !== longest) [a, b, c] = bc === longest ? [b, c, a] : [c, a, b];
+    const key = Math.min(a, b) * 2 ** 24 + Math.max(a, b);
+    let middle = middles.get(key);
+    if (middle === undefined) {
+      middles.set(key, (middle = points.length / 3));
+      for (let k = 0; k < 3; k++) points.push((points[a * 3 + k]! + points[b * 3 + k]!) / 2);
+      const sum = [0, 1, 2].map((k) => directions[a * 3 + k]! + directions[b * 3 + k]!);
+      const length = Math.hypot(...sum);
+      // Opposite normals have no direction between them.
+      for (let k = 0; k < 3; k++) directions.push(length > 1e-6 ? sum[k]! / length : directions[a * 3 + k]!);
+    }
+    queue.push(a, middle, c, middle, b, c);
+    cuts++;
+  }
+  if (cuts === 0) return object;
+  return { ...object, positions: new Float32Array(points), normals: new Float32Array(directions), indices: new Uint32Array(done) };
 }
 
 export function mergeTriangles({ positions, indices }: ObjectMeshData): Patches {
@@ -185,7 +230,8 @@ export function bakeOcclusion(object: ObjectMeshData): Occlusion {
     top = Math.max(top, positions[i + 1]!);
   }
   const floorY = bottom - FLOOR_GAP;
-  const patches = mergeTriangles(object);
+  const fine = refine(object);
+  const patches = mergeTriangles(fine);
   const hidden = new Float32Array(4);
   const centre = (index: number, size: number, extent: number) => ((index + 0.5) / size) * 2 * extent - extent;
 
@@ -205,7 +251,7 @@ export function bakeOcclusion(object: ObjectMeshData): Occlusion {
     return made;
   };
   const volume = volumeOf(voxels, n, RGBAFormat);
-  const distance = volumeOf(Uint16Array.from(distancesTo(object, DISTANCE_SIZE), DataUtils.toHalfFloat), DISTANCE_SIZE, RedFormat);
+  const distance = volumeOf(Uint16Array.from(distancesTo(fine, DISTANCE_SIZE), DataUtils.toHalfFloat), DISTANCE_SIZE, RedFormat);
 
   const texels = new Uint16Array(FLOOR_SIZE ** 2);
   for (let j = 0, at = 0; j < FLOOR_SIZE; j++) {

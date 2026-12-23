@@ -48,7 +48,8 @@ export function describeFileProblem(error: unknown): string {
 export async function readImage(file: Blob): Promise<ImageBitmap> {
   let bitmap: ImageBitmap;
   try {
-    bitmap = await createImageBitmap(file);
+    // Premultiplied, or the black of transparent pixels would be mixed into the edges around them.
+    bitmap = await createImageBitmap(file, { premultiplyAlpha: 'premultiply' });
   } catch {
     throw new FileProblem('This picture is damaged, or too large to open.');
   }
@@ -56,6 +57,7 @@ export async function readImage(file: Blob): Promise<ImageBitmap> {
   if (scale >= 1) return bitmap;
   const smaller = await createImageBitmap(bitmap, {
     resizeWidth: Math.max(1, Math.round(bitmap.width * scale)), resizeHeight: Math.max(1, Math.round(bitmap.height * scale)), resizeQuality: 'high',
+    premultiplyAlpha: 'premultiply',
   });
   bitmap.close();
   return smaller;

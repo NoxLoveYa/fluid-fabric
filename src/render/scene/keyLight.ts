@@ -107,7 +107,8 @@ function softShadow(
       });
       return taps.reduce((a, b) => a.add(b)).div(DRAWN_SAMPLES);
     }
-    if (paper && side === BackSide) return paper.lit(depth, coord, spread, widest);
+    // The inside of the cloth is a back side too, but lifted cloth is in the map itself and would shade itself.
+    if (paper && side === BackSide && !cloth) return paper.lit(depth, coord, spread, widest);
     // A closed surface that faces away gets no light anyway.
     const lightable = side === FrontSide && !cloth ? dot(normalWorldGeometry, toward).greaterThan(0) : bool(true);
     // The widest blurs lie on the plain paper, where every bit of noise shows.
