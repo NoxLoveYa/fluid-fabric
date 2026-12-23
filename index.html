@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Fluid Fabric</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #f3efe9;
+      }
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        touch-action: none;
+      }
+      #notice {
+        position: fixed;
+        inset: auto 0 32px;
+        width: fit-content;
+        max-width: min(40rem, calc(100vw - 64px));
+        margin: 0 auto;
+        padding: 12px 16px;
+        border-radius: 8px;
+        background: #1a1418;
+        color: #f3efe9;
+        font: 15px/1.5 system-ui, sans-serif;
+      }
+      #notice a {
+        color: inherit;
+      }
+      #notice[hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas aria-label="Fluid poured over stretchy fabric on a sculptural object"></canvas>
+    <p id="notice" role="status" hidden></p>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

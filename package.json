@@ -9,9 +9,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "playwright test --project=e2e --pass-with-no-tests",
+    "e2e": "playwright test --project=e2e",
     "perf": "playwright test --project=perf"
   },
   "dependencies": {
