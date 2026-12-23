@@ -9,19 +9,13 @@ import { collectErrors } from '../helpers/errors';
 import { densityRatios, meanCompression } from '../helpers/meshMeasures';
 import { hangingReach, variation, type Patch } from '../perf/p2Measures';
 import { startFluidServer } from './s3/server';
+import { SLAB } from './s3/objects';
 import type { SimApi } from './s3/sim';
 import type { AppServer } from '../helpers/server';
 
 const SHOTS = fileURLToPath(new URL('../../artifacts/shots/s3/', import.meta.url));
 const RESULTS = fileURLToPath(new URL('../../artifacts/s3/', import.meta.url));
 const SPACING = 0.0125;
-/** A flat slab of one unit square: the flat patch of the gates, since the fluid does not meet the fabric yet. */
-const SLAB = (() => {
-  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => `v ${i & 1 ? 0.5 : -0.5} ${i & 2 ? 0.05 : -0.05} ${i & 4 ? 0.5 : -0.5}`);
-  const faces = ['1 3 4 2', '5 6 8 7', '1 2 6 5', '3 7 8 4', '1 5 7 3', '2 4 8 6'].map((f) => `f ${f}`);
-  return { name: 'slab.obj', bytes: [...new TextEncoder().encode([...corners, ...faces].join('\n'))] };
-})();
-
 declare global {
   interface Window {
     s3?: SimApi;

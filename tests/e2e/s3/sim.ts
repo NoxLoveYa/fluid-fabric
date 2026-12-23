@@ -7,6 +7,7 @@ import { createGpuContext } from '../../../src/app/gpuContext';
 import { SettingsStore } from '../../../src/app/settingsStore';
 import { collectErrors } from '../../../src/app/testHook';
 import type { ObjectMeshData, ObjectSource } from '../../../src/contracts/geometry';
+import { TIER_SPECS } from '../../../src/contracts/quality';
 import { FLUID_IDS, type SettingKey, type Settings, type TierId } from '../../../src/contracts/settings';
 import type { PointerPhase, SimTool, Simulation, Vec3 } from '../../../src/contracts/simulation';
 import { buildObject } from '../../../src/geometry';
@@ -26,6 +27,7 @@ const settings: Settings = { ...new SettingsStore().values };
 
 let simulation: Simulation | undefined;
 let mesh: ObjectMeshData;
+let loaded: TierId = 'high';
 const sim = () => simulation!;
 
 const stage = createStage(context);
@@ -62,6 +64,7 @@ function draw(position: Vec3, at: Vec3, fov: number, width: number, height: numb
 }
 
 async function load(object: Exclude<ObjectSource['kind'], 'upload'> | { name: string; bytes: number[] }, tier: TierId = 'high'): Promise<void> {
+  loaded = tier;
   mesh = await buildObject(typeof object === 'string'
     ? { kind: object }
     : { kind: 'upload', file: new File([new Uint8Array(object.bytes)], object.name) });
@@ -159,7 +162,7 @@ const words = async (buffer: GPUBuffer) => new Uint32Array(await read(buffer));
  * nearest first. The slots are claimed by pouring, and then written over. Returns the number of particles.
  */
 async function place(centre: Vec3, shape: (x: number, y: number, z: number) => boolean, count: number): Promise<number> {
-  const spacing = 0.0125;
+  const { particleSpacing: spacing } = TIER_SPECS[loaded];
   const points: Vec3[] = [];
   for (let x = -20; x <= 20; x++) {
     for (let y = -20; y <= 20; y++) {
@@ -174,6 +177,7 @@ async function place(centre: Vec3, shape: (x: number, y: number, z: number) => b
   const at: Vec3 = [centre[0], centre[1], 4];
   for (let i = 0; fluid().outputs.fluid.count < Math.min(count, points.length); i++) {
     step({ tool: 'pour', phase: i === 0 ? 'down' : 'move', origin: at, direction: [0, 0, -1] });
+    if (i % 100 === 99) await settle();
   }
   step({ tool: 'pour', phase: 'up', origin: at, direction: [0, 0, -1] });
   await settle();
