@@ -32,7 +32,7 @@ const APART = 0.06;
 const BEHIND = 0.6;
 const FLOOR = 0.65;
 /** Width of the blur over the radius of a particle: for a drop or a thin run, which a wide blur would remove, and for a broad body. */
-const SPREAD = { narrow: 0.75, broad: 2.5 } as const;
+const SPREAD = { narrow: 1.2, broad: 2.5 } as const;
 /** The widest blur in the scene, so that the large particles of the lower tiers do not cost a body its corners. */
 const WIDEST = 0.036;
 
