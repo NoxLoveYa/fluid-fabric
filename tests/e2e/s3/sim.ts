@@ -15,6 +15,8 @@ import type { PointerPhase, SimTool, Simulation, Vec3 } from '../../../src/contr
 import { buildObject } from '../../../src/geometry';
 import { createLook, particleMesh, stringMesh, type InstancedMesh } from '../../../src/render/placeholder';
 import { createSimulation } from '../../../src/sim';
+import type { Fluid } from '../../../src/sim/fluid/fluid';
+import { readBuffer } from '../../../src/gpu/readback';
 
 const WIDTH = 960;
 const HEIGHT = 720;
@@ -136,23 +138,135 @@ async function view(position: Vec3, target: Vec3): Promise<string> {
   camera.lookAt(...target);
   context.renderer.setPixelRatio(1);
   context.renderer.setSize(WIDTH, HEIGHT, false);
-  await context.renderer.renderAsync(scene, camera);
+  context.renderer.render(scene, camera);
   return canvas.toDataURL('image/png');
 }
 
-/** The height of the upper surface of the object under each place (x, z), or null where there is none. */
-function tops(places: readonly (readonly [number, number])[]): ({ y: number; up: number } | null)[] {
+/** The height at which a vertical ray from above (1) or below (-1) meets the object at (x, z), or null. */
+function surface(x: number, z: number, side: 1 | -1): number | null {
   bind();
-  const caster = new Raycaster();
-  return places.map(([x, z]) => {
-    caster.set(new Vector3(x, 3, z), new Vector3(0, -1, 0));
-    const hit = caster.intersectObject(drawn!.object)[0];
-    return hit ? { y: hit.point.y, up: hit.face!.normal.y } : null;
+  const hit = new Raycaster(new Vector3(x, 3 * side, z), new Vector3(0, -side, 0)).intersectObject(drawn!.object)[0];
+  return hit ? hit.point.y : null;
+}
+
+/** The fluid of the simulation, which keeps it private: the checks look into its buffers. */
+const fluid = () => (sim() as unknown as { fluid: Fluid }).fluid;
+const read = (buffer: GPUBuffer) => readBuffer(device, buffer);
+const floats = async (buffer: GPUBuffer) => new Float32Array(await read(buffer));
+const words = async (buffer: GPUBuffer) => new Uint32Array(await read(buffer));
+
+/**
+ * Replaces the fluid with a still body around `centre`: the particles of a cubic lattice that `shape` accepts, the
+ * nearest first. The slots are claimed by pouring, and then written over. Returns the number of particles.
+ */
+async function place(centre: Vec3, shape: (x: number, y: number, z: number) => boolean, count: number): Promise<number> {
+  const spacing = 0.0125;
+  const points: Vec3[] = [];
+  for (let x = -20; x <= 20; x++) {
+    for (let y = -20; y <= 20; y++) {
+      for (let z = -20; z <= 20; z++) {
+        const p: Vec3 = [x * spacing, y * spacing, z * spacing];
+        if (shape(...p)) points.push(p);
+      }
+    }
+  }
+  points.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+  sim().dispatch({ type: 'reset', scope: 'fluid' });
+  const at: Vec3 = [centre[0], centre[1], 4];
+  for (let i = 0; fluid().outputs.fluid.count < Math.min(count, points.length); i++) {
+    step({ tool: 'pour', phase: i === 0 ? 'down' : 'move', origin: at, direction: [0, 0, -1] });
+  }
+  step({ tool: 'pour', phase: 'up', origin: at, direction: [0, 0, -1] });
+  await settle();
+  const slots = fluid().outputs.fluid.count;
+  const kind = FLUID_IDS.indexOf(settings['pour.fluid']);
+  const position = new Float32Array(slots * 4);
+  const flags = new Uint32Array(slots).fill(64 | kind);
+  for (let i = 0; i < Math.min(slots, points.length); i++) {
+    position.set([...points[i]!.map((v, k) => v + centre[k]!), 1], i * 4);
+  }
+  const { buffers } = fluid();
+  device.queue.writeBuffer(buffers.position, 0, position);
+  device.queue.writeBuffer(buffers.velocity, 0, new Float32Array(slots * 4));
+  device.queue.writeBuffer(buffers.flags, 0, flags);
+  const encoder = device.createCommandEncoder();
+  encoder.clearBuffer(buffers.springs);
+  device.queue.submit([encoder.finish()]);
+  return Math.min(slots, points.length);
+}
+
+/** The particles by slot, with the springs: eight pairs of partner word and rest length for each. */
+async function slots() {
+  const count = fluid().outputs.fluid.count;
+  const { buffers } = fluid();
+  const [position, velocity, flags, springs] = await Promise.all(
+    [floats(buffers.position), floats(buffers.velocity), words(buffers.flags), words(buffers.springs)],
+  );
+  return {
+    position: position.slice(0, count * 4), velocity: velocity.slice(0, count * 4), flags: flags.slice(0, count),
+    springs: springs.slice(0, count * 16),
+  };
+}
+
+/** Runs the sort of one substep on its own, and returns what it wrote. */
+async function sortOnly() {
+  const dt = 1 / 120;
+  const f = fluid();
+  f.plan({ substeps: 1, dt, gravity: gravityOf(settings), settings, pour: null, blow: null, wipe: null });
+  const encoder = device.createCommandEncoder();
+  f.begin(encoder, 0);
+  const pass = encoder.beginComputePass();
+  f.sort(pass);
+  pass.end();
+  device.queue.submit([encoder.finish()]);
+  const { buffers } = f;
+  const [position, velocity, predicted, sortedSlot, slotSorted, cells] = await Promise.all([
+    floats(buffers.position), floats(buffers.velocity), floats(buffers.predicted), words(buffers.sortedSlot),
+    words(buffers.slotSorted), words(buffers.cells),
+  ]);
+  return { dt, used: f.outputs.fluid.count, position, velocity, predicted, sortedSlot, slotSorted, cells };
+}
+
+/** Renders the fluid alone, white on black, and returns the covered pixels of each row of the rectangle. */
+async function rowsCovered(eye: Vec3, target: Vec3, fov: number, corners: readonly [Vec3, Vec3]): Promise<number[]> {
+  bind();
+  const [width, height] = [1920, 1080];
+  camera.fov = fov;
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  camera.position.set(...eye);
+  camera.lookAt(...target);
+  camera.updateMatrixWorld();
+  drawn!.object.visible = false;
+  const background = scene.background;
+  scene.background = new Color('#000000');
+  const { fluid: particles, strings } = sim().outputs;
+  drawn!.particles.geometry.instanceCount = particles.count;
+  drawn!.strings.geometry.instanceCount = strings.count;
+  context.renderer.setSize(width, height, false);
+  context.renderer.render(scene, camera);
+  const copy = new OffscreenCanvas(width, height).getContext('2d')!;
+  copy.drawImage(canvas, 0, 0);
+  scene.background = background;
+  const [a, b] = corners.map((corner) => {
+    const clip = new Vector3(...corner).project(camera);
+    return [Math.round((clip.x * 0.5 + 0.5) * width), Math.round((0.5 - clip.y * 0.5) * height)] as const;
+  });
+  camera.fov = 35;
+  camera.aspect = WIDTH / HEIGHT;
+  camera.updateProjectionMatrix();
+  const [left, top] = a!;
+  const [right, bottom] = b!;
+  const pixels = copy.getImageData(left, top, right - left, bottom - top).data;
+  return Array.from({ length: bottom - top }, (_, y) => {
+    let covered = 0;
+    for (let x = 0; x < right - left; x++) if (pixels[(y * (right - left) + x) * 4]! > 40) covered++;
+    return covered;
   });
 }
 
 const api = {
-  errors, settings, load, set, step, frames, settle, hold, pour, particles, view, tops,
+  errors, settings, load, set, step, frames, settle, hold, pour, particles, view, surface, place, slots, sortOnly, rowsCovered,
   stats: () => sim().stats,
   nozzle: () => sim().nozzle,
   counts: () => {

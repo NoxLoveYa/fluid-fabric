@@ -4,10 +4,10 @@
 import { FLUID_IDS, type FluidId, type Settings } from '../../contracts/settings';
 
 /**
- * Share of the length error that one spring at full elasticity removes per iteration. Stiffness goes with the square
- * root of the setting: glue, at 0.1, has to hold the thread of a falling drop.
+ * Share of the length error that one spring at full elasticity removes per iteration. Stiffness goes below
+ * proportion with the setting: glue, at 0.1, has to hold the thread of a falling drop, and jelly its shape.
  */
-const SPRING_FULL = 0.2;
+const SPRING_FULL = 0.35;
 /** The same for the pull-only share of full stringiness, which holds a thread without making it bounce. */
 const STRING_FULL = 0.06;
 /** Chance that a particle of the thinnest fluid is thrown off as a speck when it hits hard. */
@@ -49,7 +49,7 @@ export function fluidNumbers(settings: Readonly<Settings>, fluid: FluidId, dt: n
     // An elastic lump has to hold on where it lands: its springs carry all of it, the surface drags only its underside.
     friction: 1 - (1 - 0.95 * stickiness) ** (dt * 30) * (1 - elasticity ** 2),
     springs: stringiness >= 0.05 || elasticity >= 0.05,
-    springStiffness: SPRING_FULL * Math.sqrt(elasticity),
+    springStiffness: SPRING_FULL * elasticity ** 0.75,
     stringStiffness: STRING_FULL * stringiness ** 2,
     springFlow: 1 - Math.exp(-dt / flowTime),
     springBreak: 1.1 + 2.9 * stringiness + elasticity,

@@ -58,7 +58,7 @@ fn axisOf(i: u32) -> vec4f {
   // A rod has clearly more of its spread on one axis than the third of an even cloud.
   if (largest > 0.42 * trace) {
     let others = (trace - largest) * 0.5;
-    return vec4f(long, clamp(sqrt(largest / max(others, 1e-6)), 1.0, 2.2));
+    return vec4f(long, clamp(sqrt(largest / max(others, 1e-6)), 1.0, 1.6));
   }
   // A disc has almost none on one axis: the longest of trace * identity - c is the shortest of c.
   let flip = mat3x3f(vec3f(trace, 0.0, 0.0), vec3f(0.0, trace, 0.0), vec3f(0.0, 0.0, trace)) - c;

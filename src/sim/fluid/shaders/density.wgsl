@@ -8,6 +8,9 @@
 
 // Spiky gradient over the poly6 weight that is 1 at distance 0: 45 * 64 / 315.
 const GRADIENT = 9.142857;
+// Particles closer than this share of the spacing push apart. The density constraint cannot do it in a thin stream,
+// whose particles have too few neighbours to count as dense, and cohesion would squeeze the stream to a hair.
+const CLOSEST = 0.85;
 
 fn liveCount() -> u32 {
   return cellEnd[PARTICLE_CELLS - 1u];
@@ -78,7 +81,10 @@ fn computeDelta(@builtin(global_invocation_id) id: vec3u) {
   let p = predicted[i].pos;
   let h = params.size.y;
   let stride = params.counts.y;
+  let closest = CLOSEST * params.size.x;
   var sum = vec3f(0.0);
+  var part = vec3f(0.0);
+  var close = 0.0;
   for (var k = 1u; k <= neighbours[i]; k++) {
     let j = neighbours[k * stride + i];
     let d = p - predicted[j].pos;
@@ -88,6 +94,11 @@ fn computeDelta(@builtin(global_invocation_id) id: vec3u) {
     var direction = vec3f(0.0, select(-1.0, 1.0, i > j), 0.0);  // particles in one place part vertically
     if (r > 1e-7) { direction = d / r; }
     sum -= direction * ((lambda[i] + lambda[j]) * GRADIENT / h * (1.0 - q) * (1.0 - q));
+    if (r < closest) {
+      part += direction * (0.5 * (closest - r));
+      close += 1.0;
+    }
   }
-  delta[i] = vec4i(vec3i(round(clampLength(sum / params.size.w, 0.5 * params.size.x) * FIXED_SCALE)), 0);
+  let correction = sum / params.size.w + part / max(close, 1.0);
+  delta[i] = vec4i(vec3i(round(clampLength(correction, 0.5 * params.size.x) * FIXED_SCALE)), 0);
 }
