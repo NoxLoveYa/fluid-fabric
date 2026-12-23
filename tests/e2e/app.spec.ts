@@ -3,6 +3,8 @@
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import { encodeLink } from '../../src/app/share';
+import { defaultSettings } from '../../src/contracts/settings';
 import { collectErrors } from '../helpers/errors';
 import { startProductionServer, type AppServer } from '../helpers/server';
 
@@ -31,9 +33,10 @@ async function violet(page: Page): Promise<number> {
   }, image);
 }
 
-test('a pour with the mouse shows ink', async ({ page }) => {
+for (const style of ['realistic', 'toon'] as const) test(`a pour with the mouse shows ink, ${style}`, async ({ page }) => {
   const errors = collectErrors(page);
-  await page.goto(`${server.url}?tier=high`);
+  const link = await encodeLink({ ...defaultSettings(), 'style.mode': style });
+  await page.goto(`${server.url}?tier=high${link}`);
   await expect.poll(() => violet(page), { timeout: 20_000 }).toBeLessThan(50);
   await page.waitForTimeout(3000);
   await page.mouse.move(690, 250);
@@ -43,10 +46,10 @@ test('a pour with the mouse shows ink', async ({ page }) => {
   expect(await page.locator('#scene').evaluate((scene) => scene.matches(':focus-visible'))).toBe(false);
   await page.waitForTimeout(3500);
   await mkdir(SHOTS, { recursive: true });
-  await page.screenshot({ path: `${SHOTS}pour.png` });
+  await page.screenshot({ path: `${SHOTS}pour-${style}.png` });
   expect(await violet(page)).toBeGreaterThan(3000);
   await page.mouse.up();
   await page.waitForTimeout(2000);
-  await page.screenshot({ path: `${SHOTS}after.png` });
+  await page.screenshot({ path: `${SHOTS}after-${style}.png` });
   expect(errors).toEqual([]);
 });
