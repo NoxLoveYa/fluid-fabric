@@ -6,7 +6,10 @@ import { CONSTRAINT_OFFSETS, type FabricGrid } from '../../geometry/fabricGrid';
 import type { ToolUniform } from '../../sim/fabric/params';
 import { STATE_BITS } from '../../sim/fabric/tearing/pieces';
 
-const { dead: DEAD, open: OPEN, free: FREE } = STATE_BITS;
+const { dead: DEAD, open: OPEN, run: RUN, free: FREE } = STATE_BITS;
+// The bits of fabricState that pieces.ts does not need, as in shaders/params.wgsl.
+const CURL = 0x3f0000;
+const YOUNG = 0x400000;
 
 // The constants of solver.wgsl.
 const CONE_POWER = 1.6;
@@ -23,13 +26,22 @@ const GONE = -4;
 const LOADED = 0.25;
 /** A loaded vertex this far from its place is not merely sagging under the fluid. */
 const SAG = 0.25;
+const YIELD = 2.2;
+const RUNG_SLACK = 1.7;
+const RUNG_THIN = 0.3;
+const PINCH_STEP = 0.001;
 // shortcut: one pass per tick over the 128 rows of a lite tube leaves its long threads so stiff that they bridge the
 // inner side of every bend (0.12 off the knot at rest, more in a pull). On a closed tube the solver therefore takes
 // some threads longer and corrects some only in part, per constraint family. Tune again if the lite grid or its
 // iterations change.
 const CLOSED_TUBE = { length: [0.96, 1.15, 1.05, 1.05, 0.96, 1.15], correction: [1, 0.25, 0.5, 0.5, 1, 0.25] };
 
-export { DEAD, FREE, OPEN };
+export { CURL, DEAD, FREE, OPEN, RUN, YOUNG };
+
+/** From 0 to 1 while the threads of a fresh cut give way, and 1 everywhere else. */
+export function age(word: number): number {
+  return (word & YOUNG) !== 0 ? ((word & CURL) >>> 16) / 63 : 1;
+}
 
 export function smoothstep(low: number, high: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - low) / (high - low)));
@@ -180,7 +192,7 @@ export class FabricSolver {
     const anchorShare = params[9]!;
     const dt = params[15]!;
     const released = params[25]!;
-    const { tearGuide } = this;
+    const { tearGuide, closedV } = this;
     const curl = params[28]!;
     const upright = Math.hypot(gx, gz) <= 0.01 * Math.abs(gy);
     const homing = released > FREE_FROM && released < FREE_UNTIL
@@ -194,8 +206,11 @@ export class FabricSolver {
       const hx = home[i]!, hy = home[i + 1]!, hz = home[i + 2]!;
       const strength = home[i + 3]!;
       const heavy = 1 + weight[v]!;
+      // shortcut: with that one pass the threads of an open sleeve also stretch under their own weight, and it sags off a
+      // sphere (0.11 at rest, 0.037 on the GPU). So its anchors carry that weight; a tilt, fluid and free pieces still move.
+      const carried = closedV || (state[v]! & FREE) !== 0 ? 0 : 1;
       let sx = (x - q[i]!) * damping + gx * heavy;
-      let sy = (y - q[i + 1]!) * damping + gy * heavy;
+      let sy = (y - q[i + 1]!) * damping + gy * (heavy - carried);
       let sz = (z - q[i + 2]!) * damping + gz * heavy;
       const o = v * 3;
       if (push[o] !== 0 || push[o + 1] !== 0 || push[o + 2] !== 0) loaded[v] = stays;
@@ -208,7 +223,13 @@ export class FabricSolver {
       let mass = strength !== 0 ? 1 : 0;
       const word = state[v]!;
       const free = (word & FREE) !== 0;
-      let loose = (word >>> 25) / 127;
+      // Between two dropped rows of a ladder a vertex has no thread left and is not drawn. It keeps its place between
+      // the rungs, or the gone cells around it would be drawn as long streaks.
+      if (!free && (word & RUN) !== 0 && (word & 3) === 3) {
+        this.between(v, mass);
+        continue;
+      }
+      let loose = ((word >>> 25) / 127) * age(word);
       if (free) {
         loose = 1;
         if (y < GONE) mass = 0;
@@ -240,7 +261,7 @@ export class FabricSolver {
         nz += (hz - nz) * back;
         if (!free && (word & OPEN) !== 0 && curl !== 0) {
           const [ox, oy, oz] = this.homeNormal(v);
-          const out = (curl * ((word >>> 16) & 255)) / 255;
+          const out = (curl * ((word & CURL) >>> 16)) / 63;
           nx += ox * out;
           ny += oy * out;
           nz += oz * out;
@@ -250,9 +271,13 @@ export class FabricSolver {
           if (tool.kind === 'grab') {
             const [cx, cy, cz] = tool.centre;
             if (v === tool.vertex) {
-              nx = cx;
-              ny = cy;
-              nz = cz;
+              // vector[0] is its share of the way of this frame; the second number catches up with a late pick.
+              const most = Math.max(tool.vector[0], PINCH_STEP);
+              const far = Math.hypot(cx - x, cy - y, cz - z);
+              const share = far > most ? most / far : 1;
+              nx = x + (cx - x) * share;
+              ny = y + (cy - y) * share;
+              nz = z + (cz - z) * share;
               mass = 0;
               continue;
             }
@@ -314,6 +339,16 @@ export class FabricSolver {
     }
   }
 
+  /** Half of the way from a bare vertex of a ladder to the middle of its neighbours along v. */
+  private between(v: number, mass: number): void {
+    const { position: p, previous: q, columns, count, closedV } = this;
+    const below = closedV || v >= columns ? (v + count - columns) % count : v;
+    const above = closedV || v + columns < count ? (v + columns) % count : v;
+    const i = v * 4;
+    for (let k = 0; k < 3; k++) p[i + k] = q[i + k] = 0.5 * p[i + k]! + 0.25 * (p[below * 4 + k]! + p[above * 4 + k]!);
+    p[i + 3] = mass;
+  }
+
   /**
    * The cone that a pull is guided into: how far vertex v follows the pinched one (followShare), and how firmly
    * (followFirm). False when v is outside of it.
@@ -365,15 +400,26 @@ export class FabricSolver {
     const { position: p, state, from, to, length, family, correction } = this;
     const alpha = params[12]!;
     const alphas = [alpha, alpha, params[13]!, params[13]!, params[14]!, params[14]!];
-    const drawn = 1 - params[29]!;
+    const shrink = params[29]!;
     for (let c = 0; c < from.length; c++) {
       const v = from[c]!;
       const word = state[v]!;
       const f = family[c]!;
       if ((word & (1 << f)) !== 0) continue;
+      // The rungs of a ladder bear neither shear nor bending around the object.
+      if ((word & RUN) !== 0 && f >= 2 && f <= 4) continue;
       const u = to[c]!;
+      let rest = length[c]!;
       // The threads of a torn rim draw in.
-      const rest = ((word | state[u]!) & OPEN) !== 0 ? length[c]! * drawn : length[c]!;
+      if (((word | state[u]!) & OPEN) !== 0) rest *= 1 - shrink * Math.min(age(word), age(state[u]!));
+      // The threads across a fresh cut start at their length and stretch ever more, so that the slit is drawn open.
+      if ((word & YOUNG) !== 0) rest *= 1 + YIELD * age(word) * age(word);
+      if ((word & RUN) !== 0) {
+        if (f === 0) rest *= RUNG_SLACK;
+        // Between two cells of a ladder a rung is squeezed to a bar.
+        const west = v % this.columns === 0 ? v + this.columns - 1 : v - 1;
+        if (f === 1 && (state[west]! & RUN) !== 0) rest *= RUNG_THIN;
+      }
       const i = v * 4;
       const j = u * 4;
       const wa = p[i + 3]!;

@@ -24,21 +24,24 @@ Updated 2026-12-23. Work is in progress.
 - F3b: a smooth fluid surface on real particles. Its GPU time is not confirmed: 1.04 to 1.34 ms on a quiet GPU in early versions, above the limit of 1.5 on a busy one, as before.
 - S5: fluid soaks into the fabric, stains it, creeps, dries, weighs it down, throws specks and leaves a film on the object. The maps take 0.15 to 0.17 ms per tick on High (limit 0.25). Known: water hardly darkens the cloth, dry stains are pale on nylon, the trace on the object has a fringe and small holes.
 - S6, first half: rips, cuts and undo. Fabric with tearing takes 0.19 ms per tick on High during a rip (limit 0.45). Loose threads are not built. Known: nylon opens wide instead of in a ladder, a cut opens at once, dark slivers show at torn edges, and the size of a rip depends on the frame timing.
-- S7a: the fabric on the CPU for WebGL2, with its tools, tearing and undo. A tick takes 1.0 to 2.35 ms of worker time (limit 2.5). Known: on the sphere, statue and balloon dog the cloth stands off by up to 0.11, 0.15 and 0.34 at rest, not compared with the GPU; a pull stretches more than on the GPU.
+- S7a: the fabric on the CPU for WebGL2, with its tools, tearing and undo. A tick takes 1.0 to 2.35 ms of worker time (limit 2.5). At rest the cloth
+  stands off as far as on the GPU.
 - S7b: the fluid on the CPU, all four kinds, with its contact with object and fabric. A tick with 3,900 particles and the fabric took 6.45 ms on a machine at 73% load (limit 6): measure again on a quiet one. Known: more ink stays on top of a net than on the GPU, water is hard to see, and small squares show near jelly.
 - S6b: loose threads, a nylon ladder, cuts that open over about 0.5 s, and rips that hardly depend on the frame rate. Fabric with tearing takes 0.19 to 0.22 ms per tick on High (limit 0.45). Known: one slow drag on a net still varies 1.6 times between frame rates; after a release the hole in the default net is hard to see; a few threads start just off their cord.
 - F9: wet cloth, stain rims, ink on nylon, the film on the object, torn edges, borders between fluids and glue necks, in both styles. It costs about 0.04 ms. Known: the fluid took 1.56 to 2.43 ms on a busy GPU (limit 1.5), so repeat it on an idle one; the f8 test `realistic looks the same after a visit to toon` fails now and then by 2 pixels.
+- S7c: the ripping rules of S6b on the CPU, without loose threads, and tests of all tools and objects. Known: two tips of the
+  balloon dog poke out of the net; the nylon ladder is coarser than on High; a latex rip varies with the frame rate (31, 21 and
+  30 cells).
 
 ## Running
 
 | Part | Worktree | Branch |
 |---|---|---|
-| S7c: S6b rules on the CPU, sleeve objects, untested tools | `C:\bs\bs-projects\wt\ff-p1` | `s7c-cpu-rips` |
 | S8a: feel of the default scene, on the GPU | `C:\bs\bs-projects\wt\ff-ui` | `s8a-feel` |
 | F10: last faults of threads, glue strands, specks and blur | `C:\bs\bs-projects\wt\ff-render` | `f10-last-faults` |
 | S7d: CPU maps, object film and Wipe | `C:\bs\bs-projects\wt\ff-sim` | `s7d-cpu-maps` |
 
-After these: S8b (budgets, tiers, soak), F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
+After these: S7e (S8a rules and the balloon dog on the CPU), S8b (budgets, tiers, soak), F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
 
 ## Notes for later parts
 

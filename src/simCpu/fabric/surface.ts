@@ -1,6 +1,6 @@
 // The render vertices, which repeat the seam, and the cell map: src/sim/fabric/shaders/output.wgsl on typed arrays.
 
-import { DEAD, FREE, OPEN, type FabricSolver } from './solver';
+import { CURL, DEAD, FREE, OPEN, YOUNG, age, type FabricSolver } from './solver';
 
 export interface SurfaceArrays {
   /** (cells[0] + 1) * (cells[1] + 1) vec4 each, as FabricOutputs defines them. */
@@ -17,6 +17,9 @@ function heron(a: number, b: number, c: number): number {
   const s = 0.5 * (a + b + c);
   return Math.sqrt(Math.max(s * (s - a) * (s - b) * (s - c), 0));
 }
+
+/** How much of a freshly cut cell is drawn (output.wgsl). */
+const HAIRLINE = 0.25;
 
 export class SurfaceWriter {
   /** Present and rest area of every cell. */
@@ -114,14 +117,17 @@ export class SurfaceWriter {
       out.tangent[o] = tx;
       out.tangent[o + 1] = ty;
       out.tangent[o + 2] = tz;
-      out.tangent[o + 3] = ((word >>> 16) & 255) / 255;
+      out.tangent[o + 3] = ((word & CURL) >>> 16) / 63;
       out.strain[o] = sidesU > 0 ? alongU / sidesU : 1;
       out.strain[o + 1] = sidesV > 0 ? alongV / sidesV : 1;
       out.strain[o + 2] = Math.asin(Math.min(1, Math.max(-1, cosine)));
       out.strain[o + 3] = 0;
       if (i < columns && j < last) {
         const texel = (j * columns + i) * 4;
-        out.cellMap[texel] = (word & DEAD) !== 0 || this.besideBridge(i, j) ? 0 : 255;
+        let alive = (word & DEAD) !== 0 || this.besideBridge(i, j) ? 0 : 1;
+        // A fresh cut is a hairline: the renderer draws less of a gone cell that is not quite gone.
+        if ((word & (DEAD | YOUNG)) === (DEAD | YOUNG)) alive = HAIRLINE * Math.max(0, 1 - 2 * age(word));
+        out.cellMap[texel] = Math.round(255 * alive);
         out.cellMap[texel + 1] = (word >>> 8) & 255;
         out.cellMap[texel + 2] = 0;
         out.cellMap[texel + 3] = 255;
