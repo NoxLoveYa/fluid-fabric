@@ -11,6 +11,7 @@ import common from './common.wgsl?raw';
 import contactCode from './contact.wgsl?raw';
 import impulseCode from './impulse.wgsl?raw';
 import openingCode from './openings.wgsl?raw';
+import type { Contacts } from './maps/maps';
 import { createWeaveLayers } from './openings';
 import { COUPLING_BYTES, writeCoupling } from './params';
 import triangleCode from './triangles.wgsl?raw';
@@ -53,6 +54,8 @@ export interface Coupling {
   contact(pass: GPUComputePassEncoder): void;
   /** Between the velocity of the fluid and its finalize. */
   friction(pass: GPUComputePassEncoder): void;
+  /** What the maps read: the uniforms, the contacts of the particles and the normals of the fabric. */
+  readonly maps: Contacts;
   destroy(): void;
 }
 
@@ -138,6 +141,7 @@ export async function createCoupling(context: CouplingContext, fabric: Fabric, f
     },
     contact: (pass) => overParticles(pass, applyContact),
     friction: (pass) => overParticles(pass, friction),
+    maps: { params, contact: contact.buffer, vertices: data.buffer },
     destroy: () => pool.destroy(),
   };
 }

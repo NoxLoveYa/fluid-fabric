@@ -38,6 +38,10 @@ const NEAR_FABRIC = 512u;
 const TOUCHED_FABRIC = 1024u;
 const ADHERES = 2048u;
 const SPLATTER = 4096u;
+const HIT = 8192u;       // fell hard onto the fabric, until the maps have looked (maps/transfer.wgsl)
+const SEEPING = 16384u;  // soaks through a fine weave, the same way
+/** Speed towards the fabric from which a hit throws specks, as fluid/shaders/contact.wgsl has it for the object. */
+const SPLASH_SPEED = 1.6;
 
 const NONE = 0xffffffffu;
 const FIXED_SCALE = 16777216.0;

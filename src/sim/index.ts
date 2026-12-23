@@ -1,5 +1,5 @@
-// The WebGPU simulation. The stains and tearing are still to come (parts S5 and S6): their outputs are empty, and their
-// tools and commands do nothing.
+// The WebGPU simulation. Tearing is still to come (part S6): its outputs are empty, and its tools and commands do
+// nothing.
 
 import { StorageInstancedBufferAttribute } from 'three/webgpu';
 import type { ObjectMeshData } from '../contracts/geometry';
@@ -16,6 +16,7 @@ import { readBuffer, readTexture } from '../gpu/readback';
 import { sharedTexture, type SharedTexture } from '../gpu/threeBridge';
 import { PassTimer, type FrameTime } from '../gpu/timing';
 import { compileCoupling, createCoupling, type Coupling, type CouplingModules } from './coupling/contact';
+import { compileMaps, createMaps, type Maps, type MapsModules } from './coupling/maps/maps';
 import { compileFabricModules, createFabric, type Fabric, type FabricContext } from './fabric/fabric';
 import { MAX_RAYS } from './fabric/picking';
 import { pointerHit, raycastField } from './fabric/pointerHit';
@@ -49,6 +50,7 @@ class GpuSimulation implements Simulation {
   private fabric!: Fabric;
   private fluid!: Fluid;
   private coupling!: Coupling;
+  private maps!: Maps;
   private budget: number;
   private settings: Readonly<Settings>;
   private iterations: number;
@@ -79,7 +81,8 @@ class GpuSimulation implements Simulation {
     };
     const fluidModules = await compileFluidModules(device);
     const couplingModules = await compileCoupling(pool, fluidModules);
-    const simulation = new GpuSimulation(device, context, fluidModules, couplingModules, options);
+    const mapsModules = await compileMaps(device);
+    const simulation = new GpuSimulation(device, context, fluidModules, couplingModules, mapsModules, options);
     await simulation.swap(options.object);
     return simulation;
   }
@@ -93,6 +96,7 @@ class GpuSimulation implements Simulation {
     private readonly context: FabricContext,
     private readonly fluidModules: FluidModules,
     private readonly couplingModules: CouplingModules,
+    private readonly mapsModules: MapsModules,
     { tier, settings, seed }: SimulationOptions,
   ) {
     const spec = TIER_SPECS[tier];
@@ -126,8 +130,10 @@ class GpuSimulation implements Simulation {
   }
 
   dispatch(command: SimCommand): void {
-    // Tears belong to part S6 and stains to S5.
-    if (this.disposed || command.type !== 'reset' || command.scope === 'stains') return;
+    // Tears belong to part S6.
+    if (this.disposed || command.type !== 'reset') return;
+    if (command.scope === 'all' || command.scope === 'stains') this.maps.clear();
+    if (command.scope === 'stains') return;
     if (command.scope !== 'fabric') {
       this.pointers.clear();
       this.fluid.clear();
@@ -171,10 +177,13 @@ class GpuSimulation implements Simulation {
     });
 
     coupling.plan(this.settings, substepSeconds(input.timeScale, substeps), inner);
+    this.maps.plan({
+      ticks, timeScale: input.timeScale, gravity: input.gravity, settings: this.settings, wipe: this.wipe(),
+    });
 
     const encoder = device.createCommandEncoder();
     const readFluid = recordFrame(
-      encoder, timer, fabric, fluid, coupling,
+      encoder, timer, fabric, fluid, coupling, this.maps,
       { ticks, substeps, iterations: this.iterations, rescale, refresh: this.refresh },
     );
     this.refresh = false;
@@ -250,6 +259,7 @@ class GpuSimulation implements Simulation {
     this.listeners.clear();
     this.tools.clear();
     this.pointers.clear();
+    this.maps.destroy();
     this.coupling.destroy();
     this.fabric.destroy();
     this.fluid.destroy();
@@ -303,7 +313,9 @@ class GpuSimulation implements Simulation {
     ]);
     const full = await this.device.popErrorScope();
     let joined: Coupling | undefined;
+    let soaked: Maps | undefined;
     const discard = () => {
+      soaked?.destroy();
       joined?.destroy();
       if (made.status === 'fulfilled') made.value.destroy();
       if (poured.status === 'fulfilled') poured.value.destroy();
@@ -319,6 +331,9 @@ class GpuSimulation implements Simulation {
       joined = await createCoupling(
         { ...this.context, modules: this.couplingModules, tier: this.spec }, fabric, poured.value,
       );
+      soaked = await createMaps(
+        { ...this.context, modules: this.mapsModules, tier: this.spec }, fabric, poured.value, joined.maps,
+      );
     } catch (error) {
       discard();
       throw error;
@@ -333,9 +348,11 @@ class GpuSimulation implements Simulation {
     const old = this.fabric as Fabric | undefined;
     const oldFluid = this.fluid as Fluid | undefined;
     const oldCoupling = this.coupling as Coupling | undefined;
+    const oldMaps = this.maps as Maps | undefined;
     this.fabric = fabric;
     this.fluid = poured.value;
     this.coupling = joined;
+    this.maps = soaked;
     this.fluid.setBudget(this.budget);
     this.nozzle = null;
     this.tools.clear();
@@ -356,6 +373,7 @@ class GpuSimulation implements Simulation {
     // The stage lets go of the old attributes when it binds the new ones, so they are destroyed only after that.
     this.emit('outputsChanged', this.outputs);
     this.emit('undoDepth', 0);
+    oldMaps?.destroy();
     oldCoupling?.destroy();
     old.destroy();
     oldFluid?.destroy();

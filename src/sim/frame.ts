@@ -4,6 +4,7 @@
 import { MAX_TICKS_PER_FRAME, TICK_RATE } from '../contracts/quality';
 import type { PassTimer } from '../gpu/timing';
 import type { Coupling } from './coupling/contact';
+import type { Maps } from './coupling/maps/maps';
 import type { Fabric } from './fabric/fabric';
 import type { Fluid } from './fluid/fluid';
 
@@ -43,7 +44,8 @@ export interface FramePlan {
  * or null. `fluid.plan` must have run for the same ticks.
  */
 export function recordFrame(
-  encoder: GPUCommandEncoder, timer: PassTimer, fabric: Fabric, fluid: Fluid, coupling: Coupling, plan: FramePlan,
+  encoder: GPUCommandEncoder, timer: PassTimer, fabric: Fabric, fluid: Fluid, coupling: Coupling, maps: Maps,
+  plan: FramePlan,
 ): (() => Promise<void>) | null {
   const run = (label: string, record: (pass: GPUComputePassEncoder) => void) => {
     const pass = timer.pass(encoder, label);
@@ -76,7 +78,14 @@ export function recordFrame(
       run('coupling', (pass) => coupling.friction(pass));
       run('fluid', (pass) => fluid.finalize(pass));
     }
+    maps.record(encoder, tick, fluid.slots, {
+      compute: () => timer.pass(encoder, 'maps'),
+      render: (descriptor) => timer.renderPass(encoder, 'maps', descriptor),
+    });
   }
   if (plan.ticks > 0 || plan.refresh) run('output', (pass) => fabric.writeOutputs(pass));
-  return plan.ticks > 0 ? fluid.writeOutputs(encoder, () => timer.pass(encoder, 'output')) : null;
+  if (plan.ticks === 0) return null;
+  const read = fluid.writeOutputs(encoder, () => timer.pass(encoder, 'output'));
+  if (fluid.slots > 0) run('maps', (pass) => maps.shrink(pass, fluid.slots));
+  return read;
 }

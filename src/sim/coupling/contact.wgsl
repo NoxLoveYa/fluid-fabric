@@ -183,10 +183,9 @@ fn applyContact(@builtin(global_invocation_id) id: vec3u) {
   if (open > fluid.stick.z) {
     share = fluid.film.x;
     through = gap < -radius || chance(x, i) < fluid.film.y;
-  } else if (open > 0.0) {
-    // A fine weave soaks through slowly.
-    // shortcut: whole particles seep, part S5 moves their mass into the stain maps instead.
-    through = chance(x, i) < coupling.time.z;
+  } else if (open > 0.0 && chance(x, i) < coupling.time.z) {
+    // A fine weave soaks through slowly: the maps take most of the particle and put the rest behind it.
+    flags |= SEEPING;
   }
   if (through) {
     side = 3u - side;
@@ -239,10 +238,14 @@ fn friction(@builtin(global_invocation_id) id: vec3u) {
   // The threads are pulled towards the particle as hard as it is towards them.
   addImpulse(t, pull * dt * fluid.stick.w * speed.w);
   sortedVelocity[i] = vec4f(v, speed.w);
-  predicted[i].flags = flags | ADHERES;
+  let slot = sortedSlot[i];
+  // A fall onto the fabric throws specks, which the maps decide (maps/transfer.wgsl). The fabric's own speed is left
+  // out, so that a release does not.
+  var hit = 0u;
+  if ((flags & ON_FABRIC) != 0u && -s * dot(particleVelocity[slot].xyz, n) > SPLASH_SPEED) { hit = HIT; }
+  predicted[i].flags = flags | ADHERES | hit;
   // The fluid limits how much speed a particle at a surface gains over its old one (finalize). A surface that moves
   // may give it its own speed.
-  let slot = sortedSlot[i];
   if (length(surface) > length(particleVelocity[slot].xyz)) {
     particleVelocity[slot] = vec4f(surface, particleVelocity[slot].w);
   }
