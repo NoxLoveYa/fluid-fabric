@@ -14,6 +14,7 @@ import { notify } from '../screens';
 import { createFiles } from './files';
 import { libraryIcon } from './icons';
 import { createLooks } from './looks';
+import { replaceLook } from './replaceLook';
 
 interface Parts {
   /** The empty place in the interface. */
@@ -33,8 +34,8 @@ export interface Library {
   readonly shortcuts: Readonly<Record<string, () => void>>;
   readonly recording: boolean;
   stopRecording(): void;
-  /** Shows the look in the address of the page, if there is one. */
-  openLink(): Promise<void>;
+  /** Shows the look in the address of the page, if there is one. Without `changed`, it is the address of the start. */
+  openLink(changed?: boolean): Promise<void>;
   /** Shows which files are there, after they were read from the last visit. */
   showFiles(): void;
 }
@@ -45,7 +46,7 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.fl
 export function createLibrary({ slot, store, files, showFile, canvas, draw, onCovered, seed }: Parts): Library {
   const root = document.querySelector<HTMLElement>('#interface')!;
   const nextLook = createRandomiser(createRandom(seed));
-  const randomise = () => store.patch(nextLook());
+  const randomise = () => replaceLook(store, nextLook(), { message: 'A new random look' });
 
   // ---------- bar ----------
 
@@ -88,6 +89,8 @@ export function createLibrary({ slot, store, files, showFile, canvas, draw, onCo
     onCovered({ bottom: open ? looks.element.offsetHeight / innerHeight : 0, right: 0 });
   }
   PHONE.addEventListener('change', () => looks.toggle(false));
+  // The height of the sheet goes with the height of the screen.
+  addEventListener('resize', () => looks.element.hidden || cover(true));
 
   const own = createFiles({ store, files, panel: root.querySelector<HTMLElement>('.panel')!, show: showFile });
   document.body.append(...own.elements);
@@ -107,19 +110,24 @@ export function createLibrary({ slot, store, files, showFile, canvas, draw, onCo
       notify(`The link is in the address bar now, ready to copy${note}`);
     }
   }
-  async function openLink(): Promise<void> {
+  async function openLink(changed = false): Promise<void> {
     const look = await decodeLink(location.hash);
     if (look === null) return;
     if (look === 'damaged') {
-      notify('This link is damaged, so the scene starts with its default look.', { stays: true });
+      notify(changed ? 'This link is damaged, so nothing was changed.' : 'This link is damaged, so the scene starts with its default look.', { stays: true });
       return;
     }
     // A file with the same purpose in this browser is another file than the one that was meant.
     const { patch, missing } = withoutFiles(look, () => false);
-    store.patch(lookPatch(patch));
-    if (missing) notify('This look uses a file that is not included in the link, so a stand-in is shown.', { stays: true });
+    const note = 'This look uses a file that is not included in the link, so a stand-in is shown.';
+    // At the start there is no look of the visitor yet, and nothing to go back to.
+    if (changed) replaceLook(store, lookPatch(patch), { message: missing ? note : 'This look came from the link', problem: missing, stays: missing });
+    else {
+      store.patch(lookPatch(patch));
+      if (missing) notify(note, { stays: true });
+    }
   }
-  addEventListener('hashchange', () => void openLink());
+  addEventListener('hashchange', () => void openLink(true));
 
   // ---------- picture and video ----------
 

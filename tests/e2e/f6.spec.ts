@@ -141,7 +141,8 @@ test('a preset changes the whole scene and leaves quality and tools alone', asyn
     expect(settings['tool.radius']).toBe(0.2);
     expect(settings['post.vignette']).toBe(preset.patch['post.vignette']);
   }
-  await expect(notice(page)).toBeHidden();
+  // The offer to undo, and no word about a missing file.
+  await expect(notice(page)).toContainText('Now showing');
   await noErrors();
 });
 

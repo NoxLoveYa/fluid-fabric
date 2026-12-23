@@ -8,6 +8,7 @@ import { defaultSettings, type SettingKey, type SettingsPatch } from '../../cont
 import { el } from '../dom';
 import { icon } from '../icons';
 import { notify } from '../screens';
+import { replaceLook } from './replaceLook';
 import { paintLook } from './thumbnail/paint';
 
 /** What the presets look like in the app. scripts/look-pictures.mjs takes them. */
@@ -28,6 +29,9 @@ const PROBLEMS = {
   full: `There is no room for another look. Delete one first.`,
   blocked: 'This browser does not let the app store anything, so the look was not saved.',
 } as const;
+const NOT_DELETED = 'This browser does not let the app change what it has stored, so the look was not deleted.';
+/** `crypto.randomUUID` is missing on a plain http address, this is not. */
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 export function createLooks({ store, saves, hasFile, onToggle }: Parts) {
   let open = false;
@@ -72,8 +76,8 @@ export function createLooks({ store, saves, hasFile, onToggle }: Parts) {
     const button = el('button', { type: 'button', class: 'look', 'data-look': id, 'aria-label': title }, pictureOf(patch, file), el('span', { class: 'label' }, title));
     button.addEventListener('click', () => {
       const { patch: usable, missing } = withoutFiles(patch, hasFile);
-      store.patch(lookPatch(usable));
-      if (missing) notify('A file that belongs to this look is no longer here, so a stand-in is shown.');
+      const message = missing ? 'A file that belongs to this look is no longer here, so a stand-in is shown.' : `Now showing ${title}`;
+      replaceLook(store, lookPatch(usable), { message, problem: missing });
     });
     return { element: el('div', { class: 'look-tile' }, button, ...more), button, patch };
   }
@@ -103,13 +107,18 @@ export function createLooks({ store, saves, hasFile, onToggle }: Parts) {
     const problem = saves.remove(save.id);
     showSaves();
     name.focus({ preventScroll: true });
+    if (problem) notify(NOT_DELETED);
+    else notify(`${save.name} is deleted`, { action: { label: 'Undo', run: () => restoreSave(save) } });
+  }
+  function restoreSave(save: SavedLook): void {
+    const problem = saves.put(save);
+    showSaves();
     if (problem) notify(PROBLEMS[problem]);
-    else notify(`${save.name} is deleted`, { action: { label: 'Undo', run: () => void (saves.put(save), showSaves()) } });
   }
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const title = cleanName(name.value) || nextName();
-    const problem = saves.put({ id: crypto.randomUUID(), name: title, savedAt: new Date().toISOString(), patch: differences(store.values) });
+    const problem = saves.put({ id: newId(), name: title, savedAt: new Date().toISOString(), patch: differences(store.values) });
     if (problem) {
       notify(saves.list().length >= MAX_SAVES ? `You have ${MAX_SAVES} looks, and there is no room for more. Delete one first.` : PROBLEMS[problem]);
       return;
