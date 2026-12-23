@@ -25,21 +25,26 @@ for (const { tier, width, height, fluidScale, limit } of RUNS) {
     await page.setViewportSize({ width, height });
     const { adapter, noErrors } = await open(page, server, 'webgpu', tier);
     await page.evaluate(([w, h, s]) => window.fluidChecks!.resolution(w!, h!, s!), [width, height, fluidScale]);
-    const measure = async (scene: 'none' | 'flood') => {
-      await show(page, scene, 0, tier);
-      await advance(page, 2);
-      const times = await page.evaluate(async () => {
-        await window.fluidChecks!.frameTimes(120);
-        return window.fluidChecks!.frameTimes(300);
-      });
-      times.sort((a, b) => a - b);
-      return { median: times[150]!, p95: times[285]! };
+    // Taken in turns, so that other load on the GPU hits all three alike.
+    const times = { bare: [] as number[], without: [] as number[], flooded: [] as number[] };
+    for (let round = 0; round < 6; round++) {
+      for (const name of ['bare', 'without', 'flooded'] as const) {
+        await page.evaluate((shown) => window.fluidChecks!.drawFabric(shown), name !== 'bare');
+        await show(page, name === 'flooded' ? 'flood' : 'none', 0, tier);
+        await advance(page, 2);
+        // The first round is the warm-up.
+        const taken = await page.evaluate(async (warm) => {
+          await window.fluidChecks!.frameTimes(warm);
+          return window.fluidChecks!.frameTimes(60);
+        }, round === 0 ? 60 : 20);
+        if (round > 0) times[name].push(...taken);
+      }
+    }
+    const summary = (values: number[]) => {
+      values.sort((x, y) => x - y);
+      return { median: values[Math.floor(values.length * 0.5)]!, p95: values[Math.floor(values.length * 0.95)]! };
     };
-    await page.evaluate(() => window.fluidChecks!.drawFabric(false));
-    const bare = await measure('none');
-    await page.evaluate(() => window.fluidChecks!.drawFabric(true));
-    const without = await measure('none');
-    const flooded = await measure('flood');
+    const [bare, without, flooded] = [summary(times.bare), summary(times.without), summary(times.flooded)];
     const live = await page.evaluate(() => window.fluidChecks!.live());
     await shoot(page, `time-${tier}`);
     const fluid = flooded.median - without.median;
