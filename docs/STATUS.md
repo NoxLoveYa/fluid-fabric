@@ -20,6 +20,11 @@ Updated 2026-12-23. Work is in progress.
 
 S1, F1 and F5 started before the gate decision because none of them depends on the fluid method. S2 and later simulation parts, and F3, wait for P2.
 
+## Decided by the owner
+
+- The app shows abstract objects only, in every style.
+- A toon style is added as part F8, after the realistic rendering. Its settings enter the contracts when F8 starts, so the running parts are not disturbed.
+
 ## Open question for the owner
 
 Is there a mid-range laptop for the speed test after P2? Without one, laptop performance stays an assumption.

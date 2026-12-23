@@ -7,14 +7,14 @@ This document lists the parts to build, who owns which files, the order, and the
 ```text
 P1 -> P2 -> gate decision -> C0 -+-> S1 -> S2 -> S3 -> S4 -> S5 -> S6 -> S7 -> S8 -+-> F7
                                  |                                                 |
-                                 +-> F1 -> F2 -> F3 -> F4 -------------------------+
-                                 +-> F5 -> F6 -------------------------------------+
+                                 +-> F1 -> F2 -> F3 -> F4 --+-> F8 ----------------+
+                                 +-> F5 -> F6 --------------+
 ```
 
 - P1 and P2 are the prototype. Nothing else starts until their gates are decided.
 - After C0 the simulation line (S, dev) and the front-end lines (F, frontend) run at the same time in separate worktrees. F1–F4 touch only `src/render/`, and F5–F6 touch only `src/ui/` and `src/app/`, so those two lines can also run at the same time.
 - Parts within one line run in order.
-- F7 needs S8, F4 and F6.
+- F8 needs F4 and F6. F7 needs S8 and F8.
 
 ## Rules for every part
 
@@ -384,6 +384,31 @@ Shortcuts do nothing while a text field has the focus. The keys `D`, `P` and `V`
 
 **Split point.** After presets, randomise, link and saves, before files and export.
 
+### F8: Toon style (frontend)
+
+Added on 2026-12-23 at the owner's request. It runs after F4 and F6 and before F7. The subject rule applies unchanged: the style is for the same abstract objects.
+
+**Contract.** The first commit is a contract change on `main`, following the rules in CONTRACTS.md. It adds a settings group `style`:
+
+| Setting | Values | Default |
+|---|---|---|
+| `style.mode` | `realistic`, `toon` | `realistic` |
+| `style.bands` | 2 to 5, whole steps | 3 |
+| `style.outline` | 0 to 1 | 0.5 |
+| `style.outlineColor` | colour | `#17131f` |
+
+It also adds `halftone` and `speedLines` to `background.mode`; both use `background.colorA` and `background.colorB`. All of them apply live. The link format stays at version 1, because a missing key means the default.
+
+**Files.** `src/render/`, the panel layout for the new group, and new entries in `src/app/presets.ts`.
+
+**Builds.** With `toon` on: banded light with crisp shadow edges on object, fabric and fluid; outlines from depth and normal edges, drawn at an even width on screen, around the object, the fabric silhouette and the fluid, but not around every thread of the net; flat fluid colour with one darker band and hard white highlights; stains with a clean edge. The two backgrounds. Three presets with bold, clearly different colours.
+
+**Check.** End to end on `webgpu` and `webgl2`: with `realistic`, the image is bit-identical to the one before this part; switching the style 50 times adds no shader programs without limit; each new setting changes the image; a link without the new keys opens in `realistic`. During a slow camera turn the outline does not flicker, measured as in F2. Performance: toon costs no more than 0.3 ms above realistic on High at 2560 x 1440.
+
+**Screenshots.** `toon-<fluid>` for four fluids, `toon-tent`, `toon-tear`, `toon-fishnet-close`, `toon-halftone`, `toon-speedlines`, `toon-preset-<id>` for three presets.
+
+**Split point.** After shading and outlines, before backgrounds and presets.
+
 ### F7: Integration and finish
 
 **Files.** All front-end files
@@ -398,6 +423,6 @@ Shortcuts do nothing while a text field has the focus. The keys `D`, `P` and `V`
 - The first pour is possible within 5 seconds of opening the production build from a local server.
 - A search of the source and the built files finds no text, preset or asset that breaks the subject rule.
 
-**Screenshots.** The review set, at 1920 × 1080: `hero` (default scene after a pour), `hero-tent`, `hero-tear`, `hero-stain-dry`, one of each fluid, one of each fabric, one of each object, all eight presets, and `webgl2-hero`.
+**Screenshots.** The review set, at 1920 × 1080: `hero` (default scene after a pour), `hero-tent`, `hero-tear`, `hero-stain-dry`, one of each fluid, one of each fabric, one of each object, all presets, `hero-toon`, and `webgl2-hero`.
 
 **Split point.** After the WebGPU version passes, before the fallback.
