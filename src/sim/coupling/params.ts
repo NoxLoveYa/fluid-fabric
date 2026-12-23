@@ -63,7 +63,7 @@ export function writeCoupling(
     const tension = settings[`fluid.${id}.surfaceTension`];
     const stickiness = settings[`fluid.${id}.stickiness`];
     floats.set([
-      fluid.adhesion, fluid.friction, PASS_SCALE * radius * (1 + tension), MASS_RATIO * fluid.density,
+      fluid.netAdhesion, fluid.friction, PASS_SCALE * radius * (1 + tension), MASS_RATIO * fluid.density,
       FILM[0] + FILM[1] * tension + FIRM_FILM * fluid.firm, perSubstep(FILM_BREAKS * (1 - 0.75 * tension) * (1 - fluid.firm) ** 3),
       Math.max(fluid.friction, Math.min(1, GRIP * stickiness)), SHEAR_OFF[0] + SHEAR_OFF[1] * stickiness,
     ], 20 + i * 8);

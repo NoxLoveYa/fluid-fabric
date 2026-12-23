@@ -32,8 +32,8 @@ const HOLD_DRY = 0.6;
 const HOLD_STICKY = 1;
 const HOLD_MOST = 0.95;
 /**
- * A firm lump peels off a surface, or rolls down it, as a whole. So its touching particles are pulled this much harder
- * on top, up to a pull that the contact still settles calmly.
+ * A firm lump peels off the net, or rolls down it, as a whole. So its touching particles are pulled this much harder
+ * on top, up to a pull that the contact still settles calmly. Not against the bare object: it flattens a resting ball.
  */
 const FIRM_GRIP = 175;
 const FIRM_ADHESION_MOST = 180;
@@ -48,6 +48,8 @@ export interface FluidNumbers {
   readonly cohesion: number;
   /** Acceleration towards a surface within the adhesion band. */
   readonly adhesion: number;
+  /** The same towards the net, which holds a firm fluid harder. */
+  readonly netAdhesion: number;
   /** Share of the tangential velocity against a surface that one substep removes. */
   readonly friction: number;
   /** Springs are skipped entirely when both settings are low, so water does not pay for them. */
@@ -86,7 +88,8 @@ export function fluidNumbers(settings: Readonly<Settings>, fluid: FluidId, dt: n
   return {
     xsph: 1 - Math.exp(-(4 + 600 * viscosity ** 3) * dt),
     cohesion: 3.6 * of('surfaceTension'),
-    adhesion: Math.min(FIRM_ADHESION_MOST, 60 * stickiness + FIRM_GRIP * firm * gripped),
+    adhesion: 60 * stickiness,
+    netAdhesion: Math.min(FIRM_ADHESION_MOST, 60 * stickiness + FIRM_GRIP * firm * gripped),
     // An elastic lump has to hold on where it lands: its springs carry all of it, the surface drags only its underside.
     friction: 1 - (1 - 0.95 * stickiness) ** (dt * 30) * (1 - elasticity ** 2),
     springs: stringiness >= 0.05 || elasticity >= 0.05,

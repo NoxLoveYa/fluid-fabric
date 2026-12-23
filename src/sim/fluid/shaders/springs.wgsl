@@ -30,8 +30,7 @@ fn apart(a: u32, b: u32) -> bool {
 }
 
 // In flight: faster than this, and it has not touched anything yet. Two particles in flight do not join: springs made in
-// a falling stream would hold it back as it stretches, and gather it into beads. A firm fluid (thread.w) is meant to
-// arrive in one piece, so its stream does join.
+// a falling stream would hold it back as it stretches, and gather it into beads.
 const IN_FLIGHT_SPEED = 0.9;
 // Fastest that two particles may move against each other and still join. A firm fluid that has landed joins this much
 // faster, or what hits a lump glances off it as beads.
@@ -73,7 +72,7 @@ fn updateSprings(@builtin(global_invocation_id) id: vec3u) {
       let j = neighbours[n * stride + i];
       let other = sortedSlot[j];
       if (other <= slot || apart(p.flags, predicted[j].flags)) { continue; }
-      if (flying && fluid.thread.w <= 0.0 && inFlight(other, predicted[j].flags)) { continue; }
+      if (flying && inFlight(other, predicted[j].flags)) { continue; }
       // Nor do two that rush past each other: springs made in the middle of an impact hold a lump compressed.
       let landed = !flying && !inFlight(other, predicted[j].flags);
       let joining = JOINING_SPEED + FIRM_JOINING * fluid.thread.w * f32(landed);

@@ -29,17 +29,20 @@ describe('fluidNumbers', () => {
 
   it('leaves the fluids that run as they were: no firmness, no static friction, pull from stickiness alone', () => {
     for (const id of ['ink', 'water', 'glue'] as const) {
-      const { firm, hold, adhesion } = of(id);
-      expect([firm, hold, adhesion]).toEqual([0, 0, 60 * settings[`fluid.${id}.stickiness`]]);
+      const { firm, hold, adhesion, netAdhesion } = of(id);
+      const pull = 60 * settings[`fluid.${id}.stickiness`];
+      expect([firm, hold, adhesion, netAdhesion]).toEqual([0, 0, pull, pull]);
     }
   });
 
   it('holds a jelly lump harder the stickier it is, and not at all with a pull when it is dry', () => {
     const [dry, half, sticky] = [0, 0.35, 0.6].map((s) => of('jelly', { 'fluid.jelly.stickiness': s }));
     expect(dry!.firm).toBeGreaterThan(0);
-    expect(dry!.adhesion).toBe(0);
-    expect(half!.adhesion).toBeGreaterThan(dry!.adhesion);
-    expect(sticky!.adhesion).toBeGreaterThan(half!.adhesion);
+    expect(dry!.netAdhesion).toBe(0);
+    expect(half!.netAdhesion).toBeGreaterThan(dry!.netAdhesion);
+    expect(sticky!.netAdhesion).toBeGreaterThan(half!.netAdhesion);
+    // The bare object pulls a firm fluid no harder than any other.
+    expect(half!.adhesion).toBe(60 * 0.35);
     expect(half!.hold).toBeGreaterThan(dry!.hold);
     expect(sticky!.hold).toBeGreaterThan(half!.hold);
     expect(sticky!.hold).toBeLessThanOrEqual(0.95);
