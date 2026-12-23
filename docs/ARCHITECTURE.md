@@ -124,7 +124,7 @@ The rest lengths are the wrapped lengths divided by 1.15, so the fabric is under
 
 ### Holding on, pulling and tearing
 
-Hems are fixed. All remaining vertices have a weak spring to its place on the object, which weakens with damage. This keeps the fabric from drifting, lets it snap back, and lets torn flaps hang.
+Hems are fixed. All remaining vertices have a weak spring to its place on the object, which weakens with damage. Where a new fabric settles without tension, the spring is up to six times stronger, because the threads do not hold that place. This keeps the fabric from drifting, lets it snap back, and lets torn flaps hang.
 
 Tearing never splits vertices. Each vertex stores one word with six edge bits, one cell bit and a damage value.
 

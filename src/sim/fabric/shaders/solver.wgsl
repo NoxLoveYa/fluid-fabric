@@ -7,12 +7,15 @@ struct Batch {
 
 @group(0) @binding(1) var<storage, read_write> position: array<vec4f>;  // xyz, inverse mass
 @group(0) @binding(2) var<storage, read_write> previous: array<vec4f>;  // xyz, wet mass
-@group(0) @binding(3) var<storage, read_write> anchor: array<vec4f>;    // rest place, anchor share (0 on a hem)
+@group(0) @binding(3) var<storage, read_write> anchor: array<vec4f>;    // rest place, anchor strength (0 on a hem)
 @group(0) @binding(4) var<storage, read> rest: array<f32>;
 @group(0) @binding(5) var<storage, read_write> bad: atomic<u32>;
 @group(0) @binding(6) var<uniform> batch: Batch;
 @group(0) @binding(7) var sdfTexture: texture_3d<f32>;
 @group(0) @binding(8) var sdfSampler: sampler;
+
+/** How many times stronger than usual the anchor of a fully slack vertex is, less one. */
+const SLACK_ANCHOR = 5.0;
 
 // Verlet step with the anchor spring and the tools. A grabbed vertex loses its mass, so the constraints cannot move it.
 @compute @workgroup_size(64)
@@ -38,7 +41,7 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
       shift += tool.vector.xyz * (tool.vector.w * exp(-across * across) * dt * dt);
     }
     next = x + clampLength(shift, params.motion.x);
-    next += (home.xyz - next) * params.motion.y;
+    next += (home.xyz - next) * min(params.motion.y * home.w, 1.0);
     for (var t = 0u; t < params.counts.x; t++) {
       let tool = params.tools[t];
       if (tool.info.x == GRAB) {
@@ -133,13 +136,39 @@ fn rescale(@builtin(global_invocation_id) id: vec3u) {
   previous[v] = vec4f(x - (x - previous[v].xyz) * params.motion.w, previous[v].w);
 }
 
-// The shape that the fabric has settled into becomes the place that it is held to and returns to.
+// Length over rest length of the threads from vertex `at`, averaged over the two sides of one direction.
+fn tension(at: vec2i, family: u32, step: vec2i) -> f32 {
+  let size = vec2i(params.grid.xy);
+  let x = position[at.y * size.x + at.x].xyz;
+  var sum = 0.0;
+  var count = 0.0;
+  for (var side = -1; side <= 1; side += 2) {
+    let other = (at + step * side + size) % size;
+    let lower = select(at, other, side < 0);
+    let restLength = rest[6u * u32(lower.y * size.x + lower.x) + family];
+    if (restLength > 0.0) {
+      sum += distance(x, position[other.y * size.x + other.x].xyz) / restLength;
+      count += 1.0;
+    }
+  }
+  return sum / max(count, 1.0);
+}
+
+// The shape that the fabric has settled into becomes the place that it is held to and returns to. Where it settled
+// without tension, the threads do not hold it there, so its anchor is stronger.
 @compute @workgroup_size(64)
 fn adopt(@builtin(global_invocation_id) id: vec3u) {
   let v = id.x;
   if (v >= vertexCount()) { return; }
   let x = position[v].xyz;
-  anchor[v] = vec4f(x, anchor[v].w);
+  var share = anchor[v].w;
+  if (share > 0.0) {
+    let width = i32(params.grid.x);
+    let at = vec2i(i32(v) % width, i32(v) / width);
+    let least = min(tension(at, 0u, vec2i(1, 0)), tension(at, 1u, vec2i(0, 1)));
+    share = 1.0 + SLACK_ANCHOR * (1.0 - smoothstep(1.0, 1.06, least));
+  }
+  anchor[v] = vec4f(x, share);
   previous[v] = vec4f(x, 0.0);
 }
 

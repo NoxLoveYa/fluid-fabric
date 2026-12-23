@@ -26,7 +26,7 @@ const TUNED_STEP = 1 / 720;
 const DAMPING = 3;
 const ANCHOR_FREQUENCY = 10;
 /** Damping while a new fabric settles into its shape, without anchors. More than this, and slow waves creep instead of settling. */
-const SETTLE_DAMPING = 1.5;
+const SETTLE_DAMPING = 2;
 /** Longest move of one substep in particle spacings, so that contact of part S4 is found before a crossing. */
 const SPEED_CLAMP = 1.2;
 

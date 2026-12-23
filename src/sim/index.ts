@@ -23,7 +23,7 @@ import { innerStep, recordFrame, TickClock } from './frame';
 
 const STATS_INTERVAL = 0.25;
 /** Ticks that a new fabric runs without anchors before its shape becomes the rest shape. */
-const SETTLE_TICKS = 360;
+const SETTLE_TICKS = 960;
 const SETTLE_TICKS_PER_SUBMIT = 30;
 /** More vertices than this put back by the NaN guard within one second raise 'unstable'. */
 const UNSTABLE_LIMIT = 100;
