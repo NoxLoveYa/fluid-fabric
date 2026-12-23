@@ -20,7 +20,9 @@ struct Velocity {
 @group(0) @binding(13) var<storage, read> sortedVelocity: array<Particle>;  // pos is the velocity
 @group(0) @binding(14) var<storage, read_write> stats: array<atomic<u32>>;
 
-const NEIGHBOUR_STRIDE = 49u;  // the count and up to 48 indices
+// The count and up to 48 indices of each particle, stored row by row over all particles, so that
+// threads that run together read memory that lies together.
+const NEIGHBOUR_ROWS = 49u;
 // Spiky gradient over the poly6 weight that is 1 at distance 0: 45 * 64 / 315.
 const GRADIENT = 9.142857;
 
@@ -107,7 +109,7 @@ fn findNeighbours(@builtin(global_invocation_id) id: vec3u) {
   let p = predicted[i].pos;
   let home = cellOf(p);
   let reach = sim.size.y * sim.size.y;
-  let base = i * NEIGHBOUR_STRIDE;
+  let stride = sim.counts.x;
   var count = 0u;
   for (var z = -1; z <= 1; z++) {
     for (var y = -1; y <= 1; y++) {
@@ -116,17 +118,17 @@ fn findNeighbours(@builtin(global_invocation_id) id: vec3u) {
         var j = 0u;
         if (cell > 0u) { j = cellEnd[cell - 1u]; }
         let end = cellEnd[cell];
-        for (; j < end && count < NEIGHBOUR_STRIDE - 1u; j++) {
+        for (; j < end && count < NEIGHBOUR_ROWS - 1u; j++) {
           let d = predicted[j].pos - p;
           if (j != i && dot(d, d) < reach) {
             count++;
-            neighbours[base + count] = j;
+            neighbours[count * stride + i] = j;
           }
         }
       }
     }
   }
-  neighbours[base] = count;
+  neighbours[i] = count;
 }
 
 // Only compression is corrected; cohesion holds the fluid together.
@@ -136,12 +138,12 @@ fn computeLambda(@builtin(global_invocation_id) id: vec3u) {
   if (i >= liveCount()) { return; }
   let p = predicted[i].pos;
   let h = sim.size.y;
-  let base = i * NEIGHBOUR_STRIDE;
+  let stride = sim.counts.x;
   var density = 1.0;
   var own = vec3f(0.0);
   var others = 0.0;
-  for (var k = 1u; k <= neighbours[base]; k++) {
-    let d = p - predicted[neighbours[base + k]].pos;
+  for (var k = 1u; k <= neighbours[i]; k++) {
+    let d = p - predicted[neighbours[k * stride + i]].pos;
     let r = length(d);
     if (r >= h) { continue; }
     let q = r / h;
@@ -164,10 +166,10 @@ fn computeDelta(@builtin(global_invocation_id) id: vec3u) {
   if (i >= liveCount()) { return; }
   let p = predicted[i].pos;
   let h = sim.size.y;
-  let base = i * NEIGHBOUR_STRIDE;
+  let stride = sim.counts.x;
   var sum = vec3f(0.0);
-  for (var k = 1u; k <= neighbours[base]; k++) {
-    let j = neighbours[base + k];
+  for (var k = 1u; k <= neighbours[i]; k++) {
+    let j = neighbours[k * stride + i];
     let d = p - predicted[j].pos;
     let r = length(d);
     if (r >= h) { continue; }
@@ -186,13 +188,13 @@ fn finalize(@builtin(global_invocation_id) id: vec3u) {
   if (i >= liveCount()) { return; }
   let particle = predicted[i];
   let h = sim.size.y;
-  let base = i * NEIGHBOUR_STRIDE;
+  let stride = sim.counts.x;
   var v = sortedVelocity[i].pos;
   var density = 1.0;
   var blend = vec3f(0.0);
   var pull = vec3f(0.0);
-  for (var k = 1u; k <= neighbours[base]; k++) {
-    let j = neighbours[base + k];
+  for (var k = 1u; k <= neighbours[i]; k++) {
+    let j = neighbours[k * stride + i];
     let d = particle.pos - predicted[j].pos;
     let r = length(d);
     if (r >= h || r < 1e-7) { continue; }

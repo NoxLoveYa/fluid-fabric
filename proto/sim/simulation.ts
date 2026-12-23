@@ -208,9 +208,10 @@ export class Simulation {
     const ends = new Uint32Array(await readBuffer(this.device, this.buffers.particleCells));
     const live = this.slots === 0 ? 0 : ends[PARTICLE_CELLS - 1]!;
     if (live === 0) return { live, full: 0 };
-    const lists = new Uint32Array(await readBuffer(this.device, this.buffers.neighbours, live * NEIGHBOUR_STRIDE * 4));
+    // The first row of the lists holds the counts.
+    const counts = new Uint32Array(await readBuffer(this.device, this.buffers.neighbours, live * 4));
     let full = 0;
-    for (let i = 0; i < live; i++) if (lists[i * NEIGHBOUR_STRIDE] === NEIGHBOUR_STRIDE - 1) full++;
+    for (const n of counts) if (n === NEIGHBOUR_STRIDE - 1) full++;
     return { live, full };
   }
 
