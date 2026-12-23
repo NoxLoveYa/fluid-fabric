@@ -10,7 +10,7 @@ export async function createSimulation(options: SimulationOptions, useStub: bool
 
 const TIER_OVERRIDES: readonly string[] = ['low', 'medium', 'high'] satisfies TierId[];
 
-/** `override` is the URL parameter `tier`. Until the quality controller exists (part F6), 'auto' stays on Medium. */
+/** `override` is the URL parameter `tier`. 'auto' starts on Medium, and the quality controller moves it from there. */
 export function chooseTier(context: GpuContext, setting: Settings['quality.tier'], override: string | null): TierId {
   if (context.backend === 'webgl2') return 'lite';
   if (override !== null && TIER_OVERRIDES.includes(override)) return override as TierId;

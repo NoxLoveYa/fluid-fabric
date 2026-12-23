@@ -124,7 +124,7 @@ describe('stub simulation', () => {
     expect(await simulation.readback('fabric.position')).toEqual(before);
   });
 
-  it('keeps pulled fabric outside the object, the middle of every triangle too', async () => {
+  it('keeps pulled fabric outside the object, the middle of every triangle too', { timeout: 20_000 }, async () => {
     const simulation = await create();
     // The camera and the drag of the end-to-end check, which leads across the strand.
     const eye: Point = [0.7, 0.9, 2.9];

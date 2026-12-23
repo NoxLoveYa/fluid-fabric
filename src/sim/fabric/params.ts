@@ -1,0 +1,71 @@
+// The Params uniform of shaders/params.wgsl, and the physical constants of the solver.
+
+import { HALF_EXTENT } from '../../geometry/distanceField';
+import { FABRIC_OFFSET } from '../../geometry/fabricGrid';
+import type { Vec3 } from '../../contracts/simulation';
+
+export const PARAMS_BYTES = 6 * 16 + 4 * 48;
+export const MAX_TOOLS = 4;
+export const TOOL_KIND = { grab: 1, poke: 2, blow: 3 } as const;
+
+/** One held tool, as the integrate kernel sees it. */
+export interface ToolUniform {
+  readonly kind: keyof typeof TOOL_KIND;
+  /** grab: target of the grabbed vertex; poke: centre of the ball; blow: origin of the air. */
+  readonly centre: Vec3;
+  readonly radius: number;
+  /** blow: direction and acceleration. poke: direction of the push. */
+  readonly vector: Vec3;
+  readonly strength: number;
+  /** grab: the grabbed vertex. */
+  readonly vertex: number;
+}
+
+/** Structural compliance over dt squared, at the inner step that it was tuned at. */
+const TUNED_STEP = 1 / 720;
+const DAMPING = 3;
+const ANCHOR_FREQUENCY = 10;
+/** Damping while a new fabric settles into its shape, without anchors. More than this, and slow waves creep instead of settling. */
+const SETTLE_DAMPING = 2;
+/** Longest move of one substep in particle spacings, so that contact of part S4 is found before a crossing. */
+const SPEED_CLAMP = 1.2;
+
+export interface Step {
+  /** Seconds of one inner step, of which a tick has substeps times iterations. */
+  readonly inner: number;
+  readonly iterations: number;
+  readonly particleSpacing: number;
+  readonly gravity: Vec3;
+  /** 0 to 1, from the fabric.stretch setting. */
+  readonly stretch: number;
+  /** The last inner step over this one; `rescale` keeps the velocity with it. */
+  readonly velocityRatio: number;
+  readonly settling?: boolean;
+}
+
+export function writeParams(
+  device: GPUDevice, buffer: GPUBuffer, grid: { readonly cells: readonly [number, number]; readonly rows: number; readonly closedV: boolean },
+  step: Step, tools: readonly ToolUniform[],
+): void {
+  const data = new ArrayBuffer(PARAMS_BYTES);
+  const floats = new Float32Array(data);
+  const words = new Uint32Array(data);
+  const dt = step.inner;
+  const squared = dt * dt;
+  const anchor = step.settling ? 0 : ANCHOR_FREQUENCY ** 2 * squared;
+  const alpha = ((0.5 + 2 * step.stretch) * TUNED_STEP ** 2) / squared;
+
+  words.set([grid.cells[0], grid.rows, grid.closedV ? 1 : 0, grid.cells[1]], 0);
+  floats.set([...step.gravity.map((g) => g * squared), Math.exp(-(step.settling ? SETTLE_DAMPING : DAMPING) * dt)], 4);
+  floats.set([(SPEED_CLAMP * step.particleSpacing) / step.iterations, anchor / (1 + anchor), FABRIC_OFFSET, step.velocityRatio], 8);
+  floats.set([alpha, 2 * alpha, 30 * alpha, dt], 12);
+  floats.set([-HALF_EXTENT, -HALF_EXTENT, -HALF_EXTENT, 2 * HALF_EXTENT], 16);
+  words[20] = tools.length;
+  tools.forEach((tool, i) => {
+    const at = 24 + i * 12;
+    floats.set([...tool.centre, tool.radius], at);
+    floats.set([...tool.vector, tool.strength], at + 4);
+    words.set([TOOL_KIND[tool.kind], tool.vertex], at + 8);
+  });
+  device.queue.writeBuffer(buffer, 0, data);
+}

@@ -187,9 +187,10 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
   });
 }
 
+// The CPU simulation of the WebGL2 backend is still a placeholder.
 test('leads to the stub while the simulation is not built', async ({ page }) => {
   const errors = collectErrors(page);
-  await page.goto(server.url);
+  await page.goto(`${server.url}?backend=webgl2`);
   await expect(page.locator('#notice')).toContainText('not built yet');
   await page.locator('#notice a').click();
   await page.waitForURL(/sim=stub/);
