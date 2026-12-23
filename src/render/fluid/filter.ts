@@ -1,9 +1,10 @@
 // Smooths the raw depth of the fluid in screen space, after the narrow-range filter of Truong and Yuksel 2018, and
 // smooths the outline with it.
 //
-// All of this happens at half the size of the raw picture. Channel R is the distance along the view, G the share of the neighbourhood that is fluid. The outline of the fluid is
-// where G is one half. That fills the dents between particles and cuts their bumps, and gives an outline that stays
-// sharp when the picture is enlarged. Outside of the raw shapes R continues the surface.
+// All of this happens at half the size of the raw picture. Channel R is the distance along the view, G the share of the
+// neighbourhood that is fluid. The outline of the fluid is where G is one half. That fills the dents between particles
+// and cuts their bumps, and gives an outline that stays sharp when the picture is enlarged. Outside of the raw shapes R
+// continues the surface.
 
 import { type Node, type Texture } from 'three/webgpu';
 import { abs, exp, float, Fn, If, int, ivec2, Loop, max, min, mix, screenCoordinate, screenUV, select, smoothstep, texture, vec2, vec3, vec4 } from 'three/tsl';
@@ -149,6 +150,22 @@ const THIN_TAPS: readonly (readonly [x: number, y: number, weight: number])[] = 
   [0, 0, 1], [1, 0, 0.6], [-1, 0, 0.6], [0, 1, 0.6], [0, -1, 0.6], [1, 1, 0.36], [-1, 1, 0.36], [1, -1, 0.36], [-1, -1, 0.36],
 ];
 
+/** Normal of a surface from the distances around it, `step` pixels away. What is not within `range` is another surface. */
+function facingOf(here: Node<'vec2'>, around: readonly Node<'vec2'>[], range: Float, step: Float, size: Node<'vec2'>, look: FluidLook): Node<'vec3'> {
+  /** Slope of the distance, from whichever side belongs to the same surface. */
+  const slope = (a: Node<'vec2'>, b: Node<'vec2'>) => {
+    const [up, down] = [a.x.sub(here.x).toVar(), here.x.sub(b.x).toVar()];
+    const [upFits, downFits] = [a.y.greaterThan(0.01).and(abs(up).lessThan(range)), b.y.greaterThan(0.01).and(abs(down).lessThan(range))];
+    return select(upFits.and(downFits), up.add(down).mul(0.5), select(upFits, up, select(downFits, down, 0)));
+  };
+  const [right, left, below, above] = around as readonly [Node<'vec2'>, Node<'vec2'>, Node<'vec2'>, Node<'vec2'>];
+  const apart = here.x.mul(look.tangent.y).mul(2).mul(step).div(size.y);
+  const lean = vec2(slope(right, left), slope(below, above).negate()).div(apart).toVar();
+  // Seen in perspective, a wall that faces the camera changes its distance across the picture.
+  const screen = screenCoordinate.xy.div(size).mul(2).sub(1).mul(vec2(1, -1)).mul(look.tangent);
+  return vec3(lean, dot2(lean, screen).add(1).max(0.05)).normalize().toVar();
+}
+
 /** Normal in the space of the camera, outline and distance of the bodies, at the size of the smoothed picture. */
 export function bodiesOf(source: Texture, maps: Maps, look: FluidLook): Node<'vec4'> {
   return Fn(() => {
@@ -164,18 +181,8 @@ export function bodiesOf(source: Texture, maps: Maps, look: FluidLook): Node<'ve
       const here = load(0, 0);
       const range = around.radius.mul(RANGE).toVar();
       If(here.y.greaterThan(0.01), () => {
-        /** Slope of the distance, from whichever side belongs to the same surface. */
-        const slope = (a: Node<'vec2'>, b: Node<'vec2'>) => {
-          const [up, down] = [a.x.sub(here.x).toVar(), here.x.sub(b.x).toVar()];
-          const [upFits, downFits] = [a.y.greaterThan(0.01).and(abs(up).lessThan(range)), b.y.greaterThan(0.01).and(abs(down).lessThan(range))];
-          return select(upFits.and(downFits), up.add(down).mul(0.5), select(upFits, up, select(downFits, down, 0)));
-        };
         const [right, left, below, above] = [load(1, 0), load(-1, 0), load(0, 1), load(0, -1)];
-        const apart = here.x.mul(look.tangent.y).mul(2).mul(float(wide)).div(look.small.y);
-        const lean = vec2(slope(right, left), slope(below, above).negate()).div(apart).toVar();
-        // Seen in perspective, a wall that faces the camera changes its distance across the picture.
-        const screen = screenCoordinate.xy.div(look.small).mul(2).sub(1).mul(vec2(1, -1)).mul(look.tangent);
-        const facing = vec3(lean, dot2(lean, screen).add(1).max(0.05)).normalize().toVar();
+        const facing = facingOf(here, [right, left, below, above], range, float(wide), look.small, look);
         // The blur flattens the surface near the outline. The outline itself tells how it has to turn away there.
         const outward = vec2(left.y.sub(right.y), below.y.sub(above.y)).div(float(wide).mul(2)).mul(blur).mul(2.35).toVar();
         result.assign(vec4(turnedAway(facing, outward).xy, here.y, here.x.sub(look.middle)));
@@ -215,13 +222,14 @@ export function surfaceOf(bodies: Texture, raw: Texture, coarse: Texture, look: 
       const distance = mean.w.add(look.middle).toVar();
 
       // Threads and specks, which the blur has left out, with a soft edge of one pixel.
-      const [sum, size] = [vec2(0).toVar(), float(0).toVar()];
-      for (const [x, y, weight] of THIN_TAPS) {
+      const [sum, slant] = [vec2(0).toVar(), vec2(0).toVar()];
+      const texels = THIN_TAPS.map(([x, y, weight]) => {
         const texel = texture(raw).load(within(at.add(ivec2(x, y)), last)).rg.toVar();
         const thin = select(texel.y.greaterThan(0), bodyOf(texel.y).oneMinus(), 0).mul(weight).toVar();
         sum.addAssign(vec2(texel.x, 1).mul(thin));
-        size.addAssign(texel.y.fract().mul(2).mul(look.spacing).mul(thin));
-      }
+        slant.addAssign(vec2(-x, y).mul(thin));
+        return texel;
+      });
       const total = THIN_TAPS.reduce((all, tap) => all + tap[2], 0);
       const thin = sum.y.div(total).toVar();
       If(thin.greaterThan(0.01), () => {
@@ -229,15 +237,9 @@ export function surfaceOf(bodies: Texture, raw: Texture, coarse: Texture, look: 
         // One that touches a body has sunk into it.
         const free = max(smoothstep(0.6, 0.3, share), smoothstep(around.radius.mul(-1.5), around.radius.mul(-3), away.sub(distance)));
         const shown = select(share.lessThan(0.05), 1, smoothstep(0.25, 0.6, thin).mul(free)).toVar();
-        // A ring as wide as the shape itself tells on which side of it this pixel lies.
-        const ring = size.div(sum.y).mul(look.size.y).div(look.tangent.y.mul(2).mul(away)).mul(0.75).clamp(1.5, 12).toVar();
-        const slant = vec2(0).toVar();
-        for (let k = 0; k < 8; k++) {
-          const [x, y] = [Math.cos((k * Math.PI) / 4), Math.sin((k * Math.PI) / 4)];
-          const tag = texture(raw).load(within(at.add(ivec2(vec2(x, y).mul(ring).add(0.5).floor())), last)).y.toVar();
-          slant.addAssign(vec2(-x, y).mul(select(tag.greaterThan(0), bodyOf(tag).oneMinus(), 0)));
-        }
-        normal.assign(mix(normal, turnedAway(vec3(0, 0, 1), slant.div(2.6)), shown).normalize());
+        // Their raw shape is exact, so its slope is too. Just outside of it the soft edge turns away.
+        const round = select(texels[0]!.y.greaterThan(0), facingOf(texels[0]!, texels.slice(1, 5), look.spacing, float(1), look.size, look), turnedAway(vec3(0, 0, 1), slant.div(sum.y).mul(2)));
+        normal.assign(mix(normal, round, shown).normalize());
         distance.assign(mix(distance, away, shown));
         share.assign(max(share, thin.mul(select(share.lessThan(0.05), 1, free))));
       });
