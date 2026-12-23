@@ -1,4 +1,4 @@
-// The settings of a fluid as the numbers that the kernels run on (docs/ARCHITECTURE.md, "One solver, four fluids").
+// The settings of a fluid as the numbers that the kernels run on (docs/SIMULATION.md, "One solver, four fluids").
 // Every fluid runs the same kernels; only these numbers differ. No GPU here.
 
 import { FLUID_IDS, type FluidId, type Settings } from '../../contracts/settings';

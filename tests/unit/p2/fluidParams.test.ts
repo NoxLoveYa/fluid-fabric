@@ -6,7 +6,7 @@ const numbers = (settings: Partial<FluidSettings>, dt = DT) => fluidNumbers({ ..
 /** Time in which a rest length flows, from the share that moves in one substep. */
 const flowTime = (elasticity: number) => -DT / Math.log(1 - numbers({ elasticity }).springFlow);
 
-describe('the settings mapping of ARCHITECTURE.md section 1', () => {
+describe('the settings mapping of SIMULATION.md section 1', () => {
   it('breaks a spring at a stretch of 1.1 to 4', () => {
     expect(numbers({ stringiness: 0 }).springBreak).toBeCloseTo(1.1);
     expect(numbers({ stringiness: 1 }).springBreak).toBeCloseTo(4);

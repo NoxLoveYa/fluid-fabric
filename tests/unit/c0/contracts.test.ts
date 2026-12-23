@@ -19,8 +19,9 @@ function problemWith(key: string, value: unknown): string | null {
 }
 
 describe('contracts', () => {
-  it('are the code blocks of docs/CONTRACTS.md', () => {
-    const doc = readFileSync(new URL('docs/CONTRACTS.md', root), 'utf8').replaceAll('\r\n', '\n');
+  it('are the code blocks of the contract documents', () => {
+    const doc = ['docs/CONTRACTS.md', 'docs/CONTRACTS-SIMULATION.md']
+      .map((file) => readFileSync(new URL(file, root), 'utf8').replaceAll('\r\n', '\n')).join('\n');
     const blocks = [...doc.matchAll(/```ts\n(\/\/ file: (\S+)\n[\s\S]*?)```/g)];
     expect(blocks).toHaveLength(8);
     for (const [, code, file] of blocks) {

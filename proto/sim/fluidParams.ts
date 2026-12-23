@@ -1,5 +1,5 @@
 // The four fluids as settings (docs/CONTRACTS.md), and the numbers the solver derives from them
-// (ARCHITECTURE.md section 1). Every fluid runs the same kernels; only these numbers differ.
+// (SIMULATION.md section 1). Every fluid runs the same kernels; only these numbers differ.
 
 export type FluidId = 'ink' | 'water' | 'glue' | 'jelly';
 
