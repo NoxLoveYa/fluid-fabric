@@ -60,9 +60,7 @@ fn wipe(@builtin(global_invocation_id) id: vec3u) {
   let word = atomicLoad(&voxels[id.x]);
   if (word == 0u) { return; }
   let voxel = vec3u(id.x % size, (id.x / size) % size, id.x / (size * size));
-  let away = (vec3f(voxel) + 0.5) * (2.0 * HALF / f32(size)) - HALF - maps.wipeOrigin.xyz;
-  let along = clamp(dot(away, maps.wipeDirection.xyz), 0.0, maps.wipeDirection.w);
-  let distance_ = length(away - maps.wipeDirection.xyz * along);
+  let distance_ = wipeDistance((vec3f(voxel) + 0.5) * (2.0 * HALF / f32(size)) - HALF - maps.wipeOrigin.xyz);
   let under = 1.0 - smoothstep(0.6, 1.0, distance_ / max(maps.wipeOrigin.w, 1e-6));
   if (under <= 0.0) { return; }
   let fluid = word & 3u;

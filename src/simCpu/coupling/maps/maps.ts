@@ -7,7 +7,7 @@ import type { Settings } from '../../../contracts/settings';
 import type { Vec3 } from '../../../contracts/simulation';
 import type { FabricGrid } from '../../../geometry/fabricGrid';
 import { MAPS_BYTES, writeMaps } from '../../../sim/coupling/maps/params';
-import type { Wipe } from '../../../sim/fluid/params';
+import { type Wipe, wipeDistance } from '../../../sim/fluid/params';
 import { DEAD, smoothstep, type FabricSolver } from '../../fabric/solver';
 import { random } from '../../fluid/particles';
 
@@ -201,18 +201,11 @@ export class CpuMaps {
   }
 
   /** One tick under the brush: film and water go, the stain fades (the erase pass of maps/spread.wgsl). */
-  wipe({ origin, direction, radius, reach }: Wipe): void {
+  wipe(brush: Wipe): void {
     if (!this.used) return;
+    const { radius } = brush;
     const { texels, width } = this;
     const { columns, cellRows, rows, position: p } = this.fabric;
-    const [ox, oy, oz] = origin;
-    const [dx, dy, dz] = direction;
-    const away = (x: number, y: number, z: number): number => {
-      const ax = x - ox, ay = y - oy, az = z - oz;
-      const along = Math.min(reach, Math.max(0, ax * dx + ay * dy + az * dz));
-      const bx = ax - dx * along, by = ay - dy * along, bz = az - dz * along;
-      return Math.sqrt(bx * bx + by * by + bz * bz);
-    };
     for (let cell = 0; cell < columns * cellRows; cell++) {
       const i = cell % columns;
       const j = (cell - i) / columns;
@@ -226,14 +219,15 @@ export class CpuMaps {
         Math.hypot(p[a]! - mx, p[a + 1]! - my, p[a + 2]! - mz), Math.hypot(p[b]! - mx, p[b + 1]! - my, p[b + 2]! - mz),
         Math.hypot(p[c]! - mx, p[c + 1]! - my, p[c + 2]! - mz), Math.hypot(p[d]! - mx, p[d + 1]! - my, p[d + 2]! - mz),
       );
-      if (away(mx, my, mz) > radius + half) continue;
+      if (wipeDistance(brush, mx, my, mz) > radius + half) continue;
       for (let y = 0; y < texels; y++) {
         const fy = (y + 0.5) / texels;
         const row = j * texels + y;
         for (let x = 0; x < texels; x++) {
           const fx = (x + 0.5) / texels;
           const wa = (1 - fx) * (1 - fy), wb = fx * (1 - fy), wc = (1 - fx) * fy, wd = fx * fy;
-          const under = 1 - smoothstep(0.6, 1, away(
+          const under = 1 - smoothstep(0.6, 1, wipeDistance(
+            brush,
             p[a]! * wa + p[b]! * wb + p[c]! * wc + p[d]! * wd,
             p[a + 1]! * wa + p[b + 1]! * wb + p[c + 1]! * wc + p[d + 1]! * wd,
             p[a + 2]! * wa + p[b + 2]! * wb + p[c + 2]! * wc + p[d + 2]! * wd,

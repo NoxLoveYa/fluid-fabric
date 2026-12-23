@@ -135,7 +135,7 @@ export class CpuWorld {
     fluid.plan(settings, input.gravity, dt, ticks * substeps, input.seconds);
     contact.plan(settings, dt, inner);
     traces.plan(settings, input.gravity, timeScale);
-    const wipe = fluid.brush(settings['tool.radius']);
+    const wipe = fluid.brush(settings['tool.radius'], ticks);
     const blow = uniforms.find((tool) => tool.kind === 'blow') ?? null;
     for (let tick = 0; tick < ticks; tick++) {
       if (wipe) fluid.erase(wipe);

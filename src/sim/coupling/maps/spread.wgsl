@@ -222,9 +222,7 @@ fn erase(@builtin(position) at: vec4f) -> Maps3 {
   let next = (c.y + 1) % rows;
   let a = mix(position[u32(c.y * cells.x + c.x)].xyz, position[u32(c.y * cells.x + right)].xyz, f.x);
   let b = mix(position[u32(next * cells.x + c.x)].xyz, position[u32(next * cells.x + right)].xyz, f.x);
-  let away = mix(a, b, f.y) - maps.wipeOrigin.xyz;
-  let along = clamp(dot(away, maps.wipeDirection.xyz), 0.0, maps.wipeDirection.w);
-  let distance_ = length(away - maps.wipeDirection.xyz * along);
+  let distance_ = wipeDistance(mix(a, b, f.y) - maps.wipeOrigin.xyz);
   let under = 1.0 - smoothstep(0.6, 1.0, distance_ / max(maps.wipeOrigin.w, 1e-6));
   let stays = 1.0 - 0.25 * under;
   return Maps3(vec4f(1.0 - 0.05 * under), vec4f(stays), vec2f(stays));

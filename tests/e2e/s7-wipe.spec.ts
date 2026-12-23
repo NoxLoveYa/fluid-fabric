@@ -70,14 +70,15 @@ test('wipes the trace on the object', async ({ page }) => {
     window.__fluidFabric!.patchSettings({ 'tool.radius': 0.25 });
     window.__fluidFabric!.setTool('wipe');
   });
+  // Flicks across the object: the pointer is at one side in one frame and at the other in the next.
   for (const height of [0.8, 0.55, 0.3, 0.05]) {
-    await send(page, 'down', onScreen(-0.9, height, 0.3));
+    await send(page, 'down', onScreen(-1.3, height, 0.3));
     await advance(page, 2);
-    for (let step = 1; step <= 20; step++) {
-      await send(page, 'move', onScreen(-0.9 + 0.09 * step, height, 0.3));
-      await advance(page, 2);
+    for (let flick = 1; flick <= 6; flick++) {
+      await send(page, 'move', onScreen(flick % 2 ? 1.3 : -1.3, height, 0.3));
+      await advance(page, 1);
     }
-    await send(page, 'up', onScreen(0.9, height, 0.3));
+    await send(page, 'up', onScreen(-1.3, height, 0.3));
   }
   await advance(page, 30);
   expect(await onObject(page), 'the brush took it away').toBeLessThan(0.5 * dried);

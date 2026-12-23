@@ -6,8 +6,8 @@ import type { Vec3 } from '../../../contracts/simulation';
 import { fluidNumbers } from '../../fluid/fluidParams';
 import type { Wipe } from '../../fluid/params';
 
-/** Eight vectors and two for each fluid. */
-export const MAPS_BYTES = (8 + 2 * 4) * 16;
+/** Nine vectors and two for each fluid. */
+export const MAPS_BYTES = (9 + 2 * 4) * 16;
 /** A resting particle gives up mass every this many ticks, in pieces that half floats can still add up. */
 export const SOAK_TICKS = 8;
 /** The maps are spread and dried in this many stripes of rows, one of them each tick. */
@@ -69,6 +69,7 @@ export function writeMaps(
   words.set([step.slots, step.tick >>> 0, step.tick % STRIPES, FLUID_IDS.indexOf(settings['pour.fluid'])], 16);
   floats.set([ABSORBS[type], WICKS[type], type === 'latex' ? 1 : 0, type === 'fishnet' ? 1 : 0], 20);
   floats.set(wipe ? [...wipe.origin, wipe.radius, ...wipe.direction, wipe.reach] : [0, 0, 0, 0, 0, 0, 1, 0], 24);
+  floats.set(wipe?.from ?? wipe?.direction ?? [0, 0, 1], MAPS_BYTES / 4 - 4);
   FLUID_IDS.forEach((id, i) => {
     floats.set([
       ...linearColor(settings[`fluid.${id}.color`]), settings[`fluid.${id}.stainStrength`],
