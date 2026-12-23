@@ -21,11 +21,12 @@ fn partnerIndex(spring: vec2u) -> u32 {
   return j;
 }
 
-// Particles of different fluids, or on different sides of the fabric, never hold on to each other.
+// Particles of different fluids, or on different sides of the fabric, never hold on to each other. Nor do a sagging drop
+// and what it leaves behind: springs on the root would carry it.
 fn apart(a: u32, b: u32) -> bool {
   let x = a & SIDE_MASK;
   let y = b & SIDE_MASK;
-  return ((a ^ b) & FLUID_MASK) != 0u || (x != 0u && y != 0u && x != y);
+  return ((a ^ b) & (FLUID_MASK | SAGS)) != 0u || (x != 0u && y != 0u && x != y);
 }
 
 // In flight: faster than this, and it has not touched anything yet. Two particles in flight do not join: springs made in

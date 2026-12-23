@@ -12,6 +12,13 @@ const SPRING_FULL = 0.35;
 const STRING_FULL = 0.06;
 /** Chance that a particle of the thinnest fluid is thrown off as a speck when it hits hard. */
 const SPLASH_FULL = 0.12;
+/** Below this stringiness a fluid makes no thread: ink, at 0.25, stays as it is. */
+const THREAD_FROM = 0.25;
+/** Seconds that a thread lasts, and how deep it may let a drop sink, at a stringiness of 0.9. */
+const THREAD_LIFE = 1.7;
+const THREAD_DEPTH = 1.5;
+/** No thread gets deeper, so that it breaks before its drop leaves the scene. */
+const THREAD_DEEPEST = 1.55;
 
 export interface FluidNumbers {
   /** XSPH blend of one substep. */
@@ -34,6 +41,10 @@ export interface FluidNumbers {
   readonly springBreak: number;
   readonly density: number;
   readonly splash: number;
+  /** Seconds that a thread of this fluid lasts before it breaks, 0 without threads. */
+  readonly threadLife: number;
+  /** Depth under its anchor at which a thread breaks at the latest. */
+  readonly threadDepth: number;
 }
 
 export function fluidNumbers(settings: Readonly<Settings>, fluid: FluidId, dt: number): FluidNumbers {
@@ -42,6 +53,8 @@ export function fluidNumbers(settings: Readonly<Settings>, fluid: FluidId, dt: n
   const [viscosity, stickiness, stringiness, elasticity] =
     [of('viscosity'), of('stickiness'), of('stringiness'), of('elasticity')];
   const flowTime = 0.03 * (60 / 0.03) ** elasticity;
+  // An elastic fluid tears instead.
+  const thread = Math.max(0, stringiness - THREAD_FROM) / (0.9 - THREAD_FROM) * (1 - elasticity ** 2) ** 3;
   return {
     xsph: 1 - Math.exp(-(4 + 600 * viscosity ** 3) * dt),
     cohesion: 3.6 * of('surfaceTension'),
@@ -55,10 +68,12 @@ export function fluidNumbers(settings: Readonly<Settings>, fluid: FluidId, dt: n
     springBreak: 1.1 + 2.9 * stringiness + elasticity,
     density: of('density'),
     splash: SPLASH_FULL * Math.max(0, 1 - 5 * viscosity) * (1 - stringiness),
+    threadLife: thread > 0.05 ? THREAD_LIFE * Math.sqrt(thread) : 0,
+    threadDepth: Math.min(THREAD_DEEPEST, THREAD_DEPTH * thread),
   };
 }
 
-export const FLUID_STRIDE = 12;
+export const FLUID_STRIDE = 16;
 
 /** The `Fluid` structs of shaders/common.wgsl, one for each of FLUID_IDS. */
 export function writeFluids(out: Float32Array, at: number, settings: Readonly<Settings>, dt: number, spacing: number): void {
@@ -68,6 +83,7 @@ export function writeFluids(out: Float32Array, at: number, settings: Readonly<Se
       n.xsph, n.cohesion, n.adhesion, n.friction,
       n.springStiffness, n.stringStiffness, n.springFlow, n.springBreak,
       n.density, n.springs ? 1 : 0, 2.2 * spacing, n.splash,
+      n.threadLife, n.threadDepth, 0, 0,
     ], at + i * FLUID_STRIDE);
   });
 }

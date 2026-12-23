@@ -28,7 +28,7 @@ fn predict(@builtin(global_invocation_id) id: vec3u) {
     return;
   }
   // Below the scene, or beyond the sides of the distance field cube, there is no puddle.
-  var gone = p.y < -1.8 || any(abs(p.xz) > vec2f(-params.sdf.x));
+  var gone = p.y < GONE_BELOW || any(abs(p.xz) > vec2f(-params.sdf.x));
   if (params.wipeOrigin.w > 0.0) {
     let away = p - params.wipeOrigin.xyz;
     let along = clamp(dot(away, params.wipeDirection.xyz), 0.0, params.wipeDirection.w);
