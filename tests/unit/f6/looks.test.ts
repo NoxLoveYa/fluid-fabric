@@ -125,8 +125,8 @@ it('reads what it can from damaged storage', () => {
 
 // ---------- presets ----------
 
-it('has eight valid presets that use every fluid, fabric and object', () => {
-  expect(PRESETS).toHaveLength(8);
+it('has eleven valid presets that use every fluid, fabric and object', () => {
+  expect(PRESETS).toHaveLength(11);
   const used = (key: SettingKey) => [...new Set(PRESETS.map(({ patch }) => patch[key]))].sort();
   expect(used('pour.fluid')).toEqual([...FLUID_IDS].sort());
   expect(used('fabric.type')).toEqual([...FABRIC_TYPES].sort());
@@ -136,8 +136,13 @@ it('has eight valid presets that use every fluid, fabric and object', () => {
     expect(contrast(patch['fabric.color']!, patch['object.color']!), id).toBeGreaterThan(1.15);
   }
   for (const list of [PRESETS.map(({ id }) => id), PRESETS.map(({ name }) => name), PRESETS.map(({ patch }) => patch['background.colorA'])]) {
-    expect(new Set(list).size).toBe(8);
+    expect(new Set(list).size).toBe(11);
   }
+});
+
+it('draws three presets in the toon style, and leaves it with every other one', () => {
+  const styles = PRESETS.map(({ patch }) => lookPatch(patch)['style.mode']);
+  expect(styles).toEqual([...Array(8).fill('realistic'), ...Array(3).fill('toon')]);
 });
 
 // ---------- randomise ----------

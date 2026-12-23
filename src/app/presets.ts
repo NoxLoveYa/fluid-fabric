@@ -1,16 +1,16 @@
-// Eight finished looks. Each has a colour story of its own, and colours all four fluids, so that switching the fluid
+// Eleven finished looks, the last three in the toon style. Each has a colour story of its own, and colours all four fluids, so that switching the fluid
 // stays inside the story. Colours are always written out, also where they equal a default, so that a changed default
 // cannot repaint a preset.
 
 import type { Preset } from '../contracts/persistence';
-import { FABRIC_TYPE_PATCH, FLUID_IDS, type FluidId, type HexColor, type SettingsPatch } from '../contracts/settings';
+import { FABRIC_TYPE_PATCH, FLUID_IDS, type FluidId, type HexColor, type Settings, type SettingsPatch } from '../contracts/settings';
 
 type Colours = Readonly<Record<FluidId, HexColor>>;
 const fluids = (pour: FluidId, colours: Colours): SettingsPatch => ({
   'pour.fluid': pour,
   ...Object.fromEntries(FLUID_IDS.map((id) => [`fluid.${id}.color`, colours[id]])),
 });
-const background = (mode: 'solid' | 'gradient' | 'grid', a: HexColor, b: HexColor): SettingsPatch =>
+const background = (mode: Settings['background.mode'], a: HexColor, b: HexColor): SettingsPatch =>
   ({ 'background.mode': mode, 'background.colorA': a, 'background.colorB': b });
 
 export const PRESETS: readonly Preset[] = [
@@ -125,6 +125,51 @@ export const PRESETS: readonly Preset[] = [
       ...background('gradient', '#c01a33', '#7d0b20'),
       'light.environment': 'softbox', 'light.intensity': 1.05, 'light.rotation': 0, 'light.key': 2.2,
       'post.exposure': 0.05, 'post.toneMapping': 'neutral', 'post.bloom': 0.2, 'post.grain': 0.05, 'post.vignette': 0.2,
+    },
+  },
+  {
+    // The cover of a Sunday comic: lemon paper with orange dots, a turquoise statue, magenta ink.
+    id: 'sunday-comic', name: 'Sunday Comic',
+    patch: {
+      ...FABRIC_TYPE_PATCH.fishnet,
+      ...fluids('ink', { ink: '#ff1f8f', water: '#c4f4ff', glue: '#fff8e0', jelly: '#ff4f3a' }),
+      'fluid.ink.gloss': 1, 'fluid.ink.transparency': 0.1, 'pour.radius': 0.03,
+      'fabric.type': 'fishnet', 'fabric.color': '#15101f', 'fabric.netSize': 0.1, 'fabric.threadThickness': 0.09,
+      'object.kind': 'statue', 'object.color': '#12c4c9', 'object.roughness': 0.3, 'object.metalness': 0, 'object.clearcoat': 0.8,
+      ...background('halftone', '#ffdf2b', '#ff9d1c'),
+      'style.mode': 'toon', 'style.bands': 3, 'style.outline': 0.6, 'style.outlineColor': '#17101f',
+      'light.environment': 'studio', 'light.intensity': 1, 'light.rotation': 0, 'light.key': 2.3,
+      'post.exposure': 0, 'post.toneMapping': 'neutral', 'post.bloom': 0, 'post.grain': 0, 'post.vignette': 0,
+    },
+  },
+  {
+    // The last lap: violet streaks, a knot in hot red latex, lime jelly.
+    id: 'last-lap', name: 'Last Lap',
+    patch: {
+      ...FABRIC_TYPE_PATCH.latex,
+      ...fluids('jelly', { ink: '#1f1147', water: '#dcd4ff', glue: '#fff4d6', jelly: '#b6ff1f' }),
+      'fluid.jelly.transparency': 0.4, 'fluid.jelly.elasticity': 0.9, 'pour.radius': 0.032,
+      'fabric.type': 'latex', 'fabric.color': '#ff2d4d', 'fabric.sheen': 1,
+      'object.kind': 'knot', 'object.color': '#f7f2ff', 'object.roughness': 0.25, 'object.metalness': 0, 'object.clearcoat': 1,
+      ...background('speedLines', '#6b35ff', '#3411a8'),
+      'style.mode': 'toon', 'style.bands': 3, 'style.outline': 0.65, 'style.outlineColor': '#160830',
+      'light.environment': 'studio', 'light.intensity': 1, 'light.rotation': 0, 'light.key': 2.4,
+      'post.exposure': 0, 'post.toneMapping': 'neutral', 'post.bloom': 0.1, 'post.grain': 0, 'post.vignette': 0.1,
+    },
+  },
+  {
+    // A summer film on a clear day: sky, a coral vase in a wide white net, and water with white shapes.
+    id: 'summer-episode', name: 'Summer Episode',
+    patch: {
+      ...FABRIC_TYPE_PATCH.fishnet,
+      ...fluids('water', { ink: '#0d3fae', water: '#bfeaff', glue: '#fffbe9', jelly: '#ffb01f' }),
+      'fluid.water.transparency': 0.9, 'pour.radius': 0.03,
+      'fabric.type': 'fishnet', 'fabric.color': '#ffffff', 'fabric.netSize': 0.16, 'fabric.threadThickness': 0.12,
+      'object.kind': 'vase', 'object.color': '#ff5a4a', 'object.roughness': 0.35, 'object.metalness': 0, 'object.clearcoat': 0.6,
+      ...background('gradient', '#c8f1ff', '#5abcff'),
+      'style.mode': 'toon', 'style.bands': 2, 'style.outline': 0.6, 'style.outlineColor': '#101a45',
+      'light.environment': 'softbox', 'light.intensity': 1.05, 'light.rotation': 330, 'light.key': 2.3,
+      'post.exposure': 0, 'post.toneMapping': 'neutral', 'post.bloom': 0.1, 'post.grain': 0, 'post.vignette': 0,
     },
   },
 ];
