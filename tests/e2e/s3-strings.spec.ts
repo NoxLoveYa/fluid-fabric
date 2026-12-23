@@ -120,6 +120,17 @@ test('stringiness sets the length of the thread', async () => {
   expect(lengths[2]).toBeGreaterThan(lengths[1]! + 0.3);
 });
 
+test('stringiness gives ink and water a thread too', async () => {
+  const lengths: Record<string, number[]> = {};
+  for (const fluid of ['ink', 'water'] as const) {
+    lengths[fluid] = [];
+    for (const stringiness of [0, 1]) {
+      lengths[fluid].push((await watch(fluid, { [`fluid.${fluid}.stringiness`]: stringiness })).hangLength);
+    }
+  }
+  await record('threads_thin_fluids', lengths);
+  for (const [without, with_] of Object.values(lengths)) expect(with_).toBeGreaterThan(without! + 0.3);
+});
 test('ink, water and jelly make no thread', async () => {
   const result: Record<string, number> = {};
   for (const fluid of ['ink', 'water', 'jelly'] as const) {
