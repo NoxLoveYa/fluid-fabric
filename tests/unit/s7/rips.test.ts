@@ -1,9 +1,11 @@
 // Part S7c: the ripping rules of the GPU on the CPU fabric: the ladder of nylon, the cut that opens over time, and a rip
-// that does not depend on the frame rate.
+// that does not depend on the frame rate. S7f: a released rip leaves a hole that faces the camera, and a flung net keeps
+// its ink.
 
 import { describe, expect, it } from 'vitest';
 import type { PointerSample, Vec3 } from '../../../src/contracts/simulation';
 import { DEAD, FREE, RUN, YOUNG } from '../../../src/simCpu/fabric/solver';
+import { NEAR_FABRIC } from '../../../src/simCpu/fluid/particles';
 import { Scene } from './scene';
 
 const LONG = 120_000;
@@ -12,6 +14,27 @@ const add = (a: Vec3, b: Vec3, s = 1): Vec3 => [a[0] + b[0] * s, a[1] + b[1] * s
 function where(scene: Scene, fits: (word: number) => boolean): number[] {
   const { state } = scene.world.fabric;
   return [...state.keys()].filter((v) => fits(state[v]!));
+}
+
+/**
+ * Pulls a vertex out at 45 degrees to its normal, seen from 45 degrees too: a rip only starts where the cloth faces the
+ * camera. `ticksOf` are the ticks of each frame, over and over.
+ */
+function pullSeen(scene: Scene, nth: number, amount: number, ramp: number, end: number, ticksOf: readonly number[] = [2]) {
+  const { vertex, normal, side } = scene.openVertex(nth);
+  const start = scene.vertex(vertex);
+  const way = add(add([0, 0, 0], side, Math.SQRT1_2), normal, Math.SQRT1_2);
+  const forward = add(add([0, 0, 0], side, Math.SQRT1_2), normal, -Math.SQRT1_2);
+  const frame = (ticks: number, sample: PointerSample) =>
+    scene.run(1, [sample], { ticks, seconds: ticks / 120, cameraForward: forward });
+  frame(2, scene.sample('grab', 'down', start, add([0, 0, 0], normal, -1)));
+  let ticks = 0;
+  for (let i = 0; ticks < end; i++) {
+    const t = Math.min(ticksOf[i % ticksOf.length]!, end - ticks);
+    ticks += t;
+    frame(t, scene.sample('grab', 'move', add(start, way, amount * Math.min(1, ticks / ramp)), forward));
+  }
+  return Math.hypot(...add(scene.vertex(vertex), start, -1));
 }
 
 /** One cut stroke of 13 places along the cloth. */
@@ -57,7 +80,7 @@ function drawn(scene: Scene, vertices: readonly number[]): number[] {
 describe('nylon', () => {
   it('runs a narrow ladder with rungs along the object, and undo takes it back', async () => {
     const scene = await Scene.of('knot', { 'fabric.type': 'nylon' });
-    scene.grab(scene.openVertex(11), 0.9, 100);
+    pullSeen(scene, 11, 0.9, 60, 200);
     const { columns } = scene.world.fabric;
     const run = where(scene, (word) => (word & RUN) !== 0);
     expect(new Set(run.map((v) => v % columns)).size).toBeLessThanOrEqual(5);
@@ -104,19 +127,7 @@ describe('a pull at another frame rate', () => {
   /** A pull to `amount` over `ramp` ticks, held until `end`. */
   async function pull(type: 'latex' | 'nylon', ticksOf: readonly number[], amount: number, ramp: number, end: number) {
     const scene = await Scene.of('knot', { 'fabric.type': type });
-    const target = scene.openVertex(3);
-    const start = scene.vertex(target.vertex);
-    const inward = add([0, 0, 0], target.normal, -1);
-    const frame = (ticks: number, sample: PointerSample) =>
-      scene.run(1, [sample], { ticks, seconds: ticks / 120, cameraForward: target.side });
-    frame(2, scene.sample('grab', 'down', start, inward));
-    let ticks = 0;
-    for (let i = 0; ticks < end; i++) {
-      const t = Math.min(ticksOf[i % ticksOf.length]!, end - ticks);
-      ticks += t;
-      frame(t, scene.sample('grab', 'move', add(start, target.normal, amount * Math.min(1, ticks / ramp)), target.side));
-    }
-    return { scene, moved: Math.hypot(...add(scene.vertex(target.vertex), start, -1)) };
+    return { scene, moved: pullSeen(scene, 3, amount, ramp, end, ticksOf) };
   }
 
   it('moves the pinched vertex at the same speed, never faster than 3 per second', async () => {
@@ -132,5 +143,73 @@ describe('a pull at another frame rate', () => {
     for (const rate of RATES) torn.push((await pull(type, rate, 1.2, 90, 150)).scene.last.tornCells);
     expect(Math.min(...torn)).toBeGreaterThan(0);
     expect(Math.max(...torn)).toBeLessThanOrEqual(1.6 * Math.min(...torn));
+  }, LONG);
+});
+
+// The camera that the stage starts with, on a canvas of 1280 by 720, and a pull on the front of the top strand of the
+// knot, up and to the right.
+const EYE: Vec3 = [0.7, 0.9, 2.9];
+const unit = (a: Vec3): Vec3 => add([0, 0, 0], a, 1 / Math.hypot(...a));
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const FORWARD = unit(add([0, 0, 0], EYE, -1));
+const RIGHT = unit(cross(FORWARD, [0, 1, 0]));
+const UP = cross(RIGHT, FORWARD);
+
+/** One pointer sample at a place on that canvas, then `frames` frames in all. */
+function point(scene: Scene, tool: 'grab' | 'pour', phase: PointerSample['phase'], x: number, y: number, frames = 1): void {
+  const half = Math.tan((20 * Math.PI) / 180);
+  const direction = unit(add(add(FORWARD, RIGHT, (x / 640 - 1) * half * (16 / 9)), UP, (1 - y / 360) * half));
+  scene.run(1, [{ pointerId: 1, tool, phase, pressure: 1, origin: EYE, direction }], { cameraForward: FORWARD });
+  scene.run(frames - 1, [], { cameraForward: FORWARD });
+}
+
+function pullAway(scene: Scene, frames: number, after: () => void = () => {}): void {
+  point(scene, 'grab', 'down', 690, 265, 5);
+  for (let i = 1; i <= frames; i++) {
+    point(scene, 'grab', 'move', 690 + (530 * i) / frames, 265 - (225 * i) / frames);
+    after();
+  }
+}
+
+describe.each(['fishnet', 'latex'] as const)('a released rip in %s', (type) => {
+  it('leaves an open hole towards the camera, and the whole cloth goes home', async () => {
+    const scene = await Scene.of('knot', { 'fabric.type': type });
+    pullAway(scene, 60);
+    scene.run(30);
+    point(scene, 'grab', 'up', 1220, 40, 180);
+    const { columns, count, state } = scene.world.fabric;
+    const torn = where(scene, (word) => (word & 63) !== 0);
+    const facing = torn.filter((v) => dot(scene.world.fabric.homeNormal(v), EYE) > 0);
+    expect(facing.length / torn.length).toBeGreaterThan(0.9);
+    // The area of the gone cells as the camera sees it, from their diagonals.
+    let open = 0;
+    for (const v of where(scene, (word) => (word & DEAD) !== 0)) {
+      const east = v % columns === columns - 1 ? v + 1 - columns : v + 1;
+      const a = add(scene.vertex((east + columns) % count), scene.vertex(v), -1);
+      const b = add(scene.vertex((v + columns) % count), scene.vertex(east), -1);
+      open += Math.max(0, -dot(cross(a, b), FORWARD) / 2);
+    }
+    expect(open).toBeGreaterThan(0.12);
+    let away = 0;
+    for (let v = 0; v < count; v++) if ((state[v]! & 63) === 0 && scene.world.fabric.fromHome(v) > 0.05) away++;
+    expect(away / count).toBeLessThan(0.03);
+  }, LONG);
+});
+
+describe('a flung net', () => {
+  it('keeps its ink', async () => {
+    const scene = await Scene.of('knot');
+    point(scene, 'pour', 'down', 690, 215, 90);
+    point(scene, 'pour', 'up', 690, 215, 45);
+    pullAway(scene, 10);
+    scene.run(24, [], { cameraForward: FORWARD });
+    const { live, bits } = scene.world.fluid.particles;
+    expect(live).toBeGreaterThan(150);
+    // A flick tears nothing on the far side, where ink would drop through, and nearly all of it is still on the net.
+    expect(scene.last.tornCells).toBe(0);
+    let on = 0;
+    for (let i = 0; i < live; i++) if ((bits[i]! & NEAR_FABRIC) !== 0) on++;
+    expect(on / live).toBeGreaterThan(0.97);
   }, LONG);
 });
