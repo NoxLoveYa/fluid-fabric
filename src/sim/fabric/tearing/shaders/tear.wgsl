@@ -34,8 +34,12 @@ const SLOWEST = 0.2;
 /** A long pull rips what a short one of the same stretch would not: up to this share more, between these lengths. */
 const HAUL = 0.6;
 const HAULS = vec2f(0.55, 1.6);
-/** A grab that pushes this far into the object rips nothing: what it stretches is pressed against it. */
+/**
+ * A short grab that pushes this far into the object rips nothing: what it stretches is pressed against it. A pull of
+ * DRAGGED or more rips whatever its direction, or a drag across the object would never tear.
+ */
 const PUSH = 0.1;
+const DRAGGED = 0.7;
 /** Seconds after a release in which the fabric finds its way home, partly through the object: no rip starts then. */
 const GOING_HOME = 2.5;
 /** A free piece this far down has left the scene. */
@@ -67,7 +71,8 @@ fn mayStart(at: vec2i, family: u32) -> bool {
   for (var t = 0u; t < params.counts.x; t++) {
     if (params.tools[t].info.x != GRAB) { continue; }
     let pinched = params.tools[t].info.y;
-    if (dot(params.tools[t].centre.xyz - anchor[pinched].xyz, outward(placeOf(pinched))) < -PUSH) { return false; }
+    let pull = params.tools[t].centre.xyz - anchor[pinched].xyz;
+    if (length(pull) < DRAGGED && dot(pull, outward(placeOf(pinched))) < -PUSH) { return false; }
     var d = at - placeOf(pinched);
     let size = vec2i(params.grid.xy);
     if (d.x > size.x / 2) { d.x -= size.x; }
