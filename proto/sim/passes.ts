@@ -56,7 +56,7 @@ export async function createPasses(device: GPUDevice, buffers: SimBuffers, textu
   };
   type Scan = Awaited<ReturnType<typeof scanKernels>>;
   const scan = (pass: GPUComputePassEncoder, kernels: Scan) => {
-    dispatch(pass, kernels.blocks, kernels.cells / 256);
+    dispatch(pass, kernels.blocks, Math.ceil(kernels.cells / 256 / 32));
     dispatch(pass, kernels.sums, Math.ceil(kernels.cells / 65536));
     dispatch(pass, kernels.spread, 1);
     dispatch(pass, kernels.add, kernels.cells / 256);

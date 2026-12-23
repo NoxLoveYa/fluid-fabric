@@ -1,5 +1,5 @@
 // Exclusive prefix sum of a power-of-two table in three levels of 256. One thread sums one block,
-// which needs no workgroup memory.
+// which needs no workgroup memory. The block sums run 32 to a group, so that they fill the lanes of a GPU.
 
 @group(0) @binding(0) var<storage, read_write> data: array<u32>;
 // Block sums first, then from SUPER on the sums of 256 block sums.
@@ -7,8 +7,9 @@
 
 const SUPER = 512u;
 
-@compute @workgroup_size(1)
-fn scanBlocks(@builtin(workgroup_id) block: vec3u) {
+@compute @workgroup_size(32)
+fn scanBlocks(@builtin(global_invocation_id) block: vec3u) {
+  if (block.x >= arrayLength(&data) / 256u) { return; }
   let first = block.x * 256u;
   var total = 0u;
   for (var i = first; i < first + 256u; i++) {

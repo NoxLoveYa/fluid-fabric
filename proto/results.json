@@ -1,0 +1,141 @@
+{
+  "g1_high": {
+    "runs": [
+      {
+        "adapter": "nvidia blackwell",
+        "at": "2026-12-23T03:33:04.817Z",
+        "gpuLoadBefore": 8,
+        "frames": 300,
+        "particles": 65536,
+        "onFabricBefore": 4290,
+        "onFabricAfter": 9857,
+        "neighbourCapShare": 0.1177215576171875,
+        "medianMs": 4.399072,
+        "p95Ms": 5.655488,
+        "passMediansMs": {
+          "coupling": 0.7687359999999998,
+          "fluid": 2.4946560000000004,
+          "fabric": 0.292672
+        }
+      }
+    ]
+  },
+  "g1_medium": {
+    "runs": [
+      {
+        "adapter": "nvidia blackwell",
+        "at": "2026-12-23T03:33:19.376Z",
+        "gpuLoadBefore": 2,
+        "frames": 300,
+        "particles": 32768,
+        "onFabricBefore": 3168,
+        "onFabricAfter": 7769,
+        "neighbourCapShare": 0.0545654296875,
+        "medianMs": 2.776896,
+        "p95Ms": 3.520512,
+        "passMediansMs": {
+          "coupling": 0.6169600000000001,
+          "fluid": 1.317504,
+          "fabric": 0.19081599999999999
+        }
+      }
+    ]
+  },
+  "g2": {
+    "adapter": "nvidia blackwell",
+    "emitted": 19992,
+    "insideEachSecond": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "finalShare": 0,
+    "worstShare": 0,
+    "touchedFabric": 0.9932472989195679,
+    "reachedObject": 0,
+    "fabricPulledEachSecond": [
+      0.352607389563185,
+      0.352607552024255,
+      0.3526076003362151,
+      0.3526075933796135,
+      0.3526075229663679,
+      0.3526075386928033,
+      0.35260754292864127,
+      0.35260758670664216,
+      0.35260744630469976,
+      0.3526074452141462
+    ]
+  },
+  "g3": {
+    "adapter": "nvidia blackwell",
+    "0.085": {
+      "emitted": 8000,
+      "touchedFabric": 1,
+      "reachedObject": 0.928,
+      "crossed": 0.932625,
+      "inside": 0.917125,
+      "passed": 0.932625
+    },
+    "0.01": {
+      "emitted": 8000,
+      "touchedFabric": 1,
+      "reachedObject": 0,
+      "crossed": 0,
+      "inside": 0,
+      "passed": 0
+    }
+  },
+  "g4": {
+    "adapter": "nvidia blackwell",
+    "particles": 5000,
+    "restingOnSpan": 5000,
+    "touchedFabric": 0.5776,
+    "sag": 0.08330978825688362,
+    "residual": 0.000017067542035724387
+  },
+  "g7_fishnet": {
+    "adapter": "nvidia blackwell",
+    "seconds": 60,
+    "emitted": 59997,
+    "mostAlive": 16098,
+    "guards": {
+      "particles": 0,
+      "vertices": 0
+    },
+    "notFinite": 0,
+    "outside": 186,
+    "fabricFarthest": 1.259261131286621,
+    "meanCompression": 0.004081786787832103,
+    "worstCompression": 0.00609495519114452,
+    "touchedFabric": 0.9963664849909162,
+    "fewestOnFabric": 531,
+    "mostPulled": 0.33530351716102924,
+    "worstCapShare": 0
+  },
+  "g7_latex": {
+    "adapter": "nvidia blackwell",
+    "seconds": 60,
+    "emitted": 59997,
+    "mostAlive": 15827,
+    "guards": {
+      "particles": 0,
+      "vertices": 0
+    },
+    "notFinite": 0,
+    "outside": 231,
+    "fabricFarthest": 1.259263277053833,
+    "meanCompression": 0.0056222521521004645,
+    "worstCompression": 0.009300899791050922,
+    "touchedFabric": 0.9966831674917079,
+    "fewestOnFabric": 798,
+    "mostPulled": 0.3353028378488988,
+    "worstCapShare": 0
+  }
+}
