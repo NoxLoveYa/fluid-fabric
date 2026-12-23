@@ -70,7 +70,7 @@ export function writeParams(
   floats.set([(SPEED_CLAMP * step.particleSpacing) / step.iterations, anchor / (1 + anchor), FABRIC_OFFSET, step.velocityRatio], 8);
   floats.set([alpha, 2 * alpha, 30 * alpha, dt], 12);
   floats.set([-HALF_EXTENT, -HALF_EXTENT, -HALF_EXTENT, 2 * HALF_EXTENT], 16);
-  words[20] = tools.length;
+  words.set([tools.length, step.iterations], 20);
   const guide = GUIDE_FREQUENCY ** 2 * squared;
   floats.set([(grid.uvWorldSize[1] * PRETENSION) / grid.cells[1], step.released ?? 0, guide / (1 + guide)], 24);
   tools.forEach((tool, i) => {

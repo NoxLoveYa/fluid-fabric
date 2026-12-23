@@ -11,7 +11,7 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `particlePredicted` | `vec4f` | N | in cell order: predicted position and a copy of the flags |
 | `particleVelocity` | `vec4f` | N | velocity |
 | `particleLambda` | `f32` | N | density multiplier, in cell order |
-| `particleContact` | `vec4f` | N | cell index (bits), position in the cell, signed distance |
+| `particleContact` | `vec4u` | N | fabric contact in cell order: nearest vertex or none, cell, position in the cell (bits). `particleNearest`: `u32`, N by slot, the vertex found last |
 | `particleSpring` | `vec2u` | 8 N, by slot | partner slot (bits 0-15), its generation (16-23), used (31); rest length (bits). The lower slot of a pair owns the spring |
 | `sortedPosition`, `sortedVelocity` | `vec4f` | N each | copies in cell order |
 | `sortedSlot`, `slotSorted` | `u32` | N each | slot of each sorted entry, and sorted entry of each slot |
@@ -23,8 +23,8 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `fabricAnchor` | `vec4f` | V | place on the object, anchor stiffness |
 | `fabricRest` | `f32` | 6 V | rest lengths of the six constraints |
 | `fabricState` | `u32` | V | bits 0–5 edges, bit 6 cell, bits 8–15 damage, bits 16–23 curl |
-| `fabricImpulse` | `atomic<i32>` | 4 V | fixed-point impulse and contact count |
-| `fabricCellStart`, `fabricSorted` | `u32` | 65,537 and V | vertex hash |
+| `fabricImpulse` | `atomic<i32>` | 4 V | fixed-point displacement from the fluid, and the steps for which the vertex still counts as loaded |
+| `fabricCellStart`, `fabricSorted` | `u32` | 131,072 and V | vertex hash |
 | `tearSnapshot` | `u32` | 8 V | undo ring |
 | `looseThread` | `vec4f` | 2 × 8 per thread | position and previous position |
 

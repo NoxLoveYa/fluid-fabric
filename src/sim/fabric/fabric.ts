@@ -46,6 +46,8 @@ export interface Fabric extends FabricResources {
     readonly position: GPUBuffer; readonly previous: GPUBuffer; readonly anchor: GPUBuffer; readonly rest: GPUBuffer;
     /** One counter of vertices that the guard against NaN has put back. */
     readonly bad: GPUBuffer;
+    /** What the fluid does to each vertex (src/sim/coupling/impulse.wgsl); integrate takes it. */
+    readonly impulse: GPUBuffer;
   };
   readonly picker: Picker;
   writeStep(step: Step, tools: readonly ToolUniform[]): void;
@@ -81,6 +83,7 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
     anchor: pool.buffer('fabricAnchor', anchored),
     rest: pool.buffer('fabricRest', rest),
     bad: pool.buffer('fabricBad', 4),
+    impulse: pool.buffer('fabricImpulse', vertices * 16),
   };
   const uniform = (label: string, content: number | Uint32Array<ArrayBuffer>) =>
     pool.buffer(label, content, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
@@ -106,7 +109,10 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
   const anchor = { buffer: state.anchor };
   const solver = (entry: string, bindings: Record<number, GPUBindingResource>) => factory.create(modules.solver, entry, bindings);
 
-  const integrate = await solver('integrate', { 0: p, 1: position, 2: previous, 3: anchor, 5: { buffer: state.bad } });
+  const impulse = { buffer: state.impulse };
+  const integrate = await solver('integrate', {
+    0: p, 1: position, 2: previous, 3: anchor, 5: { buffer: state.bad }, 9: impulse,
+  });
   const solve: Kernel[] = [];
   for (let family = 0; family < 6; family++) {
     for (let colour = 0; colour < 2; colour++) {
@@ -114,7 +120,9 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
       solve.push(await solver('solve', { 0: p, 1: position, 4: { buffer: state.rest }, 6: { buffer: batch } }));
     }
   }
-  const collide = await solver('collide', { 0: p, 1: position, 2: previous, 3: anchor, 7: sdfView, 8: sampler });
+  const collide = await solver('collide', {
+    0: p, 1: position, 2: previous, 3: anchor, 7: sdfView, 8: sampler, 9: impulse,
+  });
   const rescale = await solver('rescale', { 0: p, 1: position, 2: previous });
   const adopt = await solver('adopt', { 0: p, 1: position, 2: previous, 3: anchor });
   const restore = await solver('restore', { 0: p, 1: position, 2: previous, 3: anchor });

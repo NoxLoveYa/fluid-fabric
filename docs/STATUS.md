@@ -19,6 +19,7 @@ Updated 2026-12-23. Work is in progress.
 - F5: tools, settings panel, input, shortcuts and screen states.
 - F6: presets, randomise, share link, saves, uploads, PNG and WebM export, automatic quality. Open until S2, S3 and F3 are merged: the presets and thumbnails against the real drape and fluid, and automatic quality under real load. An upload slot keeps only its latest file, so an older save can show a newer one.
 - F8: a toon style next to the realistic one, the backgrounds `halftone` and `speedLines`, and three presets. On High it takes 0.27 to 0.44 ms less than realistic. Randomise never changes the style. Fluid was tuned with hand-made scenes, and tears with the stand-in only.
+- S4: the fluid meets the fabric. It lands on threads, passes wide openings, sticks, moves with a pull and weighs the fabric down. The coupling takes 0.18 to 0.19 ms per tick on High with every particle alive (limit 0.3), 0.14 to 0.17 ms on Medium. Known: whole particles seep through fine weaves until S5; only the fishnet has openings that a particle passes when slightly stretched; in the whole app, ink that hangs under a strand stays there when the front of the strand is pulled, and a yank flings lifted ink off.
 
 ## Running
 
@@ -26,9 +27,8 @@ Updated 2026-12-23. Work is in progress.
 |---|---|---|
 | S3c: glue strings | `C:\bs\bs-projects\wt\ff-ui` | `s3c-strings` |
 | F3b: fluid surface on real particles | `C:\bs\bs-projects\wt\ff-render` | `f3b-surface` |
-| S4 | `C:\bs\bs-projects\wt\ff-sim` | `s4-coupling` |
 
-For S5: splatter specks carry a mass of 0.2 and should turn wholly into stain.
+For S5: splatter specks carry a mass of 0.2 and should turn wholly into stain. They arise only on hits of the object, and the fabric gives them no friction. The added weight of wet fabric is not built; `fabricPrevious.w` is free for it, and `fabricImpulse` carries the push of the particles. Seeping is marked `shortcut:` in `contact.wgsl`.
 
 For S8: the fluid keeps its own copy of the object distance field (16.8 MB on High); `src/sim/fabric/fabric.ts` could hand out its texture.
 
@@ -36,19 +36,21 @@ For the final audit: a setting that changes while a new simulation is being buil
 
 For S5: `moistureMap` is `rg16float`, which a compute shader cannot write without an optional feature. Use a render pass or another format.
 
-For S4 and S6: from 0.4 to 2.5 s after any release, `integrate` in `solver.wgsl` moves the whole fabric home and takes its mass away. In that time fluid cannot weigh it down (S4), and torn flaps would be pulled back into place (S6). Limit it to dry, undamaged fabric that is really hooked. A negative `anchor.w` marks a vertex that is passing through the object: read the strength with `abs()`.
+For S6: from 0.4 to 2.5 s after any release, `integrate` in `solver.wgsl` moves all fabric home and takes its mass away, except where fluid touched it in the last 0.25 s within 0.25 units of home. Torn flaps would be pulled back into place; limit it to undamaged fabric. The fluid also passes torn cells only once `clearance` in `src/sim/coupling/contact.wgsl` reads the torn bit. A negative `anchor.w` marks a vertex that is passing through the object: read the strength with `abs()`.
 
 For S6: in a pull the highest edge stretch lies 0.12 to 0.24 from the grabbed point, not at the tip. It is 1.87, 2.17, 2.77 and 4.52 at pulls of 0.1, 0.2, 0.4 and 0.8.
 
 For S7: copy the rules for joining springs (0.9 and 0.5 units/s) and the phase, age and nozzle motion of the emission.
 
-For S7: the CPU version needs the cone guide, the way home, the pass-through mark and the two collision pushes.
+For S7: the CPU version needs the cone guide, the way home, the pass-through mark and the two collision pushes, and for the fluid: side memory, openings, grip on a moving surface and the push on the fabric.
+
+For F7: the blue focus frame around the scene returns after a shortcut key, and then stays while the mouse is used (`s4/app-pull.png`).
+
+For S8: runs on a net break into many small drops where a bare surface shows smooth fingers. Ink on the front of a strand leaves a pulled net too easily. A fast drag flings off about a quarter of the ink.
 
 For F7: with depth of field, a blurred near part ends in a hard edge against a sharp part behind it (`f4/post-dof.png`, left). Faint dots show on the object near drips at 2x zoom. An export draws one extra frame, so set `post.grain` to 0 when comparing pictures. The CSS cursor ring stays for tilt and orbit, which have no hit.
 
 Also for F7: look at the toon presets again with real fluid, tears and stains. One F4 test on WebGL2 fails now and then (2 of 15 runs), because two runs of the same scene differ by a few pixels.
-
-The prototype keeps the old `threadHalfWidth`. S4 must use the one in `src/contracts/weave.ts`.
 
 ## Known weaknesses of the prototype, for S3, S4 and F3
 

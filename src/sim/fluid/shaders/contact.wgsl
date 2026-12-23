@@ -35,7 +35,7 @@ fn applyContact(@builtin(global_invocation_id) id: vec3u) {
   let f = field(x);
   let radius = params.size.z;
   if (f.w < radius + 0.25 * params.size.x) {
-    flags |= ON_OBJECT | REACHED_OBJECT;
+    flags |= ON_OBJECT;
     x += normalOf(f) * max(radius - f.w, 0.0);
   }
   predicted[i] = Particle(x, flags);
@@ -58,6 +58,8 @@ fn computeVelocity(@builtin(global_invocation_id) id: vec3u) {
     if ((particle.flags & ON_OBJECT) != 0u) { v -= (v - n * dot(v, n)) * fluid.flow.w; }
     v -= n * fluid.flow.z * dt;
   }
+  // Judged where the particle ended up: the fabric may have pushed it away from the object again.
+  if ((particle.flags & ON_OBJECT) != 0u && f.w < params.size.z + 0.25 * params.size.x) { flags |= REACHED_OBJECT; }
   // A fast hit throws a few specks back off the surface.
   let slot = sortedSlot[i];
   let into = -dot(particleVelocity[slot].xyz, n);

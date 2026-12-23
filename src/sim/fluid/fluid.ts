@@ -72,8 +72,12 @@ export interface Fluid extends FluidResources {
   /** One iteration of the density and spring corrections; `contact` applies them. */
   correct(pass: GPUComputePassEncoder): void;
   contact(pass: GPUComputePassEncoder): void;
-  /** Velocity with friction and adhesion, viscosity and cohesion. */
-  finish(pass: GPUComputePassEncoder): void;
+  /** Velocity from the movement, with friction and adhesion on the object. The fabric has its turn after it. */
+  velocity(pass: GPUComputePassEncoder): void;
+  /** Viscosity and cohesion, and back to the slots. */
+  finalize(pass: GPUComputePassEncoder): void;
+  /** Particle slots in use in the substep that was begun last. */
+  readonly slots: number;
   /**
    * What the renderer draws, after the last substep of a frame. Returns how to read the counters after the submit, or
    * null when there is nothing to read.
@@ -217,6 +221,9 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
     get bad() {
       return bad;
     },
+    get slots() {
+      return current.slots;
+    },
 
     plan({ substeps, dt, gravity, settings, pour, blow, wipe }) {
       planned.length = 0;
@@ -280,8 +287,12 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
       overSlots(pass, applyContact);
     },
 
-    finish(pass) {
-      overSlots(pass, computeVelocity, finalize);
+    velocity(pass) {
+      overSlots(pass, computeVelocity);
+    },
+
+    finalize(pass) {
+      overSlots(pass, finalize);
     },
 
     writeOutputs(encoder, pass) {

@@ -13,7 +13,7 @@ struct Params {
   motion: vec4f,      // longest move per inner step, anchor share, distance from the object, velocity ratio
   compliance: vec4f,  // structural, diagonal, bending, inner step in seconds
   sdf: vec4f,         // corner and size of the object distance field
-  counts: vec4u,      // tools in use
+  counts: vec4u,      // tools in use, inner steps of one substep
   cloth: vec4f,       // length of one cell along, seconds since a tool held the fabric, share of the guide of a pull
   tools: array<Tool, 4>,
 }
@@ -21,6 +21,9 @@ struct Params {
 const GRAB = 1u;
 const POKE = 2u;
 const BLOW = 3u;
+
+/** Fixed point of the impulses that src/sim/coupling/ sums. */
+const FIXED_SCALE = 16777216.0;
 
 @group(0) @binding(0) var<uniform> params: Params;
 

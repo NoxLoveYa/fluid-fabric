@@ -64,6 +64,19 @@ function draw(position: Vec3, at: Vec3, fov: number, width: number, height: numb
   stage.render();
 }
 
+/**
+ * Moves the fabric far out of the scene and pins it there: these checks are about the fluid on the object alone, and it
+ * meets the fabric otherwise.
+ */
+async function leaveOutFabric(): Promise<void> {
+  const inner = sim() as unknown as { fabric: { state: Record<'position' | 'previous' | 'anchor', GPUBuffer> } };
+  const { state } = inner.fabric;
+  // A spread of pinned vertices far above: all in one place would fill one cell of the vertex hash.
+  const far = new Float32Array(state.position.size / 4);
+  for (let v = 0; 4 * v < far.length; v++) far.set([(v % 64) * 0.02, 100, Math.floor(v / 64) * 0.02, 0], 4 * v);
+  for (const name of ['position', 'previous', 'anchor'] as const) device.queue.writeBuffer(state[name], 0, far);
+}
+
 async function load(object: Exclude<ObjectSource['kind'], 'upload'> | { name: string; bytes: number[] }, tier: TierId = 'high'): Promise<void> {
   loaded = tier;
   mesh = await buildObject(typeof object === 'string'
@@ -75,6 +88,7 @@ async function load(object: Exclude<ObjectSource['kind'], 'upload'> | { name: st
   } else {
     await simulation.loadObject(mesh);
   }
+  await leaveOutFabric();
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(mesh.positions.slice(), 3));
   geometry.setIndex(new BufferAttribute(mesh.indices.slice(), 1));

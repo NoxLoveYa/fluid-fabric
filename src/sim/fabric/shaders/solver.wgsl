@@ -13,6 +13,9 @@ struct Batch {
 @group(0) @binding(6) var<uniform> batch: Batch;
 @group(0) @binding(7) var sdfTexture: texture_3d<f32>;
 @group(0) @binding(8) var sdfSampler: sampler;
+// What the fluid does to each vertex: a displacement over one substep in fixed point, and the steps for which the vertex
+// still counts as loaded. Filled by src/sim/coupling/.
+@group(0) @binding(9) var<storage, read_write> impulse: array<atomic<i32>>;
 
 /** Above 1 the flanks of a pulled tent curve inward, as stretched fabric does. */
 const CONE_POWER = 1.6;
@@ -28,6 +31,10 @@ const LOST = 0.004;
 const BACK = 0.001;
 /** Share of the way home that a vertex covers in one second once the fabric is taken home after a release. */
 const HOMING = 6.0;
+/** How long after the last touch of the fluid a vertex counts as loaded, in seconds. */
+const LOADED = 0.25;
+/** A loaded vertex this far from its place is not merely sagging under the fluid. */
+const SAG = 0.25;
 // The cone that a pull is guided into: how far vertex v follows the pinched one, and how firmly. 1 at the pinched
 // vertex and 0 at the reach, with a rounded tip. Threads alone would give a needle, as any membrane under a point load.
 fn cone(tool: Tool, v: u32, home: vec3f, pinched: vec3f) -> vec2f {
@@ -55,6 +62,15 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
   let home = anchor[v];
   let old = previous[v];
   var shift = (x - old.xyz) * params.push.w + params.push.xyz;
+  // The sum is a displacement over one substep; the first inner step takes it, spread as a velocity.
+  let pushed = vec3i(
+    atomicExchange(&impulse[4u * v], 0), atomicExchange(&impulse[4u * v + 1u], 0),
+    atomicExchange(&impulse[4u * v + 2u], 0),
+  );
+  shift += vec3f(pushed) / (FIXED_SCALE * f32(params.counts.y));
+  var loaded = max(atomicLoad(&impulse[4u * v + 3u]) - 1, 0);
+  if (any(pushed != vec3i(0))) { loaded = i32(LOADED / params.compliance.w); }
+  atomicStore(&impulse[4u * v + 3u], loaded);
   var next = x;
   var mass = select(0.0, 1.0, home.w != 0.0);
   if (mass > 0.0) {
@@ -96,10 +112,11 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
     }
     // A while after a release the whole fabric is taken home, where the threads cannot push it: they have other shapes
     // in which they would hold a part of it for good. Not in a tilted scene, where the fabric sags away from its place
-    // and would be lifted only to sag again.
+    // and would be lifted only to sag again. Fabric that carries fluid sags for the same reason, and is left to find its
+    // own shape unless it is too far out for that.
     let released = params.cloth.y;
     let upright = length(params.push.xz) <= 0.01 * abs(params.push.y);
-    if (upright && released > FREE_FROM && released < FREE_UNTIL) {
+    if (upright && released > FREE_FROM && released < FREE_UNTIL && (loaded == 0 || distance(x, home.xyz) > SAG)) {
       next = x + (home.xyz - x) * (HOMING * smoothstep(FREE_FROM, FREE_FROM + 0.5, released) * params.compliance.w);
       mass = 0.0;
     }
@@ -166,13 +183,15 @@ fn collide(@builtin(global_invocation_id) id: vec3u) {
   let field = textureSampleLevel(sdfTexture, sdfSampler, (x.xyz - params.sdf.xyz) / params.sdf.w, 0.0);
   let n = field.xyz / max(length(field.xyz), 1e-6);
   // Lost until home, or through to where the way home no longer leads into the object.
-  var lost = home.w < 0.0 && released > 0.0 && released < FREE_UNTIL && distance(x.xyz, home.xyz) > BACK
+  // A loaded vertex that merely sags is kept out of the object like any other.
+  let sags = atomicLoad(&impulse[4u * v + 3u]) > 0 && distance(x.xyz, home.xyz) <= SAG;
+  var lost = !sags && home.w < 0.0 && released > 0.0 && released < FREE_UNTIL && distance(x.xyz, home.xyz) > BACK
     && (field.w < 0.0 || dot(home.xyz - x.xyz, n) < 0.0);
   if (!lost && field.w < params.motion.z) {
     let out = x.xyz + n * (params.motion.z - field.w);
     // Judged from outside the object: the threads press a vertex into it on every step.
     let way = home.xyz - out;
-    lost = released > FREE_FROM && released < FREE_UNTIL && length(way) > LOST && dot(way, n) < -0.5 * length(way);
+    lost = !sags && released > FREE_FROM && released < FREE_UNTIL && length(way) > LOST && dot(way, n) < -0.5 * length(way);
     if (!lost) {
       // Near the middle of a thin wall the interpolated field reads too far out, so one push can fall short.
       var end = out;
