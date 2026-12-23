@@ -20,6 +20,8 @@ interface Entry {
   readonly tool: SimTool;
   readonly pressure: number;
 }
+/** The pointer of the pour that the app does by itself. See openingPour.ts. */
+export const OPENING_POINTER = 9001;
 const idOf = (pointer: ScreenPointer) => pointer.pointerId ?? 1;
 
 /** Collects pointer events between frames. A held pointer gives exactly one 'move' in every frame after its 'down'. */
@@ -32,9 +34,9 @@ export class PointerQueue {
     for (const { pointer, tool } of [...this.held.values()]) this.push({ ...pointer, phase: 'cancel' }, tool);
   }
 
-  /** The tool of a pointer that is down, or null. */
+  /** The tool of a pointer that the visitor holds down, or null. */
   heldTool(): SimTool | null {
-    return this.held.values().next().value?.tool ?? null;
+    return [...this.held].find(([id]) => id !== OPENING_POINTER)?.[1].tool ?? null;
   }
 
   /** 'tilt' and 'orbit' never reach the simulation. A held pointer keeps the tool that it went down with. */

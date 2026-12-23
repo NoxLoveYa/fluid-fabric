@@ -141,20 +141,23 @@ export class QualityController {
   }
 }
 
-/** Measures Medium for two seconds and says which tier fits this machine. */
+/** A new visitor waits for this, so it is short. */
+const PROBE_SECONDS = 1.2;
+
+/** Measures Medium for a moment and says which tier fits this machine. */
 export class TierProbe {
   private frames = 0;
   private seconds = 0;
   private readonly loads = { gpu: [] as number[], intervals: [] as number[] };
 
-  /** Null until the two seconds are over. */
+  /** Null until the time is over. */
   frame(seconds: number, gpuMs: number | null): FittingTier | null {
     // The first frames still build shaders.
     if (seconds <= 0 || seconds > LONGEST_FRAME || this.frames++ < 20) return null;
     this.seconds += seconds;
     this.loads.intervals.push((seconds * 1000) / FRAME_MS);
     if (gpuMs !== null) this.loads.gpu.push(gpuMs / FRAME_MS);
-    if (this.seconds < 2) return null;
+    if (this.seconds < PROBE_SECONDS) return null;
     const { gpu, intervals } = this.loads;
     const loads = (gpu.length > intervals.length / 4 ? gpu : intervals).sort((a, b) => a - b);
     const load = loads[loads.length >> 1]!;

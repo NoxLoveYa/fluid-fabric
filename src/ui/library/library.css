@@ -137,9 +137,10 @@
   border-radius: var(--radius-inner);
   text-align: left;
 }
-.look canvas {
+.look-picture {
   display: block;
   width: 100%;
+  height: auto;
   border-radius: var(--radius-inner);
   aspect-ratio: 4 / 3;
   background: var(--raised);
@@ -155,7 +156,7 @@
   white-space: nowrap;
   transition: color var(--quick);
 }
-.look[aria-pressed='true'] canvas {
+.look[aria-pressed='true'] .look-picture {
   box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--strong);
 }
 .look[aria-pressed='true'] .label {
@@ -182,10 +183,10 @@
   .look:hover .label {
     color: var(--text);
   }
-  .look:hover canvas {
+  .look:hover .look-picture {
     box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--track);
   }
-  .look[aria-pressed='true']:hover canvas {
+  .look[aria-pressed='true']:hover .look-picture {
     box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--strong);
   }
   .look-tile:not(:hover, :focus-within) .look-delete {

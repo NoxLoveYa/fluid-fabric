@@ -89,43 +89,49 @@ const BRIGHT_WALLS = [28, 58, 88, 165, 205, 245, 300, 355] as const;
 const DARK_WALLS = [25, 165, 215, 260, 300, 345] as const;
 const THREAD: Tone = { light: [0.13, 0.2], chroma: [0.01, 0.04] };
 /** Knit and rubber hide the object, so dark threads would leave nothing but a dark shape. They get a deep colour. */
-const CLOSED: Tone = { light: [0.36, 0.46], chroma: [0.11, 0.16] };
+const CLOSED: Tone = { light: [0.43, 0.5], chroma: [0.14, 0.19] };
+/** Warm walls that are not light turn to tan and mustard, so they are lifted by this. */
+const lift = (hue: number) => (hue > 75 && hue < 110 ? 0.1 : hue > 15 && hue <= 75 ? 0.07 : 0);
+/** These two light the wall so little that a dark one would be black. */
+const DIM: readonly Settings['light.environment'][] = ['night', 'neon'];
 const IDEAS: readonly Idea[] = [
   // Pale paper, a pale object, dark threads, and one strong colour that is poured.
   {
     walls: BRIGHT_WALLS, object: [0, 40, -40], fall: [0.1, 0.2],
-    back: { light: [0.86, 0.92], chroma: [0.03, 0.06] }, body: { light: [0.88, 0.95], chroma: [0.01, 0.04] }, fabric: THREAD,
+    back: { light: [0.89, 0.94], chroma: [0.04, 0.07] }, body: { light: [0.88, 0.95], chroma: [0.01, 0.04] }, fabric: THREAD,
     environments: ['studio', 'softbox', 'gallery'], key: [1.8, 2.8],
   },
   // A wall in full colour behind an off-white object.
   {
     walls: BRIGHT_WALLS, object: [60, 180], fall: [0.1, 0.18],
-    back: { light: [0.68, 0.78], chroma: [0.09, 0.13] }, body: { light: [0.88, 0.94], chroma: [0.02, 0.05] }, fabric: THREAD,
-    environments: ['studio', 'softbox', 'sunset'], key: [1.8, 2.6],
+    back: { light: [0.71, 0.79], chroma: [0.1, 0.14] }, body: { light: [0.88, 0.94], chroma: [0.02, 0.05] }, fabric: THREAD,
+    environments: ['studio', 'softbox', 'gallery'], key: [1.8, 2.6],
   },
   // Tone on tone: wall and object share a hue, and the fluid breaks it.
   {
     walls: BRIGHT_WALLS, object: [0, 12, -12], fall: [0.08, 0.14],
-    back: { light: [0.66, 0.74], chroma: [0.08, 0.12] }, body: { light: [0.72, 0.82], chroma: [0.1, 0.15] }, fabric: THREAD,
+    back: { light: [0.7, 0.77], chroma: [0.1, 0.14] }, body: { light: [0.85, 0.91], chroma: [0.08, 0.12] }, fabric: THREAD,
     environments: ['softbox', 'studio', 'gallery'], key: [1.6, 2.6],
   },
   // A dark room with light threads over a deep colour.
   {
     walls: DARK_WALLS, object: [0, 0, -50], fall: [0.05, 0.1],
-    back: { light: [0.33, 0.41], chroma: [0.04, 0.08] }, body: { light: [0.38, 0.5], chroma: [0.08, 0.15] },
+    back: { light: [0.33, 0.41], chroma: [0.04, 0.08] }, body: { light: [0.44, 0.56], chroma: [0.1, 0.17] },
     fabric: { light: [0.88, 0.95], chroma: [0.02, 0.06] },
     environments: ['studio', 'night', 'neon'], key: [2.2, 3.4],
   },
   // A dark room and threads in a bright colour over a nearly black object.
   {
     walls: DARK_WALLS, object: [0, 30], fall: [0.04, 0.08],
-    back: { light: [0.29, 0.36], chroma: [0.03, 0.06] }, body: { light: [0.24, 0.34], chroma: [0.01, 0.05] },
+    back: { light: [0.29, 0.36], chroma: [0.03, 0.06] }, body: { light: [0.28, 0.38], chroma: [0.03, 0.08] },
     fabric: { light: [0.74, 0.84], chroma: [0.15, 0.21] },
     environments: ['night', 'studio', 'softbox'], key: [2.4, 3.6],
   },
 ];
 
-/** [roughness, metalness, clear coat]: glazed, polished metal, brushed metal, chalk, satin. */
+const VEILED: Tone = { light: [0.78, 0.86], chroma: [0.11, 0.15] };
+const METAL: Tone = { light: [0.8, 0.9], chroma: [0.02, 0.09] };
+/** Metal shows only through an open net of dark threads. [roughness, metalness, clear coat]: glazed, polished metal, brushed metal, chalk, satin. */
 const FINISHES: readonly (readonly [Range, number, Range])[] = [
   [[0.18, 0.32], 0, [0.6, 1]], [[0.08, 0.2], 1, [0, 0.3]], [[0.3, 0.42], 1, [0, 0]], [[0.75, 0.95], 0, [0, 0]], [[0.4, 0.55], 0, [0.1, 0.35]],
 ];
@@ -147,10 +153,10 @@ const ACCENT_DISTANCE = 80;
 const distance = (a: number, b: number) => 180 - Math.abs((Math.abs(a - b) % 360) - 180);
 /** Peach, tan and brown look like skin under a sheer fabric, so an object turns to pink or yellow there. */
 const offSkin = (hue: number) => (hue % 360 < 5 || hue % 360 > 90 ? hue : hue % 360 < 50 ? 350 : 98);
-/** Glue is milky and water nearly clear, whatever their hue is. */
+/** Glue is milky and water nearly clear, whatever their hue is. Warm water looks dirty, so it stays between aqua and blue. */
 const FLUID_COLOURS: Readonly<Record<FluidId, (pigment: Pigment) => HexColor>> = {
   ink: ({ hue, light, chroma }) => oklch(light, chroma, hue),
-  water: ({ hue }) => oklch(0.92, 0.045, hue),
+  water: ({ hue }) => oklch(0.94, 0.035, hue > 180 && hue < 270 ? hue : 220),
   glue: ({ hue, chroma }) => oklch(0.88, chroma * 0.45, hue),
   jelly: ({ hue, light, chroma }) => oklch(light + 0.08, chroma, hue),
 };
@@ -174,12 +180,20 @@ export function createRandomiser(random: Random): () => SettingsPatch {
     kind = other(KINDS, kind);
     type = other(FABRIC_TYPES, type);
 
-    // Yellow is light by nature, and turns brown when it is not.
-    const backLight = between(idea.back.light) + (hue > 75 && hue < 110 ? 0.07 : 0);
-    const backChroma = between(idea.back.chroma);
+    // The light of the evening is left to the user: on most of these walls it turns to mud.
+    const environment = pick(idea.environments);
+    const dim = DIM.includes(environment);
+    const backLight = Math.min(0.95, between(idea.back.light) + lift(hue) + (dim ? 0.16 : 0));
+    const backChroma = between(idea.back.chroma) * (dim ? 1.8 : 1);
     const colorA = oklch(backLight, backChroma, hue);
     const colorB = oklch(backLight - between(idea.fall), backChroma * 1.15, hue + between([-18, 18]));
-    const body = tone(idea.body, offSkin(hue + pick(idea.object)));
+    const showsMetal = type === 'fishnet' && idea.fabric === THREAD;
+    const [roughness, metalness, clearcoat] = pick(FINISHES.filter(([, metal]) => !metal || showsMetal));
+    // A metal has no colour of its own but what it mirrors, so it has to be light.
+    const wish = offSkin(hue + pick(idea.object));
+    // Under dark nylon and wet wool yellow turns to olive and a pale object to grey, so there it gets a real colour.
+    const veiled = (type === 'nylon' || type === 'knit') && idea.fabric === THREAD;
+    const body = metalness ? tone(METAL, wish) : veiled ? tone(VEILED, wish % 360 > 50 && wish % 360 < 150 ? 185 : wish) : tone(idea.body, wish);
     const isClosed = idea.fabric === THREAD && (type === 'knit' || type === 'latex');
     // Deep yellow is brown, so a yellow wall gets bottle green.
     const deepHue = hue > 50 && hue < 110 ? 160 : hue;
@@ -188,7 +202,6 @@ export function createRandomiser(random: Random): () => SettingsPatch {
     const wall = hue;
     const pigment = pick(PIGMENTS.filter((one) => distance(one.hue, wall) >= ACCENT_DISTANCE));
     const fluidHue = pigment.hue;
-    const [roughness, metalness, clearcoat] = pick(FINISHES);
     // At most one decal. Two patterns and a weave are too many.
     const decal = random() < 0.3 ? pick(['object', 'object', 'fabric'] as const) : null;
     const look = FABRIC_TYPE_PATCH[type];
@@ -214,8 +227,8 @@ export function createRandomiser(random: Random): () => SettingsPatch {
       'object.roughness': round(between(roughness)), 'object.metalness': metalness, 'object.clearcoat': round(between(clearcoat)),
       ...decalPatch('object', decal === 'object' ? pick(PATTERNS) : 'none', oklch(0.68, 0.18, fluidHue - 25)),
       ...decalPatch('fabric', decal === 'fabric' ? pick(PATTERNS) : 'none', oklch(luminance(fabric) > 0.3 ? 0.55 : 0.8, 0.17, fluidHue)),
-      'light.environment': pick(idea.environments),
-      'light.intensity': step(between([0.85, 1.3]), 0.05), 'light.rotation': Math.round(random() * 360), 'light.key': round(between(idea.key), 1),
+      'light.environment': environment,
+      'light.intensity': step(between(dim ? [1.5, 1.9] : [0.95, 1.3]), 0.05), 'light.rotation': Math.round(random() * 360), 'light.key': round(between(idea.key), 1),
       'background.mode': pick(['gradient', 'gradient', 'gradient', 'solid', 'grid'] as const), 'background.colorA': colorA, 'background.colorB': colorB,
       'post.exposure': step(between([-0.1, 0.2]), 0.05), 'post.toneMapping': 'neutral',
       'post.bloom': round(between([0.05, 0.35])), 'post.depthOfField': random() < 0.2 ? round(between([0.15, 0.35])) : 0,

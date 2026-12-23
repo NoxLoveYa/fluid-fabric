@@ -38,6 +38,7 @@ Updated 2026-12-23. Work is in progress.
 - S7g: the CPU tick went from 8.3 to 7.6 ms (10th percentile, machine at 96% load), so the limit of 6 is still missed under load; an earlier state of this part took 5.0 (median 5.7) at 57%.
 - S7f: the rules of S8a on the CPU: a rip leaves a clear hole that faces the camera, and ink holds on a flung net. Known: the size of a hole varies with the exact place of the grab; at some places a flick takes a quarter of the ink off; holes in net, knit and lace are wider than on the GPU, where the same pull hardly tears knit.
 - S7h: the CPU worker lowers its own number of particles when it falls behind, its net holds ink and water about as long as on the GPU (10 s after the start of a pour 49% of the ink is under the net, GPU 47%), and a wipe leaves no gaps and clears the film on the object on both backends. Known: a quick flick thins a trace but does not remove it; the budget is tested with a simulated clock only; the time of the wipe pass on the GPU is not measured.
+- F7a: water that shows, reworked presets, rules for random looks, real pictures in the library (`node scripts/look-pictures.mjs [id]` after changing a preset or how a layer is drawn), and an opening: the view glides in, and on a first visit the app pours once by itself (`src/app/openingPour.ts`). Known: drawing on Medium 2.82 ms on a busy machine (best frame 0.98, limit 1.5); the production build opens in 5.4 to 7.7 s with other programs on the CPU (limit 5), of which about 3 s are pipelines of the simulation that are built one after another (22 times `await kernel(...)`); water is still faint on open nets; 5 of 24 random looks are weak (seeds 1, 2, 3, 7, 11).
 
 ## Running
 
@@ -45,7 +46,8 @@ Updated 2026-12-23. Work is in progress.
 |---|---|---|
 | S8c: jelly that holds together and wobbles, on both backends. Contains S8b (not merged: its stronger pull packs jelly too densely on the CPU, 1.92 against 1.7) | `C:\bs\bs-projects\wt\ff-ui` | `s8c-jelly` |
 | S8d: shared distance field, soak, `changeTier`, full particle count, Low. Contains S8b | `C:\bs\bs-projects\wt\ff-sim` | `s8d-soak` |
-| F7a: water, presets, thumbnails, drawing time on Medium | `C:\bs\bs-projects\wt\ff-render` | `f7a-finish` |
+| F7c: drawing time on Medium, jelly patches, smudges near drips, water on open nets | `C:\bs\bs-projects\wt\ff-render` | `f7c-finish` |
+| S8e: straight edges of stains | `C:\bs\bs-projects\wt\ff-p1` | `s8e-stains` |
 
 After these: F7b (both backends checked together), then one audit and one round of fixes. The full end-to-end set last passed on `main` before S6b and S7a were merged (222 passed, 2 skipped); F7b runs it again.
 

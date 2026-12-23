@@ -88,7 +88,7 @@ it('goes back to the best level when the display itself is slow', () => {
   expect(run(scene, 300, null, () => 1 / 30)).toEqual([]);
 });
 
-it('picks a tier once, after two seconds', () => {
+it('picks a tier once, after a short measurement', () => {
   const pick = (gpu: number | null, interval = FRAME) => {
     const probe = new TierProbe();
     let seconds = 0;
@@ -104,5 +104,5 @@ it('picks a tier once, after two seconds', () => {
   expect(pick(null)).toMatchObject({ tier: 'medium' });
   expect(pick(null, 1 / 240)).toMatchObject({ tier: 'high' });
   expect(pick(null, 1 / 20)).toMatchObject({ tier: 'low' });
-  expect(pick(9).seconds).toBeCloseTo(2.35, 1);
+  expect(pick(9).seconds).toBeCloseTo(1.55, 1);
 });

@@ -10,6 +10,9 @@ import { icon } from '../icons';
 import { notify } from '../screens';
 import { paintLook } from './thumbnail/paint';
 
+/** What the presets look like in the app. scripts/look-pictures.mjs takes them. */
+const PICTURES = import.meta.glob<string>('./pictures/*.webp', { eager: true, query: '?url', import: 'default' });
+
 interface Parts {
   readonly store: SettingsStore;
   readonly saves: SavedLooks;
@@ -31,7 +34,7 @@ export function createLooks({ store, saves, hasFile, onToggle }: Parts) {
   /** Pictures that still have to be painted. One for each frame, so that the scene goes on moving. */
   const waiting: (() => void)[] = [];
   let painting = false;
-  const presets = PRESETS.map(({ id, name, patch }) => createTile(id, name, patch));
+  const presets = PRESETS.map(({ id, name, patch }) => createTile(id, name, patch, PICTURES[`./pictures/${id}.webp`]));
   let own: Tile[] = [];
 
   const ownTitle = el('h3', {}, 'Yours');
@@ -57,10 +60,16 @@ export function createLooks({ store, saves, hasFile, onToggle }: Parts) {
     requestAnimationFrame(paintNext);
   }
 
-  function createTile(id: string, title: string, patch: SettingsPatch, ...more: Node[]): Tile {
-    const canvas = el('canvas', { 'aria-hidden': 'true', width: 4, height: 3 });
+  /** A preset comes with a picture. The user's own looks are painted, so that a save stays small. */
+  function pictureOf(patch: SettingsPatch, file?: string): HTMLElement {
+    if (file) return el('img', { class: 'look-picture', src: file, alt: '', width: 320, height: 240, loading: 'lazy', decoding: 'async', draggable: 'false' });
+    const canvas = el('canvas', { class: 'look-picture', 'aria-hidden': 'true', width: 4, height: 3 });
     waiting.push(() => paintLook(canvas, { ...defaultSettings(), ...patch }));
-    const button = el('button', { type: 'button', class: 'look', 'data-look': id, 'aria-label': title }, canvas, el('span', { class: 'label' }, title));
+    return canvas;
+  }
+
+  function createTile(id: string, title: string, patch: SettingsPatch, file?: string, ...more: Node[]): Tile {
+    const button = el('button', { type: 'button', class: 'look', 'data-look': id, 'aria-label': title }, pictureOf(patch, file), el('span', { class: 'label' }, title));
     button.addEventListener('click', () => {
       const { patch: usable, missing } = withoutFiles(patch, hasFile);
       store.patch(lookPatch(usable));
@@ -82,7 +91,7 @@ export function createLooks({ store, saves, hasFile, onToggle }: Parts) {
     own = list.map((save) => {
       const remove = el('button', { type: 'button', class: 'look-delete', 'aria-label': `Delete ${save.name}` }, icon('close'));
       remove.addEventListener('click', () => deleteSave(save));
-      return createTile(save.id, save.name, save.patch, remove);
+      return createTile(save.id, save.name, save.patch, undefined, remove);
     });
     ownGrid.replaceChildren(...own.map((tile) => tile.element));
     ownTitle.hidden = ownGrid.hidden = own.length === 0;

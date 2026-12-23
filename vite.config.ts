@@ -11,5 +11,6 @@ export default defineConfig({
   root,
   build: { rollupOptions: { input: pages }, target: 'esnext' },
   // The *.spec.ts files belong to Playwright.
-  test: { include: ['tests/unit/**/*.test.ts'] },
+  // Simulated scenes take several times longer on a busy machine.
+  test: { include: ['tests/unit/**/*.test.ts'], testTimeout: 30_000 },
 });

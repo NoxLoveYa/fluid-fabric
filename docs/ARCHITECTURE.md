@@ -136,7 +136,7 @@ The numbers are in `TIER_SPECS` in [CONTRACTS.md](CONTRACTS.md#quality-tiers).
 
 ### Automatic scaling
 
-With `quality.tier` on `auto`, the app starts on Medium and measures the first two seconds. It then picks the tier once, because a tier change clears the scene. After that, `src/app/qualityController.ts` compares the smoothed GPU time with the frame time and moves one step at a time along this list: pixel ratio, `fluidScale`, `fabricIterations`, `maxLiveParticles`. It steps down after 0.5 s over budget and up after 5 s below 70% of it. Without timestamps it uses frame intervals.
+With `quality.tier` on `auto`, the app starts on Medium and measures for 1.2 seconds. It then picks the tier once, because a tier change clears the scene. After that, `src/app/qualityController.ts` compares the smoothed GPU time with the frame time and moves one step at a time along this list: pixel ratio, `fluidScale`, `fabricIterations`, `maxLiveParticles`. It steps down after 0.5 s over budget and up after 5 s below 70% of it. Without timestamps it uses frame intervals.
 
 ### What the WebGL2 fallback drops
 
