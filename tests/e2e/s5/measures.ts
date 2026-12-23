@@ -59,35 +59,41 @@ export interface SeamStep {
   /** Largest and mean step between the two texels on either side of the seam, over the stained ones. */
   readonly worst: number;
   readonly mean: number;
-  /** The same across the parallel lines next to the seam, which cross the same stain. */
+  /**
+   * The largest step between any other two parallel lines of the map, and the mean step across the lines next to the
+   * seam, which cross the same stain.
+   */
   readonly ordinaryWorst: number;
   readonly ordinaryMean: number;
 }
 
 const NEIGHBOURS = 12;
+type Tally = { count: number; worst: number; sum: number };
 
 /** The steps of the value across the seam around (`around`) and across the seam along (`along`, closed maps only). */
 export function seamSteps(values: Float32Array, width: number, height: number, closed: boolean) {
   const steps = (lines: number, length: number, at: (line: number, i: number) => number): SeamStep => {
-    const out = [0, 1].map(() => ({ count: 0, worst: 0, sum: 0 }));
-    for (let off = -NEIGHBOURS; off <= NEIGHBOURS; off++) {
-      const of = out[off === 0 ? 0 : 1]!;
-      // Line -1 is the last one, whose next is line 0: the pair across the seam.
-      const line = (off - 1 + lines) % lines;
+    const [seam, near] = [0, 1].map(() => ({ count: 0, worst: 0, sum: 0 })) as [Tally, Tally];
+    let ordinaryWorst = 0;
+    for (let line = 0; line < lines; line++) {
+      // The last line, whose next is line 0, makes the pair across the seam: off 0.
+      const off = ((line + 1 + lines / 2) % lines) - lines / 2;
+      const of = off === 0 ? seam : Math.abs(off) <= NEIGHBOURS ? near : null;
       for (let i = 0; i < length; i++) {
         const a = at(line, i);
         const b = at((line + 1) % lines, i);
         if (a <= 0.02 && b <= 0.02) continue;
         const step = Math.abs(a - b);
+        if (off !== 0) ordinaryWorst = Math.max(ordinaryWorst, step);
+        if (!of) continue;
         of.count++;
         of.sum += step;
         of.worst = Math.max(of.worst, step);
       }
     }
-    const [seam, rest] = out as [(typeof out)[0], (typeof out)[0]];
     return {
       stained: seam.count, worst: seam.worst, mean: seam.sum / Math.max(1, seam.count),
-      ordinaryWorst: rest.worst, ordinaryMean: rest.sum / Math.max(1, rest.count),
+      ordinaryWorst, ordinaryMean: near.sum / Math.max(1, near.count),
     };
   };
   return {

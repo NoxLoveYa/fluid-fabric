@@ -1,4 +1,4 @@
-// The stain, film and moisture maps of one fabric on the GPU. Once per tick src/sim/frame.ts records here: the particles
+// The stain, film and moisture maps of one fabric on the GPU, and the film on the object. Once per tick src/sim/frame.ts records here: the particles
 // leave mass (gather, transfer), the deposits are drawn into all three maps (deposit), one stripe of rows is copied,
 // spread and dried (spread), and the wet weight of the fabric is read back into it (weight).
 
@@ -6,9 +6,12 @@ import { MAX_TICKS_PER_FRAME, TICK_RATE, type TierSpec } from '../../../contract
 import type { Settings } from '../../../contracts/settings';
 import type { Vec3 } from '../../../contracts/simulation';
 import { compileModule, dispatch, type GpuPool, type KernelFactory } from '../../../gpu/kernel';
+import type { SharedTexture } from '../../../gpu/threeBridge';
 import type { Fabric } from '../../fabric/fabric';
 import type { Fluid } from '../../fluid/fluid';
 import type { Wipe } from '../../fluid/params';
+import { createObjectFilm } from '../objectFilm';
+import objectFilmCode from '../objectFilm.wgsl?raw';
 import couplingCommon from '../common.wgsl?raw';
 import triangleCode from '../triangles.wgsl?raw';
 import common from './common.wgsl?raw';
@@ -32,6 +35,7 @@ export interface MapsModules {
   readonly transfer: GPUShaderModule;
   readonly weight: GPUShaderModule;
   readonly shrink: GPUShaderModule;
+  readonly objectFilm: GPUShaderModule;
   readonly deposit: GPURenderPipeline;
   readonly keep: GPURenderPipeline;
   readonly spread: GPURenderPipeline;
@@ -39,13 +43,14 @@ export interface MapsModules {
 }
 
 export async function compileMaps(device: GPUDevice): Promise<MapsModules> {
-  const [gather, transfer, deposit, spread, weight, shrink] = await Promise.all([
+  const [gather, transfer, deposit, spread, weight, shrink, objectFilm] = await Promise.all([
     compileModule(device, 'maps.gather', couplingCommon + triangleCode + common + records + gatherCode),
     compileModule(device, 'maps.transfer', common + records + transferCode),
     compileModule(device, 'maps.deposit', common + records + depositCode),
     compileModule(device, 'maps.spread', common + spreadCode),
     compileModule(device, 'maps.weight', common + weightCode),
     compileModule(device, 'maps.shrink', shrinkCode),
+    compileModule(device, 'maps.objectFilm', common + objectFilmCode),
   ]);
   const pipeline = (
     module: GPUShaderModule, vertex: string, fragment: string, blend?: GPUBlendComponent,
@@ -64,7 +69,7 @@ export async function compileMaps(device: GPUDevice): Promise<MapsModules> {
     pipeline(spread, 'whole', 'spread'),
     pipeline(spread, 'whole', 'erase', { srcFactor: 'zero', dstFactor: 'src' }),
   ]);
-  return { gather, transfer, weight, shrink, deposit: discs, keep, spread: whole, erase };
+  return { gather, transfer, weight, shrink, objectFilm, deposit: discs, keep, spread: whole, erase };
 }
 
 export interface MapsContext {
@@ -95,6 +100,8 @@ export interface MapPasses {
 }
 
 export interface Maps {
+  /** The film on the object. */
+  readonly objectFilm: SharedTexture;
   /** The uniforms of the ticks of a frame. Before its encoder is submitted. */
   plan(frame: MapsFrame): void;
   /** After the substeps of a tick. `slots` are the particle slots of the last one, 0 without particles. */
@@ -163,6 +170,8 @@ export async function createMaps(context: MapsContext, fabric: Fabric, fluid: Fl
     1: { buffer: f.position }, 9: cells, 10: predicted, 12: sortedSlot, 22: { buffer: f.outPosition },
   });
 
+  const onObject = await createObjectFilm(pool, factory, modules.objectFilm, uniform, fluid, tier.sdfResolution);
+
   const group = (pipeline: GPURenderPipeline, bindings: Record<number, GPUBindingResource>) => device.createBindGroup({
     layout: pipeline.getBindGroupLayout(0),
     entries: Object.entries(bindings).map(([binding, resource]) => ({ binding: Number(binding), resource })),
@@ -197,6 +206,8 @@ export async function createMaps(context: MapsContext, fabric: Fabric, fluid: Fl
   let used = false;
 
   return {
+    objectFilm: onObject.film,
+
     plan({ ticks, timeScale, gravity, settings, wipe }) {
       planned.length = 0;
       for (let i = 0; i < ticks; i++) {
@@ -213,12 +224,15 @@ export async function createMaps(context: MapsContext, fabric: Fabric, fluid: Fl
       used ||= slots > 0;
       if (!used) return;
       encoder.copyBufferToBuffer(steps, tick * MAPS_BYTES, uniform, 0, MAPS_BYTES);
+      if (slots > 0) encoder.clearBuffer(args, 4, 4);
+      const before = passes.compute();
       if (slots > 0) {
-        encoder.clearBuffer(args, 4, 4);
-        const compute = passes.compute();
-        dispatch(compute, gather, Math.ceil(slots / 64));
-        dispatch(compute, transfer, Math.ceil(slots / 64));
-        compute.end();
+        dispatch(before, gather, Math.ceil(slots / 64));
+        dispatch(before, transfer, Math.ceil(slots / 64));
+      }
+      onObject.record(before, slots);
+      before.end();
+      if (slots > 0) {
         const discs = passes.render(into(views));
         discs.setPipeline(modules.deposit);
         discs.setBindGroup(0, depositGroup);
@@ -254,6 +268,7 @@ export async function createMaps(context: MapsContext, fabric: Fabric, fluid: Fl
 
     clear() {
       used = false;
+      onObject.clear();
       const encoder = device.createCommandEncoder();
       encoder.beginRenderPass(into(views, 'clear')).end();
       encoder.copyBufferToBuffer(steps, 0, uniform, 0, MAPS_BYTES);

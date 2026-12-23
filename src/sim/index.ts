@@ -13,7 +13,6 @@ import { buildRestState } from '../geometry/restState';
 import { HALF_EXTENT } from '../geometry/distanceField';
 import { GpuPool, KernelFactory } from '../gpu/kernel';
 import { readBuffer, readTexture } from '../gpu/readback';
-import { sharedTexture, type SharedTexture } from '../gpu/threeBridge';
 import { PassTimer, type FrameTime } from '../gpu/timing';
 import { compileCoupling, createCoupling, type Coupling, type CouplingModules } from './coupling/contact';
 import { compileMaps, createMaps, type Maps, type MapsModules } from './coupling/maps/maps';
@@ -245,7 +244,7 @@ class GpuSimulation implements Simulation {
       case 'fabric.stainMap': return readTexture(this.device, textures.stainMap);
       case 'fabric.filmMap': return readTexture(this.device, textures.filmMap);
       case 'fabric.moistureMap': return readTexture(this.device, textures.moistureMap);
-      case 'objectFilm': return readTexture(this.device, this.empty.film.gpu);
+      case 'objectFilm': return readTexture(this.device, this.maps.objectFilm.gpu);
       case 'fluid.position':
       case 'fluid.axis':
       case 'fluid.velocity':
@@ -367,7 +366,7 @@ class GpuSimulation implements Simulation {
       fluid: this.fluid.outputs.fluid,
       strings: this.fluid.outputs.strings,
       threads: this.empty.threads,
-      objectFilm: { map: this.empty.film.texture, halfExtent: HALF_EXTENT },
+      objectFilm: { map: soaked.objectFilm.texture, halfExtent: HALF_EXTENT },
     };
     if (!old) return;
     // The stage lets go of the old attributes when it binds the new ones, so they are destroyed only after that.
@@ -435,13 +434,12 @@ function perTick({ total, parts }: FrameTime, ticks: number): SimGpuMs {
   };
 }
 
-/** No threads and an empty object film, until parts S5 and S6. */
+/** No threads, until part S6. */
 function createEmptyOutputs(pool: GpuPool) {
   const vectors = () => {
     const attribute = new StorageInstancedBufferAttribute(1, 4);
     pool.own(() => attribute.dispose());
     return attribute;
   };
-  const film: SharedTexture = sharedTexture(pool, { label: 'objectFilm', format: 'rgba8unorm', size: [4, 4, 4] });
-  return { threads: { maxCount: 0, count: 0, drawArgs: null, a: vectors(), b: vectors() }, film };
+  return { threads: { maxCount: 0, count: 0, drawArgs: null, a: vectors(), b: vectors() } };
 }

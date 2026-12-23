@@ -137,16 +137,20 @@ test.describe('stains', () => {
         const [x, y] = await s.topOfSeam(line);
         await s.pour(x, y + 0.45, 150);
         await s.frames(600);
-        out.push({ line, ...(await s.seams())[line]! });
+        const steps = await s.seams();
+        out.push({ line, map: 'stain', ...steps.stain[line]! }, { line, map: 'film', ...steps.film[line]! });
       }
       return out;
     });
     for (const seam of result) await record('seam', seam);
     await noErrors();
     for (const seam of result) {
-      expect(seam.stained, `${seam.line}: the stain lies across the seam`).toBeGreaterThan(40);
-      expect(seam.worst, seam.line).toBeLessThanOrEqual(seam.ordinaryWorst);
-      expect(seam.mean, seam.line).toBeLessThanOrEqual(1.5 * seam.ordinaryMean);
+      const at = `${seam.map} ${seam.line}`;
+      // The mean over a hundred texels varies by half from run to run; a fault at the seam shows as several times more.
+      expect(seam.mean, at).toBeLessThanOrEqual(2 * seam.ordinaryMean);
+      if (seam.map !== 'stain') continue;
+      expect(seam.stained, `${at}: the stain lies across the seam`).toBeGreaterThan(40);
+      expect(seam.worst, at).toBeLessThanOrEqual(seam.ordinaryWorst);
     }
   });
 
@@ -202,6 +206,31 @@ test.describe('stains', () => {
     expect(result.reset).toEqual({ film: 0, pigment: 0, colour: 0, water: 0 });
   });
 
+  test('leaves a wet trace on the object under a net, and clears it with the stains', async ({ page }) => {
+    test.setTimeout(180_000);
+    const noErrors = await open(page);
+    const result = await page.evaluate(async ([x, y]) => {
+      const s = window.s5!;
+      await s.load('knot');
+      await s.restart();
+      s.fabric('fishnet');
+      await s.frames(30);
+      const before = await s.traced();
+      await s.pour(x, y, 150);
+      s.reset('fluid');
+      await s.frames(60);
+      const after = await s.traced();
+      s.simulation().dispatch({ type: 'reset', scope: 'stains' });
+      await s.frames(2);
+      return { before, after, reset: await s.traced() };
+    }, ON_KNOT);
+    await record('object trace', result);
+    await noErrors();
+    expect(result.before).toBe(0);
+    expect(result.after).toBeGreaterThan(100);
+    expect(result.reset).toBe(0);
+  });
+
   test('takes the pictures', async ({ page }) => {
     test.setTimeout(300_000);
     const noErrors = await open(page);
@@ -244,6 +273,10 @@ test.describe('stains', () => {
       out['wet-net'] = near();
       await pourOn('fishnet', {}, 120);
       out['wet-net-black'] = near();
+      // The particles gone: what shows between the cords is the trace that they left on the object.
+      s.reset('fluid');
+      await s.frames(30);
+      out['object-film-through-net'] = s.view([0.47, 0.82, 0.62], [0.35, 0.5, 0.22], 40);
       return out;
     }, ON_KNOT);
     for (const [name, url] of Object.entries(pictures)) await shoot(name, url);

@@ -57,6 +57,8 @@ export interface FluidFrame {
 }
 
 export interface Fluid extends FluidResources {
+  /** Gradient of the distance to the object and the distance, for the film on the object. */
+  readonly sdf: GPUTextureView;
   /** Live particles at the end of a recent frame. */
   readonly live: number;
   /** Particles removed because they held a bad number, since the start. */
@@ -215,6 +217,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
 
   return {
     ...resources,
+    sdf: sdfView,
     get live() {
       return Math.min(live, ring.budget);
     },

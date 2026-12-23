@@ -64,9 +64,14 @@ async function islands(level: number) {
   return components(a.values, a.width, a.height, a.closedV, level);
 }
 
+/** The steps at the seams of the stain amount, and of the film thickness in units of 3 mm. */
 async function seams() {
-  const a = await amounts();
-  return seamSteps(a.values, a.width, a.height, a.closedV);
+  const m = await maps();
+  const film = channel(m.film, 4, 3).map((thickness) => thickness / 0.003);
+  return {
+    stain: seamSteps(channel(m.stain, 4, 3), m.width, m.height, m.closedV),
+    film: seamSteps(film, m.width, m.height, m.closedV),
+  };
 }
 
 let kept: Float32Array | undefined;
@@ -95,7 +100,13 @@ async function topOfSeam(line: 'around' | 'along'): Promise<Vec3> {
   }
   return best;
 }
-const api = { ...s, maps, totals, volumes, edges, islands, seams, stainChange, topOfSeam };
+/** Voxels of the film on the object that show: the material starts at an amount of 0.1. */
+async function traced(): Promise<number> {
+  const film = await s.simulation().readback('objectFilm');
+  return channel(film, 4, 3).reduce((count, a) => count + (a > 0.2 ? 1 : 0), 0);
+}
+
+const api = { ...s, traced, maps, totals, volumes, edges, islands, seams, stainChange, topOfSeam };
 export type StainApi = typeof api;
 declare global {
   interface Window {
