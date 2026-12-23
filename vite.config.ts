@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,4 +11,6 @@ const pages = ['index.html', 'proto/index.html'].map((page) => resolve(root, pag
 export default defineConfig({
   root,
   build: { rollupOptions: { input: pages }, target: 'esnext' },
+  // The *.spec.ts files belong to Playwright.
+  test: { include: ['tests/unit/**/*.test.ts'] },
 });
