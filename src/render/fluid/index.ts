@@ -4,10 +4,12 @@
 // |-----------|------------------|----------------------------------------------------------------------------|
 // | coarse    | a quarter        | sums of distance and radius, as weights for the next one                   |
 // | scale     | a quarter + mips | mean distance, radius and thickness of the body, which set the blur        |
-// | depth     | full             | distance of the nearest surface, 1 + index of its fluid, 0 for the object  |
+// | broad     | a quarter + mips | where a body is wider than a few particles, which allows a wide blur       |
+// | depth     | full             | distance of the nearest surface, its fluid and radius, 0 for the object    |
 // | thickness | half             | way of the light through each of the four fluids                           |
-// | smooth    | full, four times | distance and outline without bumps                                         |
-// | surface   | full             | normal, outline and distance                                               |
+// | smooth    | half, 7 times    | distance and outline without bumps, and without threads and specks         |
+// | bodies    | half             | normal, outline and distance of what the blur has left                     |
+// | surface   | full             | the same with threads and specks                                           |
 //
 // "Full" is the size of the picture times `fluidScale`.
 
@@ -19,7 +21,7 @@ import { float, ivec2, max, screenUV, texture, vec4 } from 'three/tsl';
 import { TIER_SPECS } from '../../contracts/quality';
 import type { Settings } from '../../contracts/settings';
 import type { InstancedOutputs, SimOutputs } from '../../contracts/simulation';
-import { smoothing, surfaceOf } from './filter';
+import { bodiesOf, broadness, halved, smoothing, surfaceOf } from './filter';
 import { createFluidLook, setFluidLook, type FluidLook } from './look';
 import {
   coarseMaterial, depthMaterial, distanceAt, objectMaterial, particleQuads, particleShape, shadowMaterial, stringQuads, stringShape, thicknessMaterial, type InstancedMesh,
@@ -29,6 +31,8 @@ export interface FluidLayer {
   readonly look: FluidLook;
   /** Normal x and y in the space of the camera, outline (the fluid is where it is above 0.5), distance minus `look.middle`. */
   readonly surface: Texture;
+  /** Distance of the nearest particle or string, and its tag. See `tagOf` in shapes.ts. */
+  readonly raw: Texture;
   /** Way of the light through ink, water, glue and jelly. Half the size of `surface`, with mipmaps. */
   readonly thickness: Texture;
   /** Sums of distance, radius, thickness of the body and weight, blurred. See `surroundings` in filter.ts. */
@@ -69,9 +73,11 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
     coarse: target(RGBAFormat, HalfFloatType),
     thickness: smooth(target(RGBAFormat, HalfFloatType), true),
     scale: smooth(target(RGBAFormat, HalfFloatType), true),
+    broad: smooth(target(RGBAFormat, HalfFloatType), true),
     raw: target(RGFormat, FloatType, true),
     ping: target(RGFormat, FloatType),
     pong: target(RGFormat, FloatType),
+    bodies: target(RGBAFormat, HalfFloatType),
     surface: target(RGBAFormat, HalfFloatType),
   };
   // Only the lines of the drawn style read this between its texels.
@@ -90,20 +96,23 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
   const body = thick.x.add(thick.y).add(thick.z).add(thick.w).toVar();
   const scale = pass(vec4(sums.x.div(max(sums.z, 1e-6)), sums.y.div(max(sums.z, 1e-6)).div(64), body, 1).mul(sums.z.sign()), targets.scale);
   const { raw, ping, pong } = targets;
-  const coarse = targets.scale.texture;
+  const maps = { coarse: targets.scale.texture, broad: targets.broad.texture };
   const smoothed = [
-    pass(smoothing(raw.texture, coarse, look, [1, 0], false, true), ping), pass(smoothing(ping.texture, coarse, look, [0, 1], false), pong),
-    pass(smoothing(pong.texture, coarse, look, [1, 0], true), ping), pass(smoothing(ping.texture, coarse, look, [0, 1], true), pong),
-    pass(surfaceOf(pong.texture, coarse, look), targets.surface),
+    pass(broadness(maps.coarse, look), targets.broad),
+    pass(halved(raw.texture, look), pong),
+    pass(smoothing(pong.texture, maps, look, [1, 0], 0), ping), pass(smoothing(ping.texture, maps, look, [0, 1], 0), pong),
+    pass(smoothing(pong.texture, maps, look, [1, 0], 1), ping), pass(smoothing(ping.texture, maps, look, [0, 1], 1), pong),
+    pass(smoothing(pong.texture, maps, look, [1, 0], 2), ping), pass(smoothing(ping.texture, maps, look, [0, 1], 2), pong),
+    pass(bodiesOf(pong.texture, maps, look), targets.bodies), pass(surfaceOf(targets.bodies.texture, raw.texture, maps.coarse, look), targets.surface),
   ];
 
   const place = () => distanceAt(sceneDepth, ivec2(screenUV.mul(look.picture)), look.planes);
   const behind = new Mesh(new PlaneGeometry(2, 2), objectMaterial(place, look));
   behind.frustumCulled = false;
   behind.renderOrder = -1;
-  const shapes = { particle: particleShape(), string: stringShape() };
+  const shapes = { particle: particleShape(), string: stringShape(look) };
   const materials = Object.values(shapes).map((shape) => ({
-    coarse: coarseMaterial(shape, look), thickness: thicknessMaterial(shape, raw.texture, look), depth: depthMaterial(shape), shadow: shadowMaterial(shape, look),
+    coarse: coarseMaterial(shape, look), thickness: thicknessMaterial(shape, raw.texture, look), depth: depthMaterial(shape, look), shadow: shadowMaterial(shape, look),
   }));
   let drawn: readonly { readonly outputs: InstancedOutputs; readonly meshes: readonly InstancedMesh[] }[] = [];
   const shadow: InstancedMesh[] = [];
@@ -127,7 +136,8 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
   }
 
   return {
-    look, release, shadow, coarse,
+    look, release, shadow, coarse: maps.coarse,
+    raw: raw.texture,
     surface: targets.surface.texture,
     thickness: targets.thickness.texture,
     // The count of the simulation lags behind when it draws indirectly, so only a scene without a buffer is surely empty.
@@ -166,8 +176,11 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
       const part = (share: number) => [Math.max(1, Math.ceil(width * share)), Math.max(1, Math.ceil(height * share))] as const;
       targets.coarse.setSize(...part(0.25));
       targets.scale.setSize(...part(0.25));
+      targets.broad.setSize(...part(0.25));
       targets.thickness.setSize(...part(0.5));
-      for (const full of [raw, ping, pong, targets.surface]) full.setSize(width, height);
+      look.small.value.set(...part(0.5));
+      for (const half of [ping, pong, targets.bodies]) half.setSize(...part(0.5));
+      for (const full of [raw, targets.surface]) full.setSize(width, height);
     },
 
     update() {

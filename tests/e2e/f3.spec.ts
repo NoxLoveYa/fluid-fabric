@@ -94,12 +94,10 @@ for (const backend of BACKENDS) {
         const line: number[] = [];
         for (let k = -90; k <= 90; k++) line.push(data[((height / 2 + k) * width + width / 2 - k) * 4 + 1]!);
         const [top, bottom] = [Math.max(...line.slice(0, 60)), Math.min(...line)];
-        // The first dark place. A highlight runs through the black strand, and the darkest pixel may lie beyond it.
-        const dark = line.findIndex((value) => value <= bottom + (top - bottom) * 0.1);
         const [high, low] = [bottom + (top - bottom) * 0.75, bottom + (top - bottom) * 0.4];
-        let [start, end] = [dark, 0];
-        while (start > 0 && line[start]! < low) start--;
-        end = start;
+        // The first edge from the white strand. A highlight runs through the black one, and must not count as part of it.
+        const start = line.findIndex((value) => value < low) - 1;
+        let end = start;
         while (end > 0 && line[end]! < high) end--;
         return { contrast: top - bottom, edge: start - end };
       });
@@ -107,6 +105,48 @@ for (const backend of BACKENDS) {
       await noErrors();
       expect(widths.contrast).toBeGreaterThan(90);
       expect(widths.edge).toBeLessThanOrEqual(4);
+    });
+
+    test('threads far thinner than a particle stay thin and whole', async ({ page }) => {
+      const { noErrors } = await open(page, server, backend);
+      await look(page, ...BESIDE);
+      await rememberEmpty(page);
+      await show(page, 'threads', INK, tierOf(backend));
+      const seen: number[][] = [[], [], [], []];
+      const gaps = [0, 0, 0, 0];
+      for (let frame = 0; frame < 8; frame++) {
+        await advance(page, 1);
+        // Each thread from drop to drop, row by row.
+        const rows = await page.evaluate(async () => {
+          const { width, height, data } = await window.fluidChecks!.pixels();
+          const before = window.emptyPicture!;
+          const scale = height / (2 * Math.tan((20 * Math.PI) / 180) * 1.15);
+          return [0, 1, 2, 3].map((k) => {
+            const middle = width / 2 + (k - 1.5) * 0.09 * scale;
+            return Array.from({ length: Math.floor(0.4 * scale) }, (_, row) => {
+              let count = 0;
+              for (let x = Math.round(middle - 0.03 * scale); x < middle + 0.03 * scale; x++) {
+                const i = (Math.round(height / 2 - 0.2 * scale + row) * width + x) * 4;
+                if (Math.abs(data[i]! - before[i]!) + Math.abs(data[i + 1]! - before[i + 1]!) + Math.abs(data[i + 2]! - before[i + 2]!) > 60) count++;
+              }
+              return count;
+            });
+          });
+        });
+        rows.forEach((widths, k) => {
+          gaps[k]! += widths.filter((width) => width === 0).length;
+          seen[k]!.push(...widths.slice(Math.floor(widths.length * 0.4), Math.ceil(widths.length * 0.6)));
+        });
+      }
+      if (backend === 'webgpu') await shoot(page, 'threads');
+      const widths = seen.map((rows) => ({ narrowest: Math.min(...rows), mean: rows.reduce((a, b) => a + b, 0) / rows.length, widest: Math.max(...rows) }));
+      console.log(`threads ${backend}: rows without thread ${gaps.join(' ')}, middle ${JSON.stringify(widths)}`);
+      await noErrors();
+      expect(gaps).toEqual([0, 0, 0, 0]);
+      // The thickest of them is 0.009 wide, which is 8 pixels.
+      expect(widths[0]!.widest).toBeLessThanOrEqual(12);
+      expect(widths[3]!.widest).toBeLessThanOrEqual(5);
+      for (let k = 1; k < 4; k++) expect(widths[k]!.mean).toBeLessThan(widths[k - 1]!.mean);
     });
 
     test('white fluid has no black dots', async ({ page }) => {

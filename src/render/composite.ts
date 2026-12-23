@@ -3,9 +3,9 @@
 import { HalfFloatType, NodeMaterial, QuadMesh, RenderTarget, type Euler, type Material, type Node, type Texture, type WebGPURenderer } from 'three/webgpu';
 import { exp, float, Fn, fwidth, If, ivec2, max, min, mix, normalize, screenCoordinate, screenUV, smoothstep, texture, vec2, vec3, vec4 } from 'three/tsl';
 import type { FluidLayer } from './fluid';
-import { shadeOf } from './fluid/look';
+import { hidesOf, shadeOf } from './fluid/look';
 import { shadeFluid } from './fluid/shading';
-import { distanceAt, within } from './fluid/shapes';
+import { distanceAt, fluidOf, within } from './fluid/shapes';
 import type { Openness } from './scene/object';
 import { drawFluid } from './toon/fluid';
 import { around as ringOf, objectLines } from './toon/lines';
@@ -16,6 +16,14 @@ const WAY_TAPS: readonly (readonly [number, number])[] = [[0, 0], ...[0, 1, 2, 3
   const [away, angle] = [k % 2 ? 1.3 : 0.65, (k * Math.PI) / 4 + 0.3];
   return [Math.cos(angle) * away, Math.sin(angle) * away];
 })];
+
+/** Where to read which fluid lies in front: a spiral, dense enough that the border between two fluids has no steps. */
+const FRONT_TAPS: readonly (readonly [x: number, y: number, weight: number])[] = Array.from({ length: 14 }, (_, k) => {
+  const [away, angle] = [Math.sqrt((k + 0.3) / 14) * 1.7, k * 2.39996];
+  return [Math.cos(angle) * away, Math.sin(angle) * away, Math.exp(-away * away)];
+});
+
+const FRONT_WEIGHT = FRONT_TAPS.reduce((sum, tap) => sum + tap[2], 0);
 
 /** Surfaces this far apart hardly share their colour. */
 const SAME_STRAND = 0.035;
@@ -77,19 +85,20 @@ export function createComposite(input: CompositeInput): Composite {
 
 /**
  * Share of the light that a place on the object loses to fluid right above it. The shadow map is too coarse for a drop
- * that lies on the surface, so this looks a few steps towards the light in the picture itself.
+ * that lies on the surface, so this looks a few steps towards the light in the picture itself. The higher the fluid, the
+ * softer and lighter its shadow, so it is darkest right at the fluid.
  */
 function contactShadow({ look, thickness, coarse }: FluidLayer, position: Node<'vec3'>): Node<'float'> {
   const dark = [0, 1, 2, 3].map((i) => shadeOf(look.body.element(i).w));
-  const steps = [1, 2.2, 4].map((height) => {
+  const steps = [0.5, 1.1, 1.8, 2.6].map((height) => {
     const seen = look.cameraView.mul(vec4(position.add(look.toLight.mul(look.spacing.mul(height))), 1)).toVar();
     const distance = seen.z.negate();
     const at = seen.xy.div(distance).div(look.tangent).mul(vec2(0.5, -0.5)).add(0.5).toVar();
-    const way = texture(thickness, at).level(float(1 + height / 3)).toVar();
+    const way = texture(thickness, at).level(look.level.add(height * 0.4 - 0.2).max(0.5)).toVar();
     const thick = way.x.mul(dark[0]!).add(way.y.mul(dark[1]!)).add(way.z.mul(dark[2]!)).add(way.w.mul(dark[3]!));
     const above = texture(coarse, at).level(look.level).toVar();
     const near = smoothstep(9, 4, above.x.div(max(above.w, 1e-6)).sub(distance).abs().div(look.spacing));
-    return exp(thick.div(look.spacing).mul(-2.4)).oneMinus().mul(near).mul(1.1 - height * 0.11);
+    return exp(thick.div(look.spacing).mul(-2.4)).oneMinus().mul(near).mul(1.1 - height * 0.3);
   });
   return steps.reduce((a, b) => max(a, b)).mul(0.78);
 }
@@ -110,7 +119,7 @@ function drawnWithoutFluid(input: CompositeInput): Node<'vec4'> {
 }
 
 /** Two strips inside the outline of the fluid that have the same width everywhere: a thin one towards the light, and one all around. */
-function rims({ fluid: { surface, look }, toon }: CompositeInput, last: Node<'ivec2'>, distance: Node<'float'>) {
+function rims({ fluid: { surface, look }, toon }: CompositeInput, last: Node<'ivec2'>, distance: Node<'float'>, large: Node<'float'>) {
   const light = look.cameraView.mul(vec4(look.toLight, 0)).xy.mul(vec2(1, -1)).toVar();
   const toward = light.div(max(light.length(), 1e-4)).toVar();
   const strip = (width: Node<'float'>, count: number, part: (x: number, y: number) => Node<'float'>) => ringOf(count).map(([x, y]) => {
@@ -118,7 +127,7 @@ function rims({ fluid: { surface, look }, toon }: CompositeInput, last: Node<'iv
     const beyond = texture(surface).load(within(ivec2(at.mul(look.size)), last)).w.add(look.middle).sub(distance).div(look.spacing);
     return max(smoothstep(0.57, 0.43, texture(surface, at).level(float(0)).z), smoothstep(5, 7, beyond)).mul(part(x, y));
   }).reduce((a, b) => max(a, b)).toVar();
-  return { edge: strip(toon.edge, 12, (x, y) => smoothstep(0.3, 0.55, toward.x.mul(x).add(toward.y.mul(y)))), belt: strip(toon.belt, 14, () => float(1)) };
+  return { edge: strip(toon.edge, 12, (x, y) => smoothstep(0.3, 0.55, toward.x.mul(x).add(toward.y.mul(y)))).mul(large), belt: strip(toon.belt, 14, () => float(1)).mul(large) };
 }
 
 function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
@@ -155,6 +164,16 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
     const outline = taps.reduce<Node<'float'>>((sum, { value, share }) => sum.add(value.z.mul(share)), float(0)).toVar();
     const softness = max(fwidth(outline).mul(0.75), 0.015).toVar();
     const inkInside = float(0).toVar();
+    // A line and a bright edge would leave nothing of a small drop but a ring.
+    const large = float(1).toVar();
+    if (drawn) {
+      const near = texture(fluid.coarse, screenUV).level(look.level.add(2)).toVar();
+      // A pool close by must not lend its line to a drop. At the edge of a body, half of a ring just wider than a drop is
+      // fluid, and beside a pool less than a third.
+      const wide = vec2(near.y.mul(2.6)).div(look.tangent.mul(2).mul(max(near.x, 1e-6))).toVar();
+      const full = ringOf(12).map(([x, y]) => smoothstep(0.4, 0.6, texture(fluid.surface, screenUV.add(vec2(x, y).mul(wide)).clamp(0, 1)).level(float(0)).z)).reduce((a, b) => a.add(b));
+      large.assign(smoothstep(0.34, 0.48, near.w).mul(smoothstep(3.2, 5, full)));
+    }
 
     if (drawn) {
       // A line where fluid ends within its width: the fluid may end in front of the scene or in front of other fluid.
@@ -176,7 +195,7 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
           overlap.addAssign(smoothstep(0.43, 0.57, edge).mul(above).mul(inner).div(14));
         }
         // Where fluid passes in front of other fluid, the share of the ring makes a smooth line out of whole texels.
-        line.assign(outline.greaterThan(0.5).select(smoothstep(0.1, 0.32, overlap), line));
+        line.assign(outline.greaterThan(0.5).select(smoothstep(0.1, 0.32, overlap), line).mul(large));
         result.assign(mix(result, toon.ink, line));
         behind.assign(mix(behind, toon.ink, line.mul(outline.greaterThan(0.5).select(0, 1))));
         inkInside.assign(line);
@@ -204,7 +223,7 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
 
         // The way of the light, smoothed as much as the surface, but only over places on the same strand. Near the
         // outline it is divided by the share that is fluid.
-        const reachOut = vec2(look.level.mul(0.5).exp2().mul(1.5)).div(look.size.mul(0.5)).toVar();
+        const reachOut = vec2(look.level.mul(0.5).exp2().mul(drawn ? 1.5 : 2.4)).div(look.size.mul(0.5)).toVar();
         const around = vec4(0).toVar();
         const counted = float(1e-4).toVar();
         const calm = vec2(0).toVar();
@@ -214,12 +233,13 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
           const there = texture(fluid.surface).load(within(ivec2(at.mul(look.size)), last)).toVar();
           const step = there.w.sub(surface.w).div(min(look.spacing.mul(2.5), SAME_STRAND)).toVar();
           const alike = exp(step.mul(step).negate()).mul(there.z.greaterThan(0.05).select(1, 0)).add(1e-3).toVar();
-          around.addAssign(texture(fluid.thickness, at).level(look.level.mul(0.15)).mul(alike));
+          around.addAssign(texture(fluid.thickness, at).level(look.level.mul(drawn ? 0.15 : 0.25)).mul(alike));
           counted.addAssign(alike);
           // Large shapes need a surface without the small bumps.
           if (drawn) calm.addAssign(there.xy.mul(alike));
         }
-        around.divAssign(counted);
+        // Around a small drop in front of other fluid hardly any place is on the same strand, so only its own middle counts.
+        around.assign(mix(texture(fluid.thickness, screenUV).level(float(0)), around.div(counted), smoothstep(0.2, 0.45, counted.div(WAY_TAPS.length))));
         if (drawn) {
           for (const [x, y] of WAY_TAPS) {
             const there = texture(fluid.surface).load(within(ivec2(screenUV.add(reachOut.mul(2.4).mul(vec2(x, y))).mul(look.size)), last)).toVar();
@@ -232,12 +252,33 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
         }
         const raw = max(around.x.add(around.y).add(around.z).add(around.w), 1e-6).toVar();
         const whole = max(raw.div(max(outline, 0.45)), look.spacing.mul(0.9)).toVar();
-        const way = around.mul(whole.div(raw)).toVar();
+        // Two fluids that touch have a border between them, and hardly a mixture.
+        const most = max(max(around.x, around.y), max(around.z, around.w)).max(1e-6);
+        const parted = around.mul(around.div(most).pow(vec4(3))).toVar();
+        const way = parted.mul(whole.div(max(parted.dot(vec4(1)), 1e-6))).toVar();
+        // Where a drop lies in front of a body, the thickness holds both. There the fluid in front, on the same strand, has
+        // the colour, as far as it is opaque. Something far behind the surface close by tells that it is a drop.
+        If(raw.sub(most).greaterThan(raw.mul(0.02)), () => {
+          const front = vec4(0).toVar();
+          const seen = float(1e-4).toVar();
+          const beyond = float(0).toVar();
+          for (const [x, y, weight] of FRONT_TAPS) {
+            const there = texture(fluid.raw).load(within(ivec2(screenUV.add(reachOut.mul(vec2(x, y))).mul(look.size)), last)).toVar();
+            const step = there.x.sub(distance).div(min(look.spacing.mul(2.5), SAME_STRAND)).toVar();
+            beyond.addAssign(there.y.greaterThan(0.5).and(step.greaterThan(1)).select(weight / FRONT_WEIGHT, 0));
+            const alike = exp(step.mul(step).negate()).mul(there.y.greaterThan(0.5).select(weight, 0)).toVar();
+            const index = fluidOf(max(there.y, 1)).toVar();
+            front.addAssign(vec4(index.equal(0).select(1, 0), index.equal(1).select(1, 0), index.equal(2).select(1, 0), index.equal(3).select(1, 0)).mul(alike).mul(hidesOf(look, index)));
+            seen.addAssign(alike);
+          }
+          front.mulAssign(smoothstep(0.04, 0.2, beyond).div(seen));
+          way.assign(way.mul(front.dot(vec4(1)).oneMinus()).add(front.mul(whole)));
+        });
 
         const { light, passes } = drawn
           ? drawFluid(look, toon, {
             normal: vec3(tilt, max(tilt.dot(tilt).oneMinus(), 1e-4).sqrt()), way, bend, lit: smoothstep(0.24, 0.3, openness.toward(position, normal, look.toLight)),
-            ...rims(input, last, distance),
+            ...rims(input, last, distance, large),
           })
           : shadeFluid(look, environment, openness, { position, normal, ray, way, bend });
 

@@ -18,7 +18,7 @@ import { createStage } from '../../../src/render';
 
 import { Liquid, pour, Skin } from './liquid';
 
-export type SceneName = 'none' | 'pour' | 'hero' | 'two' | 'rope' | 'crossed' | 'string' | 'layers' | 'wedge' | 'touching' | 'flood';
+export type SceneName = 'none' | 'pour' | 'hero' | 'two' | 'rope' | 'crossed' | 'string' | 'layers' | 'wedge' | 'touching' | 'flood' | 'threads';
 
 export interface FluidChecks {
   /** Shows another arrangement. `fluid` is an index into FLUID_IDS. */
@@ -155,6 +155,12 @@ const arrange: Record<SceneName, () => void> = {
     liquid.sheet(skin, [u - wide, v - reach / skin.size[1]], [u + wide, v], height, 0);
     liquid.sheet(skin, [u - wide, v], [u + wide, v + reach / skin.size[1]], height, 2);
   },
+  /** Four threads between drops, from a third of a particle down to less than a pixel in the middle. */
+  threads: () => [0.0045, 0.003, 0.0015, 0.0005].forEach((thin, k) => {
+    const [top, foot] = [0.2, -0.2].map((y) => new Vector3(1.465 + k * 0.09, y, 1.2)) as [Vector3, Vector3];
+    for (const end of [top, foot]) liquid.drop(end, 0.032, fluid);
+    liquid.string(top, foot, 0.012, thin, fluid);
+  }),
   /** Every particle there is, over a large part of the screen: all sides of the object under fluid. */
   flood() {
     const area = skin.size[0] * skin.size[1];
