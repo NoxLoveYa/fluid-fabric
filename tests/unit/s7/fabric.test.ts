@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import type { PointerSample, Vec3 } from '../../../src/contracts/simulation';
 import { FABRIC_OFFSET } from '../../../src/geometry/fabricGrid';
 import { DEAD } from '../../../src/simCpu/fabric/solver';
-import { BUILT_IN } from '../s1/meshes';
 import { Scene } from './scene';
 
 const LONG = 120_000;
@@ -132,29 +131,14 @@ describe.each(['knot', 'sphere'] as const)('CPU fabric on the %s', (name) => {
   }, LONG);
 });
 
-describe('CPU fabric on a closed tube', () => {
-  // The coarse grid of lite bridges the inner side of a bend unless the solver gives its long threads more room.
-  it('lies close to the knot', async () => {
-    const scene = await Scene.of('knot');
-    scene.run(60);
+// The coarse grid of lite and its one pass per tick leave long threads that bridge a bend of the knot, and that sag off
+// the sphere under their own weight, unless the solver allows for it. The GPU on High stands 0.02 and 0.037 off.
+describe.each([['knot', 0.06], ['sphere', 0.05]] as const)('CPU fabric on the %s at rest', (name, limit) => {
+  it('lies close to it', async () => {
+    const scene = await Scene.of(name);
+    scene.run(150);
     let most = 0;
     for (let v = 0; v < scene.world.fabric.count; v++) most = Math.max(most, scene.distanceToObject(v));
-    expect(most).toBeLessThan(0.06);
+    expect(most).toBeLessThan(limit);
   }, LONG);
-});
-
-describe.each(BUILT_IN)('random pulls on the %s', (name) => {
-  it('stay finite for a minute', async () => {
-    const scene = await Scene.of(name, { 'fabric.tearStrength': 0.2 });
-    let seed = 7;
-    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-    for (let pull = 0; pull < 30; pull++) {
-      scene.grab(scene.openVertex(Math.floor(random() * 40)), 0.2 + random(), 90);
-      scene.release();
-      if (pull % 10 === 9) scene.world.command({ type: 'undoTear' });
-      scene.run(30);
-    }
-    expect(scene.finite()).toBe(true);
-    expect(scene.world.fabric.bad).toBe(0);
-  }, 600_000);
 });

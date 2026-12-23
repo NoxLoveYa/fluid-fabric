@@ -146,6 +146,8 @@ The fabric takes one pass per tick on the `lite` grid. One set of output arrays 
 
 The fluid has 4,096 particles at a spacing of 0.03, one substep, one density iteration and a kernel radius of 2 spacings (GPU: 2.2). It follows the rules of the GPU, except that a fine weave lets a whole particle seep through.
 
+Ripping follows the order and state bits of the GPU, without loose threads. On this grid a nylon ladder keeps a rung every other row (GPU: every third) and starts with a hole one row long. On open sleeves the anchors carry the own weight of the cloth; tilt, fluid weight and free pieces still act. `S7_SOAK=1` runs the long random-pull test; run it after changing the solver or tearing.
+
 | Kept | Dropped |
 |---|---|
 | Pour, grab, poke, cut, blow, wipe, tilt, tearing, undo | High particle counts: 4,096 particles and 4,096 fabric vertices |
