@@ -128,7 +128,7 @@ async function start(): Promise<void> {
   const element = { addEventListener() {} };
   vi.stubGlobal('location', { search: '?test=1', href: 'http://localhost/?test=1' });
   vi.stubGlobal('document', { querySelector: (selector: string) => (selector === '#notice' ? null : element) });
-  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }));
   vi.stubGlobal('addEventListener', (type: string, listener: () => void) => listeners.set(type, listener));
   vi.stubGlobal('innerWidth', 1280);
   vi.stubGlobal('innerHeight', 720);

@@ -9,7 +9,7 @@
     <title>Fluid Fabric</title>
   </head>
   <body>
-    <div id="scene" tabindex="0" role="application" aria-label="Scene: fabric around an object. Arrow keys turn the view.">
+    <div id="scene" tabindex="0" role="application" aria-label="Scene: fabric around an object. Arrow keys turn the view, plus and minus zoom, and Enter held down uses the tool in the middle.">
       <canvas></canvas>
     </div>
     <div id="loading" role="status">
@@ -20,7 +20,8 @@
       <p>Stretching the fabric</p>
     </div>
     <div id="interface"></div>
-    <div id="notice" role="status" hidden></div>
+    <div id="notice" hidden></div>
+    <div id="spoken" class="spoken" role="status"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

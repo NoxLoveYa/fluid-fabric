@@ -34,6 +34,10 @@ export class PointerQueue {
     for (const { pointer, tool } of [...this.held.values()]) this.push({ ...pointer, phase: 'cancel' }, tool);
   }
 
+  holds(pointerId: number): boolean {
+    return this.held.has(pointerId);
+  }
+
   /** The tool of a pointer that the visitor holds down, or null. */
   heldTool(): SimTool | null {
     return [...this.held].find(([id]) => id !== OPENING_POINTER)?.[1].tool ?? null;

@@ -10,7 +10,8 @@ const TEXT_FIELD = 'input:not([type="range"]), textarea, [contenteditable]';
 
 export function addShortcuts(shortcuts: Shortcuts): void {
   addEventListener('keydown', (event) => {
-    if (event.defaultPrevented) return;
+    // A stopped app, with its screen, takes no commands.
+    if (event.defaultPrevented || document.querySelector('.screen')) return;
     const key = nameOf(event);
     const action = Object.hasOwn(shortcuts, key) ? shortcuts[key] : undefined;
     if (!action) return;

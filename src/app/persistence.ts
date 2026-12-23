@@ -78,6 +78,19 @@ export function parseSaves(text: string | null): SavedLook[] {
 
 export type SaveProblem = 'full' | 'blocked';
 
+/** Where a list that cannot be read in full is kept, before the next write replaces it. */
+export const DAMAGED_KEY = `${SAVES_KEY}.damaged`;
+
+/** True when reading the text loses nothing. */
+function isWhole(text: string): boolean {
+  try {
+    const list: unknown = JSON.parse(text);
+    return Array.isArray(list) && parseSaves(text).length === list.length;
+  } catch {
+    return false;
+  }
+}
+
 /** The saves of this browser. They are read again before every change, because another tab can have changed them. */
 export class SavedLooks {
   constructor(private readonly storage: () => Pick<Storage, 'getItem' | 'setItem'> = () => localStorage) {}
@@ -104,6 +117,9 @@ export class SavedLooks {
 
   private write(saves: readonly SavedLook[]): SaveProblem | null {
     try {
+      const before = this.storage().getItem(SAVES_KEY);
+      // Once: the first copy is the one that holds the most.
+      if (before !== null && !isWhole(before) && this.storage().getItem(DAMAGED_KEY) === null) this.storage().setItem(DAMAGED_KEY, before);
       this.storage().setItem(SAVES_KEY, JSON.stringify(saves));
       return null;
     } catch (error) {

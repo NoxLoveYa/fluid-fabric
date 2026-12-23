@@ -99,11 +99,13 @@ export function createFiles({ store, files, panel, show }: Parts) {
   const zoneAt = (event: DragEvent) => (event.target as Element).closest<HTMLElement>('.drop-zone');
   const mark = (zone: HTMLElement | null) => zones.forEach((one) => one.classList.toggle('over', one === zone));
   const holdsFile = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
+  /** A stopped app takes no file. The drop is still caught, or the browser would open the file instead of the app. */
+  const stopped = () => document.querySelector('.screen') !== null;
 
   addEventListener('dragenter', (event) => {
     if (!holdsFile(event)) return;
     event.preventDefault();
-    if (!overlay.hidden) return;
+    if (stopped() || !overlay.hidden) return;
     // Browsers tell the type of a picture before it is dropped, and nothing about a model.
     const isImage = event.dataTransfer!.items[0]?.type.startsWith('image/') ?? false;
     zones.forEach((zone) => (zone.hidden = (zone.dataset.slot !== 'objectModel') !== isImage));
@@ -122,7 +124,7 @@ export function createFiles({ store, files, panel, show }: Parts) {
     event.preventDefault();
     overlay.hidden = true;
     const file = event.dataTransfer!.files[0];
-    if (!file) return;
+    if (!file || stopped()) return;
     const slot = zoneAt(event)?.dataset.slot as AssetSlot | undefined;
     const kind = kindOf(file);
     // The file decides: a model is always the object, and a picture that came without its type fills the background.

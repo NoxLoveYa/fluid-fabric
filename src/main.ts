@@ -7,6 +7,7 @@ import { createGpuContext, describeAdapter, NoGraphicsError } from './app/gpuCon
 import { loadObject, loadWeaveTile } from './app/loadObject';
 import { OpeningPour } from './app/openingPour';
 import { OrbitCamera } from './app/orbitCamera';
+import { isOutOfMemory } from './app/outOfMemory';
 import { FILE_SETTINGS } from './app/persistence';
 import { levelsOf, QualityController, TierProbe, type FittingTier } from './app/qualityController';
 import { SceneInput } from './app/sceneInput';
@@ -22,7 +23,7 @@ import { createStage } from './render';
 import { createInterface, TOOLS } from './ui';
 import { isFirstVisit } from './ui/hint';
 import { createLibrary } from './ui/library';
-import { describeProblem, hideLoading, notify, showNoGraphics, showStopped } from './ui/screens';
+import { describeProblem, hideLoading, notify, showNoGraphics, showStartFailed, showStopped } from './ui/screens';
 
 const parameters = new URLSearchParams(location.search);
 const isTest = parameters.get('test') === '1';
@@ -35,8 +36,10 @@ const EVERY_SETTING: ReadonlySet<SettingKey> = new Set(Object.keys(SETTINGS_SCHE
 
 start().catch((error: unknown) => {
   hideLoading();
-  if (error instanceof NoGraphicsError) showNoGraphics();
-  else notify(messageOf(error), { stays: true, link: useStub ? undefined : stubLink() });
+  if (error instanceof NoGraphicsError) return showNoGraphics();
+  // The screen says it in plain words. The cause is kept for whoever looks into it.
+  console.warn(error);
+  showStartFailed(error);
 });
 
 async function start(): Promise<void> {
@@ -60,9 +63,13 @@ async function start(): Promise<void> {
   /** The tier that fits this machine. Null until it has been measured. */
   let fitting: FittingTier | null = null;
   let tier = wantedTier();
+  /** The quality setting that `tier` answers. A choice that cannot be built goes back to it. */
+  let applied = settings['quality.tier'];
   let quality = new QualityController(levelsOf(tier));
   /** True from a fatal error until the restart is complete. No frame runs in that time. */
   let stopped = false;
+  /** Errors that arrive before the scene and its controls are there. They are handled once those are. */
+  let early: SimError[] | null = [];
   /** Where the pointer last touched the object or the fabric. */
   let pointed: PointerHit | null = null;
   /** True from the moment the pointer leaves the scene until it comes back. A late answer must not bring the ring back. */
@@ -106,7 +113,9 @@ async function start(): Promise<void> {
     canvas.addEventListener('webglcontextlost', () => watched === context && lost('WebGL context lost'));
   }
 
-  function handleError({ code, message, fatal }: SimError): void {
+  function handleError(error: SimError): void {
+    if (early) return void early.push(error);
+    const { code, message, fatal } = error;
     if (!fatal) {
       notify(describeProblem(code, message), { stays: true, action: { label: 'Reset the scene', run: reset } });
       return;
@@ -122,27 +131,41 @@ async function start(): Promise<void> {
   /** Everything on the graphics device is made again, on a new canvas. The settings and the view stay. */
   async function restart(lowQuality: boolean): Promise<void> {
     if (lowQuality) store.patch({ 'quality.tier': 'low' });
-    await loading;
-    try {
-      simulation.dispose();
-      stage.dispose();
-    } catch {
-      // A lost device can refuse to be cleaned up, and nothing of it is used again.
+    // In the queue, so that a change of object or weave meanwhile reaches what is made here, and not what is let go.
+    await enqueue(async () => {
+      release();
+      const fresh = canvas.cloneNode() as HTMLCanvasElement;
+      canvas.replaceWith(fresh);
+      canvas = fresh;
+      context = await createGpuContext(canvas, context.backend === 'webgl2');
+      applied = settings['quality.tier'];
+      tier = wantedTier();
+      quality = new QualityController(levelsOf(tier));
+      simulation = await build();
+      state.update({ undoDepth: 0 });
+      touched = false;
+      stage = await openStage();
+      watchDevice();
+      camera.replaceCamera(stage.camera);
+      resize();
+      stopped = false;
+    });
+  }
+
+  /** Frees everything on the graphics device. A lost one can refuse, and nothing of it is used again. */
+  function release(): void {
+    for (const free of [
+      () => simulation.dispose(),
+      () => stage.dispose(),
+      () => void context.renderer.dispose().catch(() => {}),
+      () => context.device?.destroy(),
+    ]) {
+      try {
+        free();
+      } catch {
+        // The others still have to run.
+      }
     }
-    const fresh = canvas.cloneNode() as HTMLCanvasElement;
-    canvas.replaceWith(fresh);
-    canvas = fresh;
-    context = await createGpuContext(canvas, context.backend === 'webgl2');
-    tier = wantedTier();
-    quality = new QualityController(levelsOf(tier));
-    simulation = await build();
-    state.update({ undoDepth: 0 });
-    touched = false;
-    stage = await openStage();
-    watchDevice();
-    camera.replaceCamera(stage.camera);
-    resize();
-    stopped = false;
   }
 
   /** True when the user has done something in the scene that a new simulation would clear. */
@@ -168,10 +191,15 @@ async function start(): Promise<void> {
   let loading: Promise<void> = Promise.resolve();
   let tasks = 0;
   function load(task: () => Promise<void>): void {
-    enqueue(task).catch((error: unknown) => notify(messageOf(error)));
+    // The screen of a stopped app says what there is to say.
+    enqueue(task).catch((error: unknown) => stopped || notify(messageOf(error)));
   }
   function enqueue(task: () => Promise<void>): Promise<void> {
-    const slow = setTimeout(() => notify(LOADING_MESSAGE), QUIET_LOADING_MS);
+    const slow = setTimeout(() => {
+      // Another message stays. A note about a missing file, or an "Undo", matters more than this one.
+      const notice = document.querySelector<HTMLElement>('#notice');
+      if (!stopped && (notice?.hidden || notice?.textContent === LOADING_MESSAGE)) notify(LOADING_MESSAGE);
+    }, QUIET_LOADING_MS);
     tasks++;
     const done = loading.then(task).finally(() => {
       tasks--;
@@ -184,9 +212,21 @@ async function start(): Promise<void> {
   }
 
   async function showObject(source: ObjectSource): Promise<void> {
-    object = await loadObject(source);
-    shown = source;
-    await simulation.loadObject(object);
+    const before = { object, shown };
+    try {
+      object = await loadObject(source);
+      shown = source;
+      // `object` is set before this, because the stage is bound to it as soon as the simulation has it.
+      await simulation.loadObject(object);
+    } catch (error) {
+      // In a stopped app the restart builds what was chosen.
+      if (!stopped) {
+        ({ object, shown } = before);
+        if (settings['object.kind'] === source.kind) store.patch({ 'object.kind': shown.kind });
+        if (isOutOfMemory(error)) handleError({ code: 'out-of-memory', message: messageOf(error), fatal: true });
+      }
+      throw error;
+    }
   }
   async function showPicture(slot: ImageSlot, file: File): Promise<void> {
     const picture = await readImage(file);
@@ -223,11 +263,25 @@ async function start(): Promise<void> {
     if (changed.has('quality.tier') && !stopped) load(() => changeTier());
   });
   async function changeTier(automatic = false): Promise<void> {
+    // The restart makes everything anew, and with the setting of then.
+    if (stopped) return;
+    const setting = settings['quality.tier'];
+    // A new simulation of the same tier would only clear the scene.
+    if (wantedTier() === tier) {
+      applied = setting;
+      quality = new QualityController(levelsOf(tier));
+      resize();
+      return;
+    }
     const old = simulation;
     const oldTier = tier;
     tier = wantedTier();
     const built = await build().catch((error: unknown) => {
       tier = oldTier;
+      // Or the next free frame would try the same tier again, without end.
+      if (automatic) fitting = oldTier as FittingTier;
+      // The panel must not show a tier that is not there.
+      else if (settings['quality.tier'] === setting) store.patch({ 'quality.tier': applied });
       throw error;
     });
     // The user began to pour while the new simulation was made, and it would clear that.
@@ -236,6 +290,7 @@ async function start(): Promise<void> {
       built.dispose();
       return;
     }
+    applied = setting;
     simulation = built;
     // What changed while it was built reached only the old one.
     simulation.applySettings(settings, EVERY_SETTING);
@@ -283,12 +338,28 @@ async function start(): Promise<void> {
 
   function resize(): void {
     const { sharpness, fluidScale, budget } = quality.level;
-    stage.setResolution(innerWidth, innerHeight, Math.min(devicePixelRatio, TIER_SPECS[tier].maxPixelRatio) * sharpness, fluidScale);
     simulation.setBudget(budget);
+    // A hidden frame has no size, and a view of no size cannot be repaired. The next resize does the work.
+    if (innerWidth === 0 || innerHeight === 0) return;
+    stage.setResolution(innerWidth, innerHeight, Math.min(devicePixelRatio, TIER_SPECS[tier].maxPixelRatio) * sharpness, fluidScale);
     camera.resize(innerWidth / innerHeight);
   }
   addEventListener('resize', resize);
   resize();
+
+  /** A move to a screen with another pixel density need not resize the window. */
+  function watchDensity(): void {
+    const density = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+    density.addEventListener('change', () => {
+      resize();
+      watchDensity();
+    }, { once: true });
+  }
+  watchDensity();
+
+  const waiting = early;
+  early = null;
+  waiting.forEach(handleError);
 
   // ---------- automatic quality ----------
 
@@ -374,21 +445,21 @@ async function start(): Promise<void> {
   const isTierChosen = () => fitting !== null || context.backend === 'webgl2' || settings['quality.tier'] !== 'auto' || parameters.has('tier');
   let last = performance.now();
   requestAnimationFrame(function loop(now) {
+    // Asked for first, so that one exception cannot end the loop for good.
+    requestAnimationFrame(loop);
     const seconds = Math.max(0, now - last) / 1000;
     last = now;
-    measureGpu(now);
-    scaleQuality(seconds);
-    opening.frame(seconds, innerWidth / innerHeight, { busy: tasks > 0, chosen: isTierChosen(), touched });
-    frame(seconds);
-    requestAnimationFrame(loop);
+    try {
+      measureGpu(now);
+      scaleQuality(seconds);
+      // Without a size there is no place on the screen to pour at.
+      if (innerWidth && innerHeight) opening.frame(seconds, innerWidth / innerHeight, { busy: tasks > 0, chosen: isTierChosen(), touched });
+      frame(seconds);
+    } catch (error) {
+      if (!stopped) console.error(error);
+      handleError({ code: 'unstable', message: messageOf(error), fatal: true });
+    }
   });
-}
-
-/** Until the real simulations are built, the plain address leads to the stand-in. */
-function stubLink() {
-  const address = new URL(location.href);
-  address.searchParams.set('sim', 'stub');
-  return { label: 'Open the stand-in simulation', href: address.href };
 }
 
 function messageOf(error: unknown): string {

@@ -15,6 +15,7 @@ import { createHint } from './hint';
 import { createPanel, type AdapterInfo } from './panel/panel';
 import { notify } from './screens';
 import { createTiltGauge } from './tiltGauge';
+import { brightness, titleColour } from './titleColour';
 import { createToolbar, type Actions } from './toolbar';
 
 export { TOOLS } from './icons';
@@ -48,11 +49,12 @@ export function createInterface({ store, state, actions, adapter, onCovered }: P
   const gauge = createTiltGauge(store, state);
   const library = el('div', { class: 'library' });
 
-  followScene(store, drops.paint);
+  const title = el('h1', {}, 'Fluid Fabric');
+  followScene(store, title, drops.paint);
   keepKeysForTheScene(root);
   frameKeyboardFocus(document.querySelector<HTMLElement>('#scene')!);
   root.append(
-    el('header', { class: 'corner' }, el('h1', {}, 'Fluid Fabric'), library),
+    el('header', { class: 'corner' }, title, library),
     el('div', { class: 'dock' }, gauge.element, hint.element, toolbar.element),
     panel.element,
   );
@@ -104,11 +106,10 @@ function createDrops(store: SettingsStore) {
   };
 }
 
-/** The interface is light over a light background and dark over a dark one. */
-function followScene(store: SettingsStore, onChange: () => void): void {
-  const brightness = (hex: string) => [1, 3, 5]
-    .reduce((sum, at, i) => sum + (parseInt(hex.slice(at, at + 2), 16) / 255) ** 2.2 * [0.21, 0.72, 0.07][i]!, 0);
+/** The interface is light over a light background and dark over a dark one. The title has its own colour. */
+function followScene(store: SettingsStore, title: HTMLElement, onChange: () => void): void {
   const update = () => {
+    title.style.color = titleColour(store.values) ?? '';
     const { 'background.mode': mode, 'background.colorA': a, 'background.colorB': b } = store.values;
     const light = mode === 'solid' ? brightness(a) : (brightness(a) + brightness(b)) / 2;
     // Between the two limits the interface stays as it is, so that it does not flicker while a colour is dragged.

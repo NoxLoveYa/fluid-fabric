@@ -47,8 +47,8 @@ test('a replaced object and a replaced simulation are let go of', async ({ page 
     const kept = { simulation: new WeakRef<object>(old), fabric: new WeakRef(old.fabric) };
     app.patchSettings({ 'object.kind': 'sphere' });
     await app.advance(2);
-    // A change of tier makes a new simulation.
-    app.patchSettings({ 'quality.tier': 'medium' });
+    // A change of tier makes a new simulation. The automatic one here is medium.
+    app.patchSettings({ 'quality.tier': 'high' });
     await app.advance(2);
     return kept;
   });

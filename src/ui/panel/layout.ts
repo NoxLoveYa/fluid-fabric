@@ -127,6 +127,3 @@ export const optionLabel = (option: string) => OPTION_LABELS[option] ?? option[0
 /** Under a picture there is less room. */
 const TILE_LABELS: Readonly<Record<string, string>> = { balloonDog: 'Balloon', upload: 'Yours' };
 export const tileLabel = (option: string) => TILE_LABELS[option] ?? optionLabel(option);
-
-/** Options that are left out. Empty since the library asks for the file that an option needs. */
-export const NEEDS_FILE: ReadonlySet<string> = new Set();
