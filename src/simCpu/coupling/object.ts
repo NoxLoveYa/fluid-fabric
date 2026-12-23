@@ -11,11 +11,45 @@ import {
 const SPECK_MASS = 0.2;
 const SPLASH_SPEED = 1.6;
 
+/**
+ * The gradient of the distance and the distance at a place, into `out`: sampleField of src/geometry/distanceField.ts
+ * for all four channels at once.
+ */
+export function readField({ resolution, data }: DistanceField, x: number, y: number, z: number, out: Float64Array): void {
+  const scale = resolution / (2 * HALF_EXTENT);
+  const last = resolution - 1;
+  let gx = (x + HALF_EXTENT) * scale - 0.5, gy = (y + HALF_EXTENT) * scale - 0.5, gz = (z + HALF_EXTENT) * scale - 0.5;
+  gx = gx > last ? last : gx > 0 ? gx : 0;
+  gy = gy > last ? last : gy > 0 ? gy : 0;
+  gz = gz > last ? last : gz > 0 ? gz : 0;
+  let ix = gx | 0, iy = gy | 0, iz = gz | 0;
+  if (ix === last) ix--;
+  if (iy === last) iy--;
+  if (iz === last) iz--;
+  const fx = gx - ix, fy = gy - iy, fz = gz - iz;
+  const row = resolution * 4;
+  const slice = row * resolution;
+  const at = ((iz * resolution + iy) * resolution + ix) * 4;
+  const b = at + row, c = at + slice, d = c + row;
+  for (let k = 0; k < 4; k++) {
+    const e = data[at + k]!, f = data[b + k]!, g = data[c + k]!, h = data[d + k]!;
+    const near = e + (data[at + 4 + k]! - e) * fx;
+    const up = f + (data[b + 4 + k]! - f) * fx;
+    const back = g + (data[c + 4 + k]! - g) * fx;
+    const far = h + (data[d + 4 + k]! - h) * fx;
+    const low = near + (up - near) * fy;
+    out[k] = low + (back + (far - back) * fy - low) * fz;
+  }
+}
+
 export class ObjectContact {
   /** The gradient of the distance, then the distance, at the last sampled place. */
   private readonly sample = new Float64Array(4);
   /** The distance at the voxel centres alone, to pass over particles that are far from the object. */
   private readonly coarse: Float32Array;
+  /** Voxels per unit, and half the diagonal of a voxel. */
+  private readonly scale: number;
+  private readonly slack: number;
 
   constructor(
     private readonly field: DistanceField, private readonly spacing: number, private readonly radius: number,
@@ -24,6 +58,8 @@ export class ObjectContact {
   ) {
     this.coarse = new Float32Array(field.resolution ** 3);
     for (let i = 0; i < this.coarse.length; i++) this.coarse[i] = field.data[i * 4 + 3]!;
+    this.scale = 1 / voxelSize(field.resolution);
+    this.slack = 0.87 * voxelSize(field.resolution);
   }
 
   /** The density and spring corrections, then out of the object. */
@@ -42,7 +78,7 @@ export class ObjectContact {
       }
       let px = x[i * 3]! + dx, py = x[i * 3 + 1]! + dy, pz = x[i * 3 + 2]! + dz;
       if (this.near(px, py, pz, touching)) {
-        this.read(px, py, pz);
+        readField(this.field, px, py, pz, sample);
         const distance = sample[3]!;
         if (distance < touching) {
           bits[i] = bits[i]! | ON_OBJECT;
@@ -76,7 +112,7 @@ export class ObjectContact {
       }
       let flags = bits[i]! & ~ADHERES;
       if (this.near(x[i3]!, x[i3 + 1]!, x[i3 + 2]!, radius + reach)) {
-        this.read(x[i3]!, x[i3 + 1]!, x[i3 + 2]!);
+        readField(this.field, x[i3]!, x[i3 + 1]!, x[i3 + 2]!, sample);
         const distance = sample[3]!;
         const size = Math.max(Math.sqrt(sample[0]! ** 2 + sample[1]! ** 2 + sample[2]! ** 2), 1e-6);
         const nx = sample[0]! / size, ny = sample[1]! / size, nz = sample[2]! / size;
@@ -122,37 +158,12 @@ export class ObjectContact {
   /** False where the object is certainly farther than `within`. */
   private near(x: number, y: number, z: number, within: number): boolean {
     const { resolution } = this.field;
-    const h = voxelSize(resolution);
+    const { scale } = this;
     const last = resolution - 1;
-    const ix = Math.min(last, Math.max(0, Math.floor((x + HALF_EXTENT) / h)));
-    const iy = Math.min(last, Math.max(0, Math.floor((y + HALF_EXTENT) / h)));
-    const iz = Math.min(last, Math.max(0, Math.floor((z + HALF_EXTENT) / h)));
-    // Half the diagonal of a voxel.
-    return this.coarse[(iz * resolution + iy) * resolution + ix]! - 0.87 * h < within;
-  }
-
-  private read(x: number, y: number, z: number): void {
-    const { resolution, data } = this.field;
-    const h = voxelSize(resolution);
-    const last = resolution - 1;
-    const gx = Math.min(last, Math.max(0, (x + HALF_EXTENT) / h - 0.5));
-    const gy = Math.min(last, Math.max(0, (y + HALF_EXTENT) / h - 0.5));
-    const gz = Math.min(last, Math.max(0, (z + HALF_EXTENT) / h - 0.5));
-    const ix = Math.min(last - 1, gx | 0);
-    const iy = Math.min(last - 1, gy | 0);
-    const iz = Math.min(last - 1, gz | 0);
-    const fx = gx - ix, fy = gy - iy, fz = gz - iz;
-    const row = resolution * 4;
-    const slice = row * resolution;
-    const at = ((iz * resolution + iy) * resolution + ix) * 4;
-    for (let c = 0; c < 4; c++) {
-      const o = at + c;
-      const a = data[o]! + (data[o + 4]! - data[o]!) * fx;
-      const b = data[o + row]! + (data[o + row + 4]! - data[o + row]!) * fx;
-      const d = data[o + slice]! + (data[o + slice + 4]! - data[o + slice]!) * fx;
-      const e = data[o + slice + row]! + (data[o + slice + row + 4]! - data[o + slice + row]!) * fx;
-      const low = a + (b - a) * fy;
-      this.sample[c] = low + (d + (e - d) * fy - low) * fz;
-    }
+    let ix = ((x + HALF_EXTENT) * scale) | 0, iy = ((y + HALF_EXTENT) * scale) | 0, iz = ((z + HALF_EXTENT) * scale) | 0;
+    ix = ix > last ? last : ix > 0 ? ix : 0;
+    iy = iy > last ? last : iy > 0 ? iy : 0;
+    iz = iz > last ? last : iz > 0 ? iz : 0;
+    return this.coarse[(iz * resolution + iy) * resolution + ix]! - this.slack < within;
   }
 }

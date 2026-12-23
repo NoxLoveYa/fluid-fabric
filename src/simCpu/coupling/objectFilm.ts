@@ -3,9 +3,10 @@
 
 import type { Settings } from '../../contracts/settings';
 import { FLUID_IDS } from '../../contracts/settings';
-import { HALF_EXTENT, sampleField, type DistanceField } from '../../geometry/distanceField';
+import { HALF_EXTENT, type DistanceField } from '../../geometry/distanceField';
 import { linearColor } from '../../sim/coupling/maps/params';
-import { FLUID_MASK, type Particles, random } from '../fluid/particles';
+import { ADHERES, FLUID_MASK, type Particles, random } from '../fluid/particles';
+import { readField } from './object';
 
 /** Voxels on a side. */
 export const FILM_SIZE = 48;
@@ -30,6 +31,7 @@ export class ObjectFilm {
   private strength: number[] = [];
   private drying: number[] = [];
   private ticks = 0;
+  private readonly sample = new Float64Array(4);
 
   constructor(private readonly field: DistanceField, private readonly reach: number) {}
 
@@ -59,17 +61,17 @@ export class ObjectFilm {
   }
 
   private trace({ x, bits, share, live }: Particles): void {
-    const { field, voxels, reach } = this;
+    const { field, voxels, reach, sample } = this;
     const size = FILM_SIZE;
     for (let i = this.ticks % TRACE_EVERY; i < live; i += TRACE_EVERY) {
       const mass = share[i]!;
-      if (!(mass > 0)) continue;
+      // Only what a contact has marked as near a surface can be within the reach of the object.
+      if (!(mass > 0) || !(bits[i]! & ADHERES)) continue;
       let px = x[i * 3]!, py = x[i * 3 + 1]!, pz = x[i * 3 + 2]!;
-      const distance = sampleField(field, px, py, pz);
+      readField(field, px, py, pz, sample);
+      const distance = sample[3]!;
       if (distance >= reach) continue;
-      const gx = sampleField(field, px, py, pz, 0);
-      const gy = sampleField(field, px, py, pz, 1);
-      const gz = sampleField(field, px, py, pz, 2);
+      const gx = sample[0]!, gy = sample[1]!, gz = sample[2]!;
       const back = distance / Math.max(Math.sqrt(gx * gx + gy * gy + gz * gz), 1e-6);
       px -= gx * back;
       py -= gy * back;

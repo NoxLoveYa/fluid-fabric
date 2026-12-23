@@ -49,6 +49,9 @@ export class FabricContact implements FluidContact, Contacts {
   private readonly weight: Float64Array;
   readonly surface: Float64Array;
   private numbers = new Float32Array(0);
+  /** By cell, made when first asked for in a substep: the stretch of the cell and the half width of its threads. */
+  private readonly stretch: Float64Array;
+  private readonly stretched: Int32Array;
   /** Seconds of the inner step of the fabric, whose last movement is its velocity. */
   private inner = 1;
   private type: Settings['fabric.type'] = 'nylon';
@@ -69,6 +72,8 @@ export class FabricContact implements FluidContact, Contacts {
     this.u = new Float64Array(capacity);
     this.v = new Float64Array(capacity);
     this.reach = sideReach(spacing);
+    this.stretch = new Float64Array(fabric.count * 3);
+    this.stretched = new Int32Array(fabric.count);
   }
 
   /** Once per frame: the numbers of the substeps. */
@@ -307,15 +312,24 @@ export class FabricContact implements FluidContact, Contacts {
   /** How open the weave is at the contact of a particle, with the stretch of its cell. */
   private clearance(cell: number, u: number, v: number): number {
     if (this.type === 'latex') return -1;
-    const { columns, cellRows, rest, position: p } = this.fabric;
+    const { columns, cellRows } = this.fabric;
+    const { stretch } = this;
     const i = cell % columns;
     const j = (cell - i) / columns;
-    const a = cell * 4;
-    const east = this.nearest.vertexAt(i + 1, j) * 4;
-    const north = this.nearest.vertexAt(i, j + 1) * 4;
-    const strainU = lengthBetween(p, a, east) / rest[cell * 6]!;
-    const strainV = lengthBetween(p, a, north) / rest[cell * 6 + 1]!;
-    return this.openings.clearance((i + u) / columns, (j + v) / cellRows, strainU, strainV);
+    const o = cell * 3;
+    if (this.stretched[cell] !== this.substeps) {
+      this.stretched[cell] = this.substeps;
+      const { rest, position: p } = this.fabric;
+      const a = cell * 4;
+      const east = this.nearest.vertexAt(i + 1, j) * 4;
+      const north = this.nearest.vertexAt(i, j + 1) * 4;
+      stretch[o] = lengthBetween(p, a, east) / rest[cell * 6]!;
+      stretch[o + 1] = lengthBetween(p, a, north) / rest[cell * 6 + 1]!;
+      stretch[o + 2] = this.openings.halfWidth(stretch[o]!, stretch[o + 1]!);
+    }
+    return this.openings.clearance(
+      (i + u) / columns, (j + v) / cellRows, stretch[o + 2]!, stretch[o]!, stretch[o + 1]!,
+    );
   }
 
   /** A seed that differs from particle to particle and substep to substep. */
