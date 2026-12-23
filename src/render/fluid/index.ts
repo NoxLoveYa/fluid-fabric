@@ -1,11 +1,11 @@
-// The passes of the fluid: way of the light through it, raw depth, smooth depth and outline, then the surface.
+// The passes of the fluid: raw depth, way of the light through it, smooth depth and outline, then the surface.
 //
 // | Pass      | Size             | Content                                                                    |
 // |-----------|------------------|----------------------------------------------------------------------------|
 // | coarse    | a quarter        | sums of distance and radius, as weights for the next one                   |
-// | thickness | half             | way of the light through each of the four fluids                           |
 // | scale     | a quarter + mips | mean distance, radius and thickness of the body, which set the blur        |
-// | depth     | full             | distance of the nearest surface, 1 where that is fluid and 0 for the object |
+// | depth     | full             | distance of the nearest surface, 1 + index of its fluid, 0 for the object  |
+// | thickness | half             | way of the light through each of the four fluids                           |
 // | smooth    | full, four times | distance and outline without bumps                                         |
 // | surface   | full             | normal, outline and distance                                               |
 //
@@ -86,7 +86,7 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
   const { raw, ping, pong } = targets;
   const coarse = targets.scale.texture;
   const smoothed = [
-    pass(smoothing(raw.texture, coarse, look, [1, 0], false), ping), pass(smoothing(ping.texture, coarse, look, [0, 1], false), pong),
+    pass(smoothing(raw.texture, coarse, look, [1, 0], false, true), ping), pass(smoothing(ping.texture, coarse, look, [0, 1], false), pong),
     pass(smoothing(pong.texture, coarse, look, [1, 0], true), ping), pass(smoothing(ping.texture, coarse, look, [0, 1], true), pong),
     pass(surfaceOf(pong.texture, coarse, look), targets.surface),
   ];
@@ -97,7 +97,7 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
   behind.renderOrder = -1;
   const shapes = { particle: particleShape(), string: stringShape() };
   const materials = Object.values(shapes).map((shape) => ({
-    coarse: coarseMaterial(shape, look), thickness: thicknessMaterial(shape, place), depth: depthMaterial(shape), shadow: shadowMaterial(shape, look),
+    coarse: coarseMaterial(shape, look), thickness: thicknessMaterial(shape, raw.texture, look), depth: depthMaterial(shape), shadow: shadowMaterial(shape, look),
   }));
   let drawn: readonly { readonly outputs: InstancedOutputs; readonly meshes: readonly InstancedMesh[] }[] = [];
   const shadow: InstancedMesh[] = [];
@@ -171,8 +171,8 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
       }
       setFluidCamera(look, camera);
       draw(renderer, scenes.coarse, camera, targets.coarse);
-      draw(renderer, scenes.thickness, camera, targets.thickness);
       draw(renderer, scenes.depth, camera, raw);
+      draw(renderer, scenes.thickness, camera, targets.thickness);
       for (const { quad, to } of [scale, ...smoothed]) {
         renderer.setRenderTarget(to);
         quad.render(renderer);

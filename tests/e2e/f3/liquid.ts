@@ -1,4 +1,4 @@
-﻿// Fluid made by hand: ropes, runs over the fabric, pools, drops and strings, at the particle spacing of a tier, with a
+// Fluid made by hand: ropes, runs over the fabric, pools, drops and strings, at the particle spacing of a tier, with a
 // little disorder, and moving. It stands in for the simulation, whose outputs have the same form.
 
 import { DynamicDrawUsage, InstancedBufferAttribute, Vector3 } from 'three/webgpu';
@@ -126,14 +126,19 @@ export class Liquid {
 /** The fabric as a surface to pour on. */
 export class Skin {
   readonly size: readonly [number, number];
-  /** The highest place. */
   readonly top: readonly [number, number];
   constructor(private readonly fabric: FabricOutputs) {
     this.size = fabric.uvWorldSize;
-    const { position, cells: [nu] } = fabric;
-    let best = 0;
-    for (let i = 0; i < fabric.vertexCount; i++) if (position.getY(i) > position.getY(best)) best = i;
-    this.top = [(best % (nu + 1)) / nu, Math.floor(best / (nu + 1)) / fabric.cells[1]];
+    this.top = this.highest(() => true);
+  }
+  /** The highest place of those that fit. */
+  highest(fits: (point: Vector3) => boolean): readonly [number, number] {
+    const { position, vertexCount, cells: [nu, nv] } = this.fabric;
+    let [best, height] = [0, -Infinity];
+    for (let i = 0; i < vertexCount; i++) {
+      if (position.getY(i) > height && fits(new Vector3().fromBufferAttribute(position, i))) [best, height] = [i, position.getY(i)];
+    }
+    return [(best % (nu + 1)) / nu, Math.floor(best / (nu + 1)) / nv];
   }
   at(u: number, v: number): { at: Vector3; normal: Vector3 } {
     const [nu, nv] = this.fabric.cells;
@@ -148,9 +153,9 @@ export class Skin {
 }
 
 /** A pour over the top of the fabric: rope, pool, runs of different length, and drops that hang below. */
-export function pour(liquid: Liquid, skin: Skin, fluid: number, options: { readonly rope?: number; readonly shift?: number; readonly runs?: number; readonly thick?: number } = {}): void {
-  const { rope = 0.02, shift = 0, runs = 7, thick = 1 } = options;
-  const [u0, v0] = [skin.top[0], skin.top[1] + shift / skin.size[1]];
+export function pour(liquid: Liquid, skin: Skin, fluid: number, options: { readonly rope?: number; readonly shift?: number; readonly runs?: number; readonly thick?: number; readonly at?: readonly [number, number] } = {}): void {
+  const { rope = 0.02, shift = 0, runs = 7, thick = 1, at = skin.top } = options;
+  const [u0, v0] = [at[0], at[1] + shift / skin.size[1]];
   const [wu, wv] = skin.size;
   if (rope > 0) {
     const foot = skin.at(u0, v0);

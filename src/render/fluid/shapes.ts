@@ -6,7 +6,7 @@ import {
 } from 'three/webgpu';
 import {
   attribute, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cross, Discard, dot, float, Fn, interleavedGradientNoise, int, ivec2, length, max, min, mix,
-  normalize, positionGeometry, positionWorld, screenCoordinate, select, sqrt, texture, varying, vec2, vec3, vec4, viewZToPerspectiveDepth,
+  normalize, positionGeometry, positionWorld, screenCoordinate, screenUV, select, smoothstep, sqrt, texture, varying, vec2, vec3, vec4, viewZToPerspectiveDepth,
 } from 'three/tsl';
 import type { InstancedOutputs, ParticleOutputs, SegmentOutputs } from '../../contracts/simulation';
 import { shadeOf, type FluidLook } from './look';
@@ -19,6 +19,9 @@ export type InstancedMesh = Mesh<InstancedBufferGeometry>;
 
 /** Neighbours overlap, so each shape adds only this share of its depth to the thickness. */
 const SHARE = { particle: 0.42, string: 0.6 } as const;
+
+/** What lies this far behind the surface belongs to another strand. */
+const ANOTHER = [0.045, 0.08] as const;
 
 /** What the passes need from a shape. All vectors are in the scene. */
 interface Shape {
@@ -130,7 +133,7 @@ function cast(shape: Shape) {
 const facing = (shape: Shape, middle: Vec3, grow?: Float) => shape.corner(normalize(cameraPosition.sub(middle)), grow);
 const middleOf = (shape: Shape) => (shape.share === SHARE.particle ? attribute('centre', 'vec4').xyz : mix(attribute('endA', 'vec4').xyz, attribute('endB', 'vec4').xyz, 0.5));
 
-/** Writes the distance to the nearest surface along the view, and 1 where there is fluid. */
+/** Writes the distance to the nearest surface along the view, and 1 plus the index of the fluid. */
 export function depthMaterial(shape: Shape): NodeMaterial {
   const material = new NodeMaterial();
   material.name = 'fluid-depth';
@@ -140,10 +143,11 @@ export function depthMaterial(shape: Shape): NodeMaterial {
     return { hit, z: cameraViewMatrix.mul(vec4(positionWorld.add(ray.mul(hit.x)), 1)).z };
   };
   material.depthNode = viewZToPerspectiveDepth(away().z, cameraNear, cameraFar);
+  const fluid = flat(shape.fluid);
   material.fragmentNode = Fn(() => {
     const { hit, z } = away();
     Discard(hit.x.greaterThan(hit.y));
-    return vec4(z.negate(), 1, 0, 1);
+    return vec4(z.negate(), fluid.add(1), 0, 1);
   })();
   return material;
 }
@@ -171,8 +175,11 @@ function adding(name: string): NodeMaterial {
   return material;
 }
 
-/** Sums the way that light takes through each of the four fluids. `sceneDistance` hides what is behind the object. */
-export function thicknessMaterial(shape: Shape, sceneDistance: () => Float): NodeMaterial {
+/**
+ * Sums the way that light takes through each of the four fluids. `raw` is the picture of the depth pass. It hides what
+ * is behind the object, and what is behind another strand as far as that strand is opaque.
+ */
+export function thicknessMaterial(shape: Shape, raw: Texture, look: FluidLook): NodeMaterial {
   const material = adding('fluid-thickness');
   material.positionNode = facing(shape, middleOf(shape));
   const index = int(shape.fluid.add(0.5));
@@ -180,8 +187,11 @@ export function thicknessMaterial(shape: Shape, sceneDistance: () => Float): Nod
   material.fragmentNode = Fn(() => {
     const { hit } = cast(shape);
     const z = cameraViewMatrix.mul(vec4(positionWorld, 1)).z.negate();
-    Discard(hit.x.greaterThan(hit.y).or(z.greaterThan(sceneDistance().add(shape.radius))));
-    return which.mul(hit.y.sub(hit.x).mul(shape.share));
+    const front = texture(raw).load(ivec2(screenUV.mul(look.size))).rg.toVar();
+    Discard(hit.x.greaterThan(hit.y).or(front.y.lessThan(0.5)));
+    const opaque = look.body.element(int(front.y.sub(0.5))).w.mul(look.spacing).mul(-2).exp().oneMinus();
+    const hidden = smoothstep(...ANOTHER, z.sub(front.x)).mul(opaque);
+    return which.mul(hit.y.sub(hit.x).mul(shape.share)).mul(hidden.oneMinus());
   })();
   return material;
 }

@@ -53,7 +53,9 @@ export function shadeFluid(look: FluidLook, environment: Texture, openness: Open
   const deep = exp(total.div(-0.05)).oneMinus();
   const wrapped = max(dot(normal, look.toLight).add(0.35).div(1.35), 0);
   const inside = color.mul(luminance.max(0.02).pow(deep.mul(0.42)));
-  const body = inside.mul(soft(normal, 1).mul(open).add(look.keyColor.mul(wrapped.mul(lit)).div(Math.PI))).toVar();
+  // Dense fluid is lit by the key light more than by its surroundings, which models its round shape.
+  const dense = exp(scattered.mul(-0.12)).oneMinus().mul(luminance.oneMinus().pow(3)).toVar();
+  const body = inside.mul(soft(normal, 1).mul(open).mul(dense.mul(-0.5).add(1)).add(look.keyColor.mul(wrapped.pow(dense.add(1)).mul(lit).mul(dense.mul(0.35).add(1))).div(Math.PI))).toVar();
   const rim = color.mul(facing.oneMinus().pow(3)).mul(soft(normal, 0.8)).mul(open).mul(0.9);
   // Thin parts glow when the light stands behind them.
   const thin = exp(scattered.mul(-0.16));
@@ -66,10 +68,12 @@ export function shadeFluid(look: FluidLook, environment: Texture, openness: Open
   const seen = openness.toward(position, normal, mirrored).mul(0.9).add(0.1);
   const mirror = soft(mirrored, roughness).mul(seen).mul(fresnel);
   const half = normalize(look.toLight.sub(ray));
-  const alpha = max(roughness, 0.17).pow(2).toVar();
+  const alpha = max(roughness, 0.22).pow(2).toVar();
   const spread = dot(normal, half).max(0).pow(2).mul(alpha.mul(alpha).sub(1)).add(1);
-  const spot = alpha.mul(alpha).div(spread.mul(spread).mul(4 * Math.PI)).min(60).mul(0.09);
-  const highlight = look.keyColor.mul(spot).mul(smoothstep(0, 0.15, dot(normal, look.toLight))).mul(lit);
+  const spot = alpha.mul(alpha).div(spread.mul(spread).mul(4 * Math.PI)).min(60).mul(0.13);
+  // A thick glossy liquid has a soft glow around the crisp highlight.
+  const sheen = dot(normal, half).max(0).pow(22).mul(0.08);
+  const highlight = look.keyColor.mul(spot.add(sheen)).mul(smoothstep(0, 0.15, dot(normal, look.toLight))).mul(lit);
 
   // A clear drop works as a lens: it gathers the key light on the side away from it.
   const across = (v: Vec3) => v.sub(ray.mul(dot(v, ray)));

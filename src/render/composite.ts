@@ -8,6 +8,15 @@ import { shadeFluid } from './fluid/shading';
 import { distanceAt, within } from './fluid/shapes';
 import type { Openness } from './scene/object';
 
+/** Where to read the way of the light: the middle and two rings. */
+const WAY_TAPS: readonly (readonly [number, number])[] = [[0, 0], ...[0, 1, 2, 3, 4, 5, 6, 7].map((k): [number, number] => {
+  const [away, angle] = [k % 2 ? 1.3 : 0.65, (k * Math.PI) / 4 + 0.3];
+  return [Math.cos(angle) * away, Math.sin(angle) * away];
+})];
+
+/** Surfaces this far apart hardly share their colour. */
+const SAME_STRAND = 0.035;
+
 /** Fluid sinks into a thread over this distance, as a share of the particle spacing, so that no hard line shows. */
 const SINK = 0.35;
 
@@ -126,12 +135,20 @@ function withFluid({ base, cloth, fluid, environment, openness }: CompositeInput
         const bend = max(change(0, 1), change(0, 2));
         const normal = normalize(look.cameraWorld.mul(vec4(tilt, max(tilt.dot(tilt).oneMinus(), 1e-4).sqrt(), 0)).xyz).toVar();
 
-        // The way of the light, smoothed as much as the surface. Near the outline it is divided by the share that is fluid.
-        const step = vec2(1.5).div(look.size.mul(0.5));
-        const around = [[-1, -1], [1, -1], [-1, 1], [1, 1]]
-          .map(([x, y]) => texture(fluid.thickness, screenUV.add(step.mul(vec2(x!, y!)))).level(float(1.6)))
-          .reduce<Node<'vec4'>>((a, b) => a.add(b), vec4(0)).mul(0.25).toVar();
-        const raw = max(around.x.add(around.y).add(around.z).add(around.w), 1e-6).toVar();
+        // The way of the light, smoothed as much as the surface, but only over places on the same strand. Near the
+        // outline it is divided by the share that is fluid.
+        const reachOut = vec2(look.level.mul(0.5).exp2().mul(1.5)).div(look.size.mul(0.5)).toVar();
+        const around = vec4(0).toVar();
+        const counted = float(1e-4).toVar();
+        for (const [x, y] of WAY_TAPS) {
+          const at = screenUV.add(reachOut.mul(vec2(x, y))).toVar();
+          const there = texture(fluid.surface).load(within(ivec2(at.mul(look.size)), last)).toVar();
+          const step = there.w.sub(surface.w).div(min(look.spacing.mul(2.5), SAME_STRAND)).toVar();
+          const alike = exp(step.mul(step).negate()).mul(there.z.greaterThan(0.05).select(1, 0)).add(1e-3).toVar();
+          around.addAssign(texture(fluid.thickness, at).level(look.level.mul(0.4)).mul(alike));
+          counted.addAssign(alike);
+        }
+        around.divAssign(counted);        const raw = max(around.x.add(around.y).add(around.z).add(around.w), 1e-6).toVar();
         const whole = max(raw.div(max(outline, 0.45)), look.spacing.mul(0.9)).toVar();
         const way = around.mul(whole.div(raw)).toVar();
 

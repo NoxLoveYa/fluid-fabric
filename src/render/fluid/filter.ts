@@ -22,7 +22,7 @@ const RANGE = 4;
 /** And at this distance in the scene they always are. */
 const APART = 0.08;
 /** Width of the blur over the thickness of the body, and its limits over the radius of a particle. */
-const SPREAD = { body: 0.6, least: 0.7, most: 2.2 } as const;
+const SPREAD = { body: 0.52, least: 0.7, most: 2 } as const;
 
 /** Mean distance, radius of the particles and thickness of the body around a place. W is 0 far from any fluid. */
 export function surroundings(coarse: Texture, look: FluidLook) {
@@ -43,11 +43,15 @@ export function blurOf(look: FluidLook, around: ReturnType<typeof surroundings>)
  * Where G is 0 the raw picture holds the distance of the object. A place that the object covers says nothing about the
  * outline of the fluid behind it, so it does not count.
  */
-export function smoothing(source: Texture, coarse: Texture, look: FluidLook, along: readonly [number, number], fine: boolean): Node<'vec4'> {
+export function smoothing(source: Texture, coarse: Texture, look: FluidLook, along: readonly [number, number], fine: boolean, raw = false): Node<'vec4'> {
   return Fn(() => {
     const at = ivec2(screenCoordinate.xy).toVar();
     const last = ivec2(look.size).sub(1);
-    const load = (offset: Node<'int'>) => texture(source).load(within(at.add(ivec2(...along).mul(ivec2(offset, offset))), last)).rg;
+    const load = (offset: Node<'int'>) => {
+      const texel = texture(source).load(within(at.add(ivec2(...along).mul(ivec2(offset, offset))), last)).rg;
+      // The raw picture holds 1 plus the index of the fluid.
+      return raw ? texel.min(vec2(1e6, 1)) : texel;
+    };
     const here = load(int(0)).toVar();
     const result = vec4(here, 0, 1).toVar();
     const around = surroundings(coarse, look);
