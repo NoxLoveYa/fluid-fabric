@@ -9,6 +9,8 @@
 @group(0) @binding(7) var<storage, read> fabricState: array<u32>;
 @group(0) @binding(8) var cellMap: texture_storage_2d<rgba8unorm, write>;  // alive, damage
 
+const HAIRLINE = 0.25;
+
 fn index(i: i32, j: i32) -> u32 {
   let size = vec2i(params.grid.xy);
   let row = select(clamp(j, 0, size.y - 1), (j + size.y) % size.y, params.grid.z == 1u);
@@ -116,9 +118,13 @@ fn renderVertices(@builtin(global_invocation_id) id: vec3u) {
   let damage = f32((word >> 8u) & 255u) / 255.0;
   outPosition[id.x] = vec4f(x, select(1.0, area.x / max(area.y, 1e-12), area.y > 0.0));
   outNormal[id.x] = vec4f(normal, damage);
-  outTangent[id.x] = vec4f(t / max(length(t), 1e-12), f32((word >> 16u) & 255u) / 255.0);
+  let age = f32((word & CURL) >> 16u) / 63.0;
+  outTangent[id.x] = vec4f(t / max(length(t), 1e-12), age);
   outStrain[id.x] = vec4f(select(vec2f(1.0), along / max(sides, vec2f(1.0)), sides > vec2f(0.0)), asin(clamp(cosine, -1.0, 1.0)), 0.0);
   if (i < i32(params.grid.x) && j < last) {
-    textureStore(cellMap, vec2i(i, j), vec4f(select(1.0, 0.0, (word & DEAD) != 0u || besideBridge(i, j)), damage, 0.0, 1.0));
+    var alive = select(1.0, 0.0, (word & DEAD) != 0u || besideBridge(i, j));
+    // A fresh cut is a hairline: the renderer draws less of a gone cell that is not quite gone.
+    if ((word & (DEAD | YOUNG)) == (DEAD | YOUNG)) { alive = HAIRLINE * max(0.0, 1.0 - 2.0 * age); }
+    textureStore(cellMap, vec2i(i, j), vec4f(alive, damage, 0.0, 1.0));
   }
 }

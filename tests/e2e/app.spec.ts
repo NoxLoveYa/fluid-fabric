@@ -106,11 +106,8 @@ test('the wet fabric can be pulled', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-/**
- * Share of the band that tells a hole from a whole net. A mended net measures under 0.003 of it once it lies still; how
- * far this drag rips depends on the frame timing, from about 0.005 of the band to 0.1.
- */
-const SEEN = 0.003;
+/** Share of the band that tells a hole from a whole net. A mended net measures under 0.003 of it once it lies still. */
+const SEEN = 0.01;
 
 test('the net rips under the mouse, and one click on Undo mends it', async ({ page }) => {
   const errors = collectErrors(page);
@@ -137,6 +134,7 @@ test('the net rips under the mouse, and one click on Undo mends it', async ({ pa
   await page.screenshot({ path: `${TEAR_SHOTS}app-tear.png` });
   await page.mouse.up();
   await page.waitForTimeout(2500);
+  await page.screenshot({ path: `${TEAR_SHOTS}app-tear-released.png` });
   expect(await changed(page, whole, await page.screenshot({ clip: middle })), 'the hole stays').toBeGreaterThan(SEEN);
   await undo.click();
   await expect(undo).toHaveAttribute('aria-disabled', 'true');

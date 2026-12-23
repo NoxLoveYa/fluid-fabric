@@ -97,7 +97,9 @@ export class CpuWorld {
     tearing.plan(settings['fabric.type'], settings['fabric.tearStrength'], timeScale, input.seconds);
     const uniforms = tools.uniforms(settings);
     const released = tools.freeFor(ticks * substeps * iterations * inner);
-    const params = this.params({ inner, iterations, gravity: input.gravity, released, tear: tearing.solver() }, uniforms);
+    const tear = tearing.solver();
+    fabric.tearGuide = tear.guide;
+    const params = this.params({ inner, iterations, gravity: input.gravity, released, tear }, uniforms);
     const spacingV = (this.grid.uvWorldSize[1] * PRETENSION) / this.grid.cells[1];
 
     const cut = tearing.prepare();

@@ -51,7 +51,7 @@ export interface Step {
   /** Seconds that no tool has held the fabric. */
   readonly released?: number;
   /** What tearing does to the solver (tearing/tearing.ts). */
-  readonly tear?: { readonly guide: number; readonly curl: number; readonly shrink: number };
+  readonly tear?: { readonly curl: number; readonly shrink: number };
 }
 
 export function writeParams(
@@ -80,8 +80,8 @@ export function packParams(grid: ParamsGrid, step: Step, tools: readonly ToolUni
   words.set([tools.length, step.iterations], 20);
   const guide = GUIDE_FREQUENCY ** 2 * squared;
   floats.set([(grid.uvWorldSize[1] * PRETENSION) / grid.cells[1], step.released ?? 0, guide / (1 + guide)], 24);
-  const { guide: share, curl, shrink } = step.tear ?? { guide: 1, curl: 0, shrink: 0 };
-  floats.set([share, curl * squared, shrink], 28);
+  const { curl, shrink } = step.tear ?? { curl: 0, shrink: 0 };
+  floats.set([curl * squared, shrink], 28);
   tools.forEach((tool, i) => {
     const at = 32 + i * 16;
     floats.set([...tool.centre, tool.radius], at);

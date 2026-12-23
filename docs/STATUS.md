@@ -25,16 +25,17 @@ Updated 2026-12-23. Work is in progress.
 - S5: fluid soaks into the fabric, stains it, creeps, dries, weighs it down, throws specks and leaves a film on the object. The maps take 0.15 to 0.17 ms per tick on High (limit 0.25). Known: water hardly darkens the cloth, dry stains are pale on nylon, the trace on the object has a fringe and small holes.
 - S6, first half: rips, cuts and undo. Fabric with tearing takes 0.19 ms per tick on High during a rip (limit 0.45). Loose threads are not built. Known: nylon opens wide instead of in a ladder, a cut opens at once, dark slivers show at torn edges, and the size of a rip depends on the frame timing.
 - S7a: the fabric on the CPU for WebGL2, with its tools, tearing and undo. A tick takes 1.0 to 2.35 ms of worker time (limit 2.5). Known: on the sphere, statue and balloon dog the cloth stands off by up to 0.11, 0.15 and 0.34 at rest, not compared with the GPU; a pull stretches more than on the GPU; Pour does nothing there yet.
+- S6b: loose threads, a nylon ladder, cuts that open over about 0.5 s, and rips that hardly depend on the frame rate. Fabric with tearing takes 0.19 to 0.22 ms per tick on High (limit 0.45). Known: one slow drag on a net still varies 1.6 times between frame rates; after a release the hole in the default net is hard to see; a few threads start just off their cord.
 
 ## Running
 
 | Part | Worktree | Branch |
 |---|---|---|
-| S6b: loose threads, nylon ladder, opening of a cut | `C:\bs\bs-projects\wt\ff-p1` | `s6b-loose-threads` |
+| S7c: S6b rules on the CPU, sleeve objects, untested tools | `C:\bs\bs-projects\wt\ff-p1` | `s7c-cpu-rips` |
 | F9: faults of the fabric, object and fluid surfaces | `C:\bs\bs-projects\wt\ff-render` | `f9-surface-faults` |
 | S7b: CPU fluid and its contact with the fabric | `C:\bs\bs-projects\wt\ff-sim` | `s7b-cpu-fluid` |
 
-After these: S7c (port the S6b rules to the CPU, sleeve objects, untested tools), S7d (CPU maps, object film, wipe), S8, F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
+After these: S7d (CPU maps, object film, wipe), S8, F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
 
 ## Notes for later parts
 
@@ -47,6 +48,10 @@ For S7: copy the rules for joining springs (0.9 and 0.5 units/s) and the phase, 
 For S7: the CPU version needs the cone guide, the way home, the pass-through mark and the two collision pushes, and for the fluid: side memory, openings, grip on a moving surface and the push on the fabric.
 
 For F7: the blue focus frame around the scene returns after a shortcut key, and then stays while the mouse is used (`s4/app-pull.png`).
+
+For S8: after a rip in the default scene the net goes home so well that the hole is hardly visible (`s6b/app-tear-released.png`). A rip must leave a hole that is clear from the default camera. At rest a cut opens one cell wide on every fabric.
+
+For F7: `threads.wgsl` copies the `WAVE` formula of `src/render/fabric/materials.ts`. Fade the wave in from the root and delete the copy. Thick net threads look segmented up close: smoother joints and round ends.
 
 For S8: runs on a net break into many small drops where a bare surface shows smooth fingers. Ink on the front of a strand leaves a pulled net too easily. A fast drag flings off about a quarter of the ink.
 

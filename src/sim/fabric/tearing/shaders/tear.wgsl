@@ -1,22 +1,12 @@
 // What pulling does to the fabric, once per tick: overstretched threads take damage and break (`fatigue`), a cell with
-// two broken borders dies (`cells`), and what follows from that is marked for the solver and the renderer (`derive`).
-// Needs grid.wgsl.
-
-struct Rule {
-  limit: f32,    // length over rest length above which a thread of whole fabric gives
-  carry: f32,    // the same beside a broken one, so that a rip runs
-  rate: f32,     // damage (of 255) per tick at twice the limit
-  ragged: f32,   // spread of the strength of the threads beside a rip
-  seed: u32,
-  ladder: u32,   // 1: a rip starts so that it runs along v
-  stop: f32,     // what `carry` has risen to when the rip of a stroke is `reach` threads long
-  reach: f32,
-}
+// two broken borders dies (`cells`), the ladder of a nylon rip runs on (`pace`, `cells`), and what follows from that is
+// marked for the solver and the renderer (`derive`). Needs grid.wgsl and threadSpawn.wgsl.
 
 @group(0) @binding(1) var<storage, read> position: array<vec4f>;
 @group(0) @binding(2) var<storage, read> anchor: array<vec4f>;
 @group(0) @binding(3) var<storage, read> rest: array<f32>;
-@group(0) @binding(6) var<uniform> rule: Rule;
+@group(0) @binding(8) var<storage, read_write> drawArgs: array<u32>;  // of the loose threads: 6, pieces, 0, 0, 0
+@group(0) @binding(9) var<storage, read_write> workArgs: array<u32>;  // workgroups that move the loose threads
 
 /**
  * A thread is measured as at least this share of its length in the settled shape. Where an object leaves threads
@@ -46,13 +36,17 @@ const GOING_HOME = 2.5;
 const OUT_OF_SIGHT = -2.2;
 /** How much less loose each ring of vertices around a tear is, of 127. */
 const RING = 32u;
-
-fn hash(a: u32, b: u32) -> f32 {
-  var n = (a * 2654435761u) ^ (b * 40503u) ^ rule.seed;
-  n = n * 747796405u + 2891336453u;
-  n = ((n >> ((n >> 28u) + 4u)) ^ n) * 277803737u;
-  return f32((n >> 22u) ^ n) / 4294967295.0;
-}
+/** Share of the guide of a pull that the broken threads of a stroke take at most, and after how many they take it. */
+const GUIDE_LOSS = 0.7;
+const GUIDE_BROKEN = 8.0;
+/** Ticks that a vertex is on a rim before its loose thread shows. */
+const HANG_AFTER = 10u;
+/** How far a ladder runs each way, in world units: without a pull, and more per unit of pull. */
+const RUN_LENGTH = vec2f(0.1, 0.35);
+/** A ladder is shorter than this share of the rows. */
+const RUN_MOST = 0.3;
+/** Every third row of a ladder keeps a rung. */
+const RUNG_EVERY = 3;
 
 // The normal of the settled shape at a place, away from the object.
 fn outward(at: vec2i) -> vec3f {
@@ -91,20 +85,54 @@ fn mayStart(at: vec2i, family: u32) -> bool {
   return params.cloth.y <= 0.0 || params.cloth.y >= GOING_HOME;
 }
 
-// The longest pull of the grabs in use.
-fn haul() -> f32 {
-  var longest = 0.0;
+// The longest pull of the grabs in use, or -1 without one.
+fn pull() -> f32 {
+  var longest = -1.0;
   for (var t = 0u; t < params.counts.x; t++) {
     let tool = params.tools[t];
     if (tool.info.x == GRAB) { longest = max(longest, distance(tool.centre.xyz, anchor[tool.info.y].xyz)); }
   }
-  return 1.0 + HAUL * smoothstep(HAULS.x, HAULS.y, longest);
+  return longest;
 }
 
+// Once before the other kernels of a tick. What it takes over from the tick before is the same however the dispatches of
+// that tick ran.
 @compute @workgroup_size(1)
 fn begin() {
   atomicStore(&counts[DEAD_NOW], 0u);
   atomicAdd(&counts[TICK], 1u);
+  let stroke = atomicLoad(&counts[STROKE]);
+  atomicStore(&counts[PACE], stroke);
+  // The thread that starts the rip of the stroke, and in nylon its ladder.
+  let proposed = atomicExchange(&counts[PROPOSED], 0u);
+  if (proposed != 0u && atomicLoad(&counts[RIP]) == 0u) {
+    let family = (proposed >> 19u) & 1u;
+    let v = proposed & 0x7ffffu;
+    atomicStore(&counts[RIP], 1u + family);
+    if (rule.ladder == 1u) { atomicStore(&counts[RUN_FROM], 1u + v); }
+    // With nothing broken beside it, this thread would not pass for a part of the rip in `fatigue`: it breaks here.
+    atomicOr(&state[v], 1u << family);
+    atomicAdd(&counts[STROKE], 1u);
+    atomicAdd(&counts[BROKEN], 1u);
+  }
+  // The guide of a pull lets go as threads break, over a few ticks.
+  let want = i32(65536.0 * GUIDE_LOSS * min(1.0, f32(stroke) / GUIDE_BROKEN));
+  let have = i32(atomicLoad(&counts[LOSS]));
+  atomicStore(&counts[LOSS], u32(have + (want - have + 14 * sign(want - have)) / 15));
+  let hung = min(atomicLoad(&counts[THREADS]), rule.maxThreads);
+  drawArgs[1] = hung * 7u;
+  workArgs[0] = (hung + 63u) / 64u;
+}
+
+// The ladder of the stroke runs on while the fabric is pulled, the farther the longer the pull.
+@compute @workgroup_size(1)
+fn pace() {
+  if (atomicLoad(&counts[RUN_FROM]) == 0u) { return; }
+  let pulled = pull();
+  if (pulled < 0.0) { return; }
+  let most = min((RUN_LENGTH.x + RUN_LENGTH.y * pulled) / params.cloth.x, RUN_MOST * f32(params.grid.w));
+  let rows = atomicLoad(&counts[RUN_ROWS]);
+  atomicStore(&counts[RUN_ROWS], max(rows, min(u32(most * 256.0), rows + rule.runStep)));
 }
 
 @compute @workgroup_size(64)
@@ -112,15 +140,18 @@ fn fatigue(@builtin(global_invocation_id) id: vec3u) {
   let v = id.x;
   if (v >= vertexCount()) { return; }
   let word = atomicLoad(&state[v]);
-  if ((word & FREE) != 0u) { return; }
+  // The rungs of a ladder are slack, and the threads of a fresh cut give way on their own.
+  if ((word & (FREE | RUN | YOUNG)) != 0u) { return; }
+  // The ladder is the whole rip of its stroke.
+  if (rule.ladder == 1u && atomicLoad(&counts[RUN_FROM]) != 0u) { return; }
   let at = placeOf(v);
   var worst = 0.0;
   var broken = 0u;
   // One rip in a stroke, through threads of one direction: a slit. Both directions, or a second start, would eat a
   // hole in every direction. A longer rip takes more to go on, so that its length follows the pull.
   let rip = atomicLoad(&counts[RIP]);
-  let carry = mix(rule.carry, rule.stop, min(1.0, f32(atomicLoad(&counts[STROKE])) / rule.reach));
-  let pulled = haul();
+  let carry = mix(rule.carry, rule.stop, min(1.0, f32(atomicLoad(&counts[PACE])) / rule.reach));
+  let pulled = 1.0 + HAUL * smoothstep(HAULS.x, HAULS.y, pull());
   for (var family = 0u; family < 2u; family++) {
     let bit = 1u << family;
     let restLength = rest[6u * v + family];
@@ -149,9 +180,13 @@ fn fatigue(@builtin(global_invocation_id) id: vec3u) {
   var damage = (word >> 8u) & 255u;
   damage = min(255u, damage + u32((worst + SLOWEST) * rule.rate + hash(v, atomicLoad(&counts[TICK]))));
   var next = word;
-  // Only one of four colours may break in a tick, so that a rip is seen to run.
-  if (damage >= 255u && u32((at.x & 1) + 2 * (at.y & 1)) == atomicLoad(&counts[TICK]) % 4u) {
-    if (rip != 0u || atomicCompareExchangeWeak(&counts[RIP], 0u, firstTrailingBit(broken) + 1u).exchanged) {
+  if (damage >= 255u) {
+    if (rip == 0u) {
+      // Which of the threads that give in this tick starts the rip is settled by a hash, not by which ran first.
+      let key = 0x80000000u | (u32(hash(v, 307u) * 2047.0) << 20u) | (firstTrailingBit(broken) << 19u) | v;
+      atomicMax(&counts[PROPOSED], key);
+    } else if (u32((at.x & 1) + 2 * (at.y & 1)) == atomicLoad(&counts[TICK]) % 4u) {
+      // Only one of four colours may break in a tick, so that a rip is seen to run.
       next |= broken;
       damage = 160u;
       atomicAdd(&counts[STROKE], 1u);
@@ -161,12 +196,44 @@ fn fatigue(@builtin(global_invocation_id) id: vec3u) {
   atomicStore(&state[v], (next & ~0xff00u) | (damage << 8u));
 }
 
+// A run of fine knit drops its stitches: a strip three cells wide along v, in which every third row keeps a rung.
+fn ladder(v: u32, at: vec2i, start: u32) {
+  let origin = placeOf(start);
+  let size = vec2i(params.grid.xy);
+  var d = at - origin;
+  if (d.x > size.x / 2) { d.x -= size.x; }
+  if (d.x < -size.x / 2) { d.x += size.x; }
+  if (params.grid.z == 1u) {
+    if (d.y > size.y / 2) { d.y -= size.y; }
+    if (d.y < -size.y / 2) { d.y += size.y; }
+  }
+  // It runs farther one way than the other.
+  let share = 0.35 + 0.5 * hash(start, 101u);
+  let reach = f32(atomicLoad(&counts[RUN_ROWS])) / 256.0 * select(share, 1.0, (d.y > 0) == (hash(start, 103u) < 0.5));
+  let far = f32(abs(d.y));
+  if (reach <= 0.0 || far > reach) { return; }
+  // A small round hole where it began, and a point at each end.
+  var wide = 1;
+  if (abs(d.y) <= 2) { wide = 2; }
+  if (far > reach - 2.0) { wide = 0; }
+  if (abs(d.x) > wide) { return; }
+  let row = d.y + 3000;
+  let jitter = select(0, 1, hash(start, u32(row / RUNG_EVERY)) < 0.3);
+  atomicOr(&state[v], RUN);
+  if (abs(d.y) > 2 && row % RUNG_EVERY == jitter) { return; }
+  if ((atomicOr(&state[v], DEAD) & DEAD) != 0u) { return; }
+  atomicAdd(&counts[BROKEN], 1u);
+  countDeath(position[v].xyz);
+}
+
 @compute @workgroup_size(64)
 fn cells(@builtin(global_invocation_id) id: vec3u) {
   let v = id.x;
   if (v >= vertexCount()) { return; }
   let at = placeOf(v);
   if (!hasCell(at.y)) { return; }
+  let start = atomicLoad(&counts[RUN_FROM]);
+  if (start != 0u) { ladder(v, at, start - 1u); }
   let word = atomicLoad(&state[v]);
   if ((word & DEAD) == 0u) {
     let borders = countOneBits(word & 3u) + (bitsAt(at + vec2i(0, 1)) & 1u) + ((bitsAt(at + vec2i(1, 0)) >> 1u) & 1u);
@@ -178,9 +245,9 @@ fn cells(@builtin(global_invocation_id) id: vec3u) {
   atomicAdd(&counts[DEAD_NOW], 1u);
 }
 
-// A cell is gone when it is dead, or beyond the border of an open grid.
+// A cell is gone when it is dead and its threads have given way, or when it is beyond the border of an open grid.
 fn gone(cell: vec2i) -> bool {
-  return !hasCell(cell.y) || (bitsAt(cell) & DEAD) != 0u;
+  return !hasCell(cell.y) || (bitsAt(cell) & (DEAD | YOUNG)) == DEAD;
 }
 
 fn looseness(at: vec2i) -> u32 {
@@ -216,8 +283,9 @@ fn derive(@builtin(global_invocation_id) id: vec3u) {
   open = open || edges != 0u;
 
   var damage = (word >> 8u) & 255u;
-  var curl = (word >> 16u) & 255u;
+  var curl = (word & CURL) >> 16u;
   var upper = word >> 25u;
+  var young = word & YOUNG;
   if ((word & FREE) != 0u) {
     upper = min(127u, upper + (atomicLoad(&counts[TICK]) & 1u));
   } else if (open) {
@@ -229,7 +297,17 @@ fn derive(@builtin(global_invocation_id) id: vec3u) {
   }
   if (open) {
     damage = 255u;
-    curl = min(255u, curl + 5u);
+    // A step of the age per tick of the fabric, so that slow motion slows it too.
+    let tick = f32(atomicLoad(&counts[TICK]));
+    let step = u32((tick + 1.0) * rule.timeScale) - u32(tick * rule.timeScale);
+    let older = min(63u, curl + step);
+    if (curl < HANG_AFTER && older >= HANG_AFTER && onRim(at)) { spawnThread(v); }
+    curl = older;
+    if (young != 0u && curl == 63u) {
+      young = 0u;
+      atomicAdd(&counts[MATURED], 1u);
+    }
   }
-  atomicStore(&state[v], edges | (word & (DEAD | FREE)) | select(0u, OPEN, open) | (damage << 8u) | (curl << 16u) | (upper << 25u));
+  atomicStore(&state[v], edges | (word & (DEAD | FREE | RUN)) | young | select(0u, OPEN, open) | (damage << 8u) | (curl << 16u)
+    | (upper << 25u));
 }

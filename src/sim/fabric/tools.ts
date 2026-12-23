@@ -8,6 +8,8 @@ import type { FabricHit, PickRay } from './picking';
 export const FABRIC_TOOLS: ReadonlySet<SimTool> = new Set(['grab', 'poke', 'blow', 'cut']);
 /** Farthest that a pinched point follows the pointer. */
 const MAX_PULL = 1.2;
+/** Fastest that it follows, in units per second of fabric time: a flick is a fast drag, at any frame rate. */
+const GRAB_SPEED = 3;
 /** Acceleration of the air at full strength, in units per second squared. */
 const AIR = 60;
 /** Seconds since a release for a fabric that nothing has held. */
@@ -19,6 +21,8 @@ interface Held {
   readonly facing: Vec3;
   /** The pinched vertex and where it was; 'pending' until the pick of the down has arrived. */
   grab: { readonly vertex: number; readonly point: Vec3; readonly normal: Vec3 } | 'pending' | null;
+  /** Where the pinched vertex is to be at the end of the last frame. */
+  at?: Vec3;
   /** The place on the rest shape that a poke pushes into. */
   poke: Vec3 | null;
   /** Which down this is, so that the cut tool joins the places of one stroke only. */
@@ -107,18 +111,26 @@ export class FabricTools {
     if (purpose === 'poke') held.poke = hit && hit.rest;
   }
 
-  /** What the integrate kernel gets this frame. */
-  uniforms(settings: Readonly<Settings>): ToolUniform[] {
+  /**
+   * What the integrate kernel gets this frame. `seconds` of fabric time and `steps` substeps are what the frame plays:
+   * the pinched vertex goes towards the pointer by an even share in each of them.
+   */
+  uniforms(settings: Readonly<Settings>, seconds?: number, steps = 1): ToolUniform[] {
     const tools: ToolUniform[] = [];
-    for (const { sample, facing, grab, poke } of this.held.values()) {
+    for (const held of this.held.values()) {
+      const { sample, facing, grab, poke } = held;
       const { tool, origin, direction, pressure } = sample;
       const strength = settings['tool.strength'] * pressure;
       const radius = settings['tool.radius'];
       if (tool === 'grab' && grab && grab !== 'pending') {
-        const target = dragTarget(sample, grab.point, facing);
-        const { reach, tip, guide } = tent(grab, target, radius, settings['fabric.stretch']);
+        const aimed = dragTarget(sample, grab.point, facing);
+        const from = held.at ?? grab.point;
+        const to = seconds === undefined ? aimed : towards(from, aimed, GRAB_SPEED * seconds);
+        if (seconds !== undefined) held.at = to;
+        const step = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) / Math.max(1, steps);
+        const { reach, tip, guide } = tent(grab, to, radius, settings['fabric.stretch']);
         tools.push({
-          kind: 'grab', centre: target, radius: reach, vector: [0, 0, 0], strength: guide, vertex: grab.vertex,
+          kind: 'grab', centre: to, radius: reach, vector: [step, 0, 0], strength: guide, vertex: grab.vertex,
           normal: grab.normal, tip,
         });
       } else if (tool === 'poke' && poke) {
@@ -163,6 +175,12 @@ export function tent({ point, normal }: { point: Vec3; normal: Vec3 }, target: V
     tip: Math.min(0.16, Math.max(0.012, 0.6 * radius)),
     guide: share * share * (3 - 2 * share),
   };
+}
+
+/** `to`, or the point `most` from `from` on the way there. */
+function towards(from: Vec3, to: Vec3, most: number): Vec3 {
+  const length = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+  return length <= most ? to : from.map((f, k) => f + (to[k]! - f) * (most / length)) as unknown as Vec3;
 }
 
 /** Where the pointer ray meets the plane through `point` that faces `facing`, at most MAX_PULL from the point. */

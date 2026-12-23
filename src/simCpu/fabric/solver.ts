@@ -33,6 +33,8 @@ export function smoothstep(low: number, high: number, x: number): number {
 }
 
 export class FabricSolver {
+  /** Share of the guide of a pull that broken threads leave. */
+  tearGuide = 1;
   /** Vertices around, vertex rows and cell rows. */
   readonly columns: number;
   readonly rows: number;
@@ -170,8 +172,8 @@ export class FabricSolver {
     const anchorShare = params[9]!;
     const dt = params[15]!;
     const released = params[25]!;
-    const tearGuide = params[28]!;
-    const curl = params[29]!;
+    const { tearGuide } = this;
+    const curl = params[28]!;
     const upright = Math.hypot(gx, gz) <= 0.01 * Math.abs(gy);
     const homing = released > FREE_FROM && released < FREE_UNTIL
       ? HOMING * smoothstep(FREE_FROM, FREE_FROM + 0.5, released) * dt : 0;
@@ -349,7 +351,7 @@ export class FabricSolver {
     const { position: p, state, from, to, length, family, correction } = this;
     const alpha = params[12]!;
     const alphas = [alpha, alpha, params[13]!, params[13]!, params[14]!, params[14]!];
-    const drawn = 1 - params[30]!;
+    const drawn = 1 - params[29]!;
     for (let c = 0; c < from.length; c++) {
       const v = from[c]!;
       const word = state[v]!;

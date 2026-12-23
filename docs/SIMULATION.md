@@ -91,14 +91,15 @@ The rest lengths are the wrapped lengths divided by 1.15, so the fabric is under
 
 On the GPU a new fabric first runs 960 ticks without anchors, and the shape that it settles into becomes its rest shape. Hems are fixed. All remaining vertices have a weak spring to their place on the object, which weakens with damage. This keeps the fabric from drifting and lets torn flaps hang.
 
-A grab moves one vertex and guides those around it, along the pull only, into a tent with a rounded tip, because threads under a point load make a needle. The reach grows with the pull and the tool radius and shrinks with stretch. From 0.4 to 2.5 s after a release, in an upright scene, every vertex is moved home, and one whose way home leads into the object passes through it. A vertex that fluid touched in the last 0.25 s and that is within 0.25 units of home is left to sag.
+A grab moves one vertex and guides those around it, along the pull only, into a tent with a rounded tip, because threads under a point load make a needle. The pinched vertex follows the pointer at up to 3 units per second of fabric time, an even share in each substep. The reach grows with the pull and the tool radius and shrinks with stretch. From 0.4 to 2.5 s after a release, in an upright scene, every undamaged vertex is moved home, and one whose way home leads into the object passes through it. A vertex that fluid touched in the last 0.25 s and that is within 0.25 units of home is left to sag.
 
 Tearing never splits vertices. Each vertex stores one word with six edge bits, one cell bit and a damage value.
 
-1. An edge that stays above its limit gains damage and then breaks. The limit is a stretch of `1.15 + 2.2 * tearStrength`, varied by 15% of noise per edge.
-2. A cell dies when two of its four border edges are broken. At most one colour may break per tick, so a hole grows visibly instead of exploding.
-3. The loss of tension opens the hole. Rest lengths along the rim shrink by 8%, and a small force along the normal curls the edge.
-4. Some breaks start a loose thread: a chain of eight points that hangs from a rim vertex.
+1. An edge that stays above its limit gains damage and then breaks. The limit is a stretch of `(1.9 + 2.75 * tearStrength)` times the strength of the fabric type, with 6% noise. A thread beside a broken one gives sooner, so rips run; the longer the rip of one stroke, the more it takes to go on.
+2. A cell dies when two of its four border edges are broken. At most one colour may break per tick, so a hole grows visibly.
+3. Rest lengths along a rim shrink by 5 to 10%, by fabric, and a small force along the normal curls the edge. A cut leaves a hairline at first; the threads across it stretch and give way over about half a second, so the slit gapes open.
+4. Loose threads are chains of eight points hanging from a rim, or on a net from where a cord meets it. Share, length and thickness are per fabric. The tier sets the most there can be, the newest replacing the oldest, and undo restores them.
+5. Nylon runs as a ladder: a strip three cells wide along v in which every third row keeps a rung.
 
 The renderer softens the cell outline with noise that follows the threads, so the edge looks frayed and not stepped. The smallest cut is one cell wide. That is the accepted cost of not splitting vertices.
 

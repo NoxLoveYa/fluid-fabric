@@ -9,6 +9,7 @@ import type { RestState } from '../../geometry/restState';
 import { createFabricResources, type FabricResources } from './outputs';
 import { PARAMS_BYTES, writeParams, type Step, type ToolUniform } from './params';
 import { createPicker, type Picker } from './picking';
+import { COUNT_BYTES } from './tearing/tearing';
 import outputCode from './shaders/output.wgsl?raw';
 import paramsCode from './shaders/params.wgsl?raw';
 import pickCode from './shaders/pick.wgsl?raw';
@@ -52,7 +53,11 @@ export interface Fabric extends FabricResources {
     readonly torn: GPUBuffer;
     /** The Params uniform of the kernels. */
     readonly params: GPUBuffer;
+    /** What tearing counts (tearing/shaders/grid.wgsl). */
+    readonly tearCounts: GPUBuffer;
   };
+  /** The distance field of the object. */
+  readonly sdf: { readonly view: GPUTextureView; readonly sampler: GPUSampler };
   readonly picker: Picker;
   writeStep(step: Step, tools: readonly ToolUniform[]): void;
   /** Inner steps of one substep. */
@@ -93,6 +98,7 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
     rest: pool.buffer('fabricRest', rest),
     bad: pool.buffer('fabricBad', 4),
     impulse: pool.buffer('fabricImpulse', vertices * 16),
+    tearCounts: pool.buffer('tearCounts', COUNT_BYTES),
   };
   const sdf = device.createTexture({
     label: 'objectSdf', size: [field.resolution, field.resolution, field.resolution], dimension: '3d', format: 'rgba16float',
@@ -118,6 +124,7 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
   const torn = { buffer: state.torn };
   const integrate = await solver('integrate', {
     0: p, 1: position, 2: previous, 3: anchor, 5: { buffer: state.bad }, 9: impulse, 10: torn,
+    11: { buffer: state.tearCounts },
   });
   const solve: Kernel[] = [];
   for (let family = 0; family < 6; family++) {
@@ -148,6 +155,7 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
     field,
     vertices,
     state,
+    sdf: { view: sdfView, sampler },
     picker,
     writeStep: (step, tools) => writeParams(device, params, grid, step, tools),
     substep(pass, iterations) {

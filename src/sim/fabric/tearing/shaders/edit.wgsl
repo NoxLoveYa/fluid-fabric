@@ -12,6 +12,9 @@ fn cut(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= list[0]) { return; }
   let v = list[1u + id.x];
   if ((atomicOr(&state[v], DEAD) & DEAD) != 0u) { return; }
+  // The hole shows at once, as a line; the threads across it give way over the next half second.
+  atomicAnd(&state[v], ~CURL);
+  atomicOr(&state[v], YOUNG);
   atomicAdd(&counts[BROKEN], 1u);
   countDeath(position[v].xyz);
 }

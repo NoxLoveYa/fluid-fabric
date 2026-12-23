@@ -1,10 +1,14 @@
 // The S4 page with what the tearing checks add: pulls and cuts with rays made for them, and what was torn.
 
 import '../s4/sim';
+import { TIER_SPECS } from '../../../src/contracts/quality';
+import { buildObject } from '../../../src/geometry';
+import { buildDistanceField, type DistanceField, sampleField } from '../../../src/geometry/distanceField';
 import { gravityOf } from '../../../src/app/frameInput';
 import type { PointerPhase, SimTool, Vec3 } from '../../../src/contracts/simulation';
 import { STATE_BITS } from '../../../src/sim/fabric/tearing/pieces';
 import { readBuffer } from '../../../src/gpu/readback';
+import type { Tearing } from '../../../src/sim/fabric/tearing/tearing';
 
 const base = window.s4!;
 const sim = () => base.simulation();
@@ -23,9 +27,11 @@ const add = (a: Vec3, b: Vec3, s = 1) => a.map((v, k) => v + b[k]! * s) as unkno
 const unit = (a: Vec3) => a.map((v) => v / Math.hypot(...a)) as unknown as Vec3;
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
-function step(tool: SimTool, phase: PointerPhase, origin: Vec3, direction: Vec3, facing: Vec3 = direction): void {
+function step(
+  tool: SimTool, phase: PointerPhase, origin: Vec3, direction: Vec3, facing: Vec3 = direction, seconds = 1 / 60,
+): void {
   sim().step({
-    deltaSeconds: 1 / 60, timeScale: base.settings['world.timeScale'], gravity: gravityOf(base.settings),
+    deltaSeconds: seconds, timeScale: base.settings['world.timeScale'], gravity: gravityOf(base.settings),
     cameraForward: facing, pointers: [{ pointerId: 9, tool, phase, origin, direction, pressure: 1 }],
   });
 }
@@ -101,6 +107,23 @@ async function pull(options: Pull, releaseFrames = 60): Promise<number[]> {
   return torn;
 }
 
+/**
+ * The same drag in simulated time, whatever the frames: `seconds` are their lengths, used in turn. The pointer is where
+ * a hand would be at that time. Returns the torn cells after it is let go.
+ */
+async function pullAt(options: Pull, seconds: readonly number[]): Promise<number> {
+  await grab(options);
+  for (let time = 0, i = 0; time * 60 < options.ramp + options.hold; i++) {
+    const length = seconds[i % seconds.length]!;
+    time += length;
+    held!.frame = time * 60;
+    step('grab', 'move', ...pullRay(held!.frame), undefined, length);
+    await base.settle();
+  }
+  await release(90);
+  return (await damage()).dead.length;
+}
+
 /** Drags the cut tool along the points of a plane facing +z, from one (x, y) to another. */
 async function cut(from: readonly [number, number], to: readonly [number, number], count = 30): Promise<void> {
   for (let i = 0; i <= count; i++) {
@@ -152,6 +175,20 @@ function components(dead: readonly number[], around: number, along: number): num
     sizes.push(queue.length);
   }
   return sizes.sort((a, b) => b - a);
+}
+
+/** The mean area of the dead cells: how wide the holes gape. */
+async function opening(): Promise<number> {
+  const [at, { dead, around, along }] = [await base.fabricPositions(), await damage()];
+  const rows = sim().outputs.fabric.closedV ? along : along + 1;
+  const point = (i: number, j: number) => 4 * ((j % rows) * (around + 1) + i);
+  const span = (a: number, b: number): Vec3 => [at[b]! - at[a]!, at[b + 1]! - at[a + 1]!, at[b + 2]! - at[a + 2]!];
+  let sum = 0;
+  for (const v of dead) {
+    const [i, j] = [v % around, Math.floor(v / around)];
+    sum += Math.hypot(...cross(span(point(i, j), point(i + 1, j + 1)), span(point(i + 1, j), point(i, j + 1)))) / 2;
+  }
+  return sum / Math.max(1, dead.length);
 }
 
 /** The least share of the normal of a dead cell along a direction: above 0, all of them face that way. */
@@ -239,11 +276,11 @@ async function aim(distance: number, turn = 0): Promise<[Vec3, Vec3]> {
   const [at, normals, { dead, around }] = [await base.fabricPositions(), await sim().readback('fabric.normal'), await damage()];
   const middle = [0, 0, 0];
   const out = [0, 0, 0];
-  for (const v of dead) {
-    const r = 4 * (Math.floor(v / around) * (around + 1) + (v % around));
-    if (at[r + 1]! < -1.2) continue;
+  // Not what has fallen out of the scene with a free piece.
+  const rows = dead.map((v) => 4 * (Math.floor(v / around) * (around + 1) + (v % around))).filter((r) => at[r + 1]! >= -1.2);
+  for (const r of rows) {
     for (let k = 0; k < 3; k++) {
-      middle[k]! += at[r + k]! / dead.length;
+      middle[k]! += at[r + k]! / rows.length;
       out[k]! += normals[r + k]!;
     }
   }
@@ -252,9 +289,98 @@ async function aim(distance: number, turn = 0): Promise<[Vec3, Vec3]> {
   return [add(add(middle as unknown as Vec3, n, distance), side, distance * turn), middle as unknown as Vec3];
 }
 
+export interface Thread {
+  /** The eight points, from the rim vertex to the free end. */
+  readonly points: readonly Vec3[];
+  readonly radius: number;
+}
+
+/** The loose threads that are drawn now. A thread that hides has its points far below the scene. */
+async function threads(): Promise<Thread[]> {
+  const { threadBuffers } = (base.inner() as unknown as { tearing: Tearing }).tearing;
+  const floats = async (buffer: GPUBuffer) => new Float32Array(await readBuffer(base.device, buffer));
+  const [a, b, args] = [await floats(threadBuffers.a), await floats(threadBuffers.b), await floats(threadBuffers.drawArgs)];
+  const pieces = new Uint32Array(args.buffer)[1]!;
+  const found: Thread[] = [];
+  for (let first = 0; first < pieces; first += 7) {
+    if (a[4 * first + 1]! < -100) continue;
+    const points = Array.from({ length: 8 }, (_, k): Vec3 => {
+      const [from, at] = k < 7 ? [a, 4 * (first + k)] : [b, 4 * (first + 6)];
+      return [from[at]!, from[at + 1]!, from[at + 2]!];
+    });
+    found.push({ points, radius: a[4 * first + 3]! });
+  }
+  return found;
+}
+
+let knotField: DistanceField | null = null;
+
+/**
+ * The threads that are drawn, measured: how near the object their nearest point comes, their lengths, and how far a
+ * piece differs from the others of its thread, as a share of them. The object has to be the knot, on the High tier.
+ */
+async function measureThreads() {
+  knotField ??= buildDistanceField(await buildObject({ kind: 'knot' }), TIER_SPECS.high.sdfResolution);
+  const found = await threads();
+  let nearest = Infinity;
+  let uneven = 0;
+  let finite = true;
+  const lengths = found.map(({ points }) => {
+    const pieces = points.slice(1).map((p, k) => Math.hypot(p[0] - points[k]![0], p[1] - points[k]![1], p[2] - points[k]![2]));
+    const total = pieces.reduce((sum, piece) => sum + piece, 0);
+    finite &&= points.every((p) => p.every(Number.isFinite));
+    // The root is on the fabric; the rest of the thread hangs free.
+    for (const p of points.slice(1)) nearest = Math.min(nearest, sampleField(knotField!, ...p));
+    for (const piece of pieces) uneven = Math.max(uneven, Math.abs(piece / (total / 7) - 1));
+    return total;
+  });
+  return {
+    count: found.length, finite, nearest, uneven,
+    shortest: Math.min(Infinity, ...lengths), longest: Math.max(0, ...lengths),
+  };
+}
+
+/** The cells of a nylon ladder: how many rows and columns they cover, and how many of them are rungs that are left. */
+async function ladder(): Promise<{ rows: number; columns: number; rungs: number }> {
+  const state = await words();
+  const [around] = sim().outputs.fabric.cells;
+  const rows = new Set<number>();
+  const columns = new Set<number>();
+  let rungs = 0;
+  state.forEach((word, v) => {
+    if (!(word & STATE_BITS.run)) return;
+    rows.add(Math.floor(v / around));
+    columns.add(v % around);
+    if (!(word & STATE_BITS.dead)) rungs++;
+  });
+  return { rows: rows.size, columns: columns.size, rungs };
+}
+
+/** Pieces of loose thread that the draw call has now. */
+async function threadPieces(): Promise<number> {
+  const { threadBuffers } = (base.inner() as unknown as { tearing: Tearing }).tearing;
+  return new Uint32Array(await readBuffer(base.device, threadBuffers.drawArgs))[1]!;
+}
+
+/** A camera position `distance` out from one rung of a ladder, `turn` of that to the side, and the rung. */
+async function aimAtRung(distance: number, turn = 0): Promise<[Vec3, Vec3]> {
+  const [at, normals, state] = [await base.fabricPositions(), await sim().readback('fabric.normal'), await words()];
+  const [around] = sim().outputs.fabric.cells;
+  const rungs: number[] = [];
+  for (let v = 0; v < state.length; v++) {
+    if (state[v]! & STATE_BITS.run && !(state[v]! & STATE_BITS.dead) && state[v - 1]! & STATE_BITS.run) rungs.push(v);
+  }
+  const v = rungs[Math.floor(rungs.length * 0.4)]!;
+  const r = 4 * (Math.floor(v / around) * (around + 1) + (v % around));
+  const point: Vec3 = [at[r]!, at[r + 1]!, at[r + 2]!];
+  const n = unit([normals[r]!, normals[r + 1]!, normals[r + 2]!]);
+  const side = unit(cross(n, [0, 1, 0]));
+  return [add(add(point, n, distance), side, distance * turn), point];
+}
+
 const api = {
   ...base,
-  aim, deadFacing, pourDown, cutDown, rampage, finite,
+  threads, threadPieces, measureThreads, ladder, aim, aimAtRung, opening, pullAt, deadFacing, pourDown, cutDown, rampage, finite,
   load, grab, pullFrames, release, pull, cut, damage, words, outermost, events,
   cellMap: async () => Array.from(await sim().readback('fabric.cellMap')),
   undo: async () => {

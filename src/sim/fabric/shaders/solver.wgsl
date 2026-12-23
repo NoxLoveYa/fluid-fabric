@@ -16,8 +16,17 @@ struct Batch {
 // What the fluid does to each vertex: a displacement over one substep in fixed point, and the steps for which the vertex
 // still counts as loaded. Filled by src/sim/coupling/.
 @group(0) @binding(9) var<storage, read_write> impulse: array<atomic<i32>>;
-// What is torn. Written by src/sim/fabric/tearing/.
+// What is torn, and what tearing counts. Written by src/sim/fabric/tearing/.
 @group(0) @binding(10) var<storage, read> fabricState: array<u32>;
+@group(0) @binding(11) var<storage, read> tearCounts: array<u32>;
+
+/** Where `tearCounts` holds the share of the guide of a pull that broken threads have taken (tearing/shaders/grid.wgsl). */
+const LOSS = 12u;
+/** A thread of a fresh cut has grown longer by this share when it gives way. */
+const YIELD = 2.2;
+/** The rungs of a ladder are this much longer than the threads were, so that the run widens, and this thin. */
+const RUNG_SLACK = 1.7;
+const RUNG_THIN = 0.3;
 
 /** Above 1 the flanks of a pulled tent curve inward, as stretched fabric does. */
 const CONE_POWER = 1.6;
@@ -78,6 +87,14 @@ fn homeNormal(v: u32) -> vec3f {
   return n / max(length(n), 1e-12);
 }
 
+// From 0 to 1 while the threads of a fresh cut give way, and 1 everywhere else.
+fn age(word: u32) -> f32 {
+  return select(1.0, f32((word & CURL) >> 16u) / 63.0, (word & YOUNG) != 0u);
+}
+
+/** Least that a pinched vertex moves towards its place in a substep. */
+const PINCH_STEP = 0.001;
+
 // Verlet step with the anchor spring and the tools. A grabbed vertex loses its mass, so the constraints cannot move it.
 @compute @workgroup_size(64)
 fn integrate(@builtin(global_invocation_id) id: vec3u) {
@@ -101,7 +118,22 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
   var mass = select(0.0, 1.0, home.w != 0.0);
   let word = fabricState[v];
   let free = (word & FREE) != 0u;
-  var loose = f32(word >> 25u) / 127.0;
+  // Between two dropped rows of a ladder a vertex has no thread left and is not drawn. It keeps its place between the
+  // rungs, or the gone cells around it would be drawn as long streaks.
+  if (!free && (word & RUN) != 0u && (word & 3u) == 3u) {
+    let count = vertexCount();
+    var below = (v + count - params.grid.x) % count;
+    var above = (v + params.grid.x) % count;
+    if (params.grid.z != 1u) {
+      below = select(v, v - params.grid.x, v >= params.grid.x);
+      above = select(v, v + params.grid.x, v + params.grid.x < count);
+    }
+    let between = mix(x, 0.5 * (position[below].xyz + position[above].xyz), 0.5);
+    previous[v] = vec4f(between, old.w);
+    position[v] = vec4f(between, mass);
+    return;
+  }
+  var loose = f32(word >> 25u) / 127.0 * age(word);
   if (free) {
     loose = 1.0;
     if (x.y < GONE) { mass = 0.0; }
@@ -122,13 +154,14 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
     let hold = select(1.0 - SLACK * loose, 0.0, free);
     next += (home.xyz - next) * min(params.motion.y * abs(home.w) * hold, 1.0);
     if (!free && (word & OPEN) != 0u) {
-      next += homeNormal(v) * (params.tear.y * f32((word >> 16u) & 255u) / 255.0);
+      next += homeNormal(v) * (params.tear.x * f32((word & CURL) >> 16u) / 63.0);
     }
     for (var t = 0u; t < params.counts.x; t++) {
       let tool = params.tools[t];
       if (tool.info.x == GRAB) {
         if (v == tool.info.y) {
-          next = tool.centre.xyz;
+          // vector.x is its share of the way of this frame; the second number catches up with a pick that was late.
+          next = x + clampLength(tool.centre.xyz - x, max(tool.vector.x, PINCH_STEP));
           mass = 0.0;
         } else {
           let pinched = anchor[tool.info.y].xyz;
@@ -137,7 +170,8 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
           let pull = tool.centre.xyz - pinched;
           let axis = pull / max(length(pull), 1e-6);
           // The guide lets go where the fabric is torn, or it would hold the hole open like a wire frame.
-          next += axis * (dot(home.xyz + pull * follow.x - next, axis) * follow.y * params.tear.x * (1.0 - loose));
+          let guide = 1.0 - f32(tearCounts[LOSS]) / 65536.0;
+          next += axis * (dot(home.xyz + pull * follow.x - next, axis) * follow.y * guide * (1.0 - loose));
         }
       } else if (tool.info.x == POKE) {
         let away = next - tool.centre.xyz;
@@ -187,6 +221,8 @@ fn solve(@builtin(global_invocation_id) id: vec3u) {
   if (u32(colour) != batch.colour) { return; }
   let word = fabricState[v];
   if ((word & (1u << family)) != 0u) { return; }
+  // The rungs of a ladder bear neither shear nor bending around the object.
+  if ((word & RUN) != 0u && family >= 2u && family <= 4u) { return; }
   var restLength = rest[6u * v + family];
   if (restLength <= 0.0) { return; }
 
@@ -197,7 +233,15 @@ fn solve(@builtin(global_invocation_id) id: vec3u) {
   let to = (at + offsets[family] + size) % size;
   let other = u32(to.y * size.x + to.x);
   // The threads of a torn rim draw in.
-  if (((word | fabricState[other]) & OPEN) != 0u) { restLength *= 1.0 - params.tear.z; }
+  let otherWord = fabricState[other];
+  if (((word | otherWord) & OPEN) != 0u) { restLength *= 1.0 - params.tear.y * min(age(word), age(otherWord)); }
+  // The threads across a fresh cut start at their length and stretch ever more, so that the slit is drawn open.
+  if ((word & YOUNG) != 0u) { restLength *= 1.0 + YIELD * age(word) * age(word); }
+  if ((word & RUN) != 0u) {
+    if (family == 0u) { restLength *= RUNG_SLACK; }
+    // Between two cells of a ladder a rung is squeezed to a bar; the gone rows beside it have no thread left to squeeze.
+    if (family == 1u && (fabricState[u32(at.y * size.x + (at.x + size.x - 1) % size.x)] & RUN) != 0u) { restLength *= RUNG_THIN; }
+  }
 
   var alpha = params.compliance.x;
   if (family == 2u || family == 3u) { alpha = params.compliance.y; }
