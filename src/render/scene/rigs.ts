@@ -77,7 +77,7 @@ export const RIGS: Readonly<Record<EnvironmentName, Rig>> = {
       { azimuth: 28, elevation: 12, size: [2.4, 80], color: times([1, 0.98, 0.95], 9), soft: 0.4 },
     ],
     key: { azimuth: -56, elevation: 44, color: times([1, 0.94, 0.86], 1.0), softness: 0.17 },
-    backdrop: { fill: gray(0.085), pool: [0.27, 0.262, 0.258], glows: [NO_GLOW, NO_GLOW] },
+    backdrop: { fill: [0.27, 0.268, 0.272], pool: [0.24, 0.235, 0.232], glows: [NO_GLOW, NO_GLOW] },
   },
 
   // A tent of white cloth: bright from everywhere, cool from above and peach from below, with two thin black flags that
