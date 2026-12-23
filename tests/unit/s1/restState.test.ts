@@ -6,7 +6,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import { describe, expect, it } from 'vitest';
 import { buildDistanceField, HALF_EXTENT, sampleField, voxelSize, type DistanceField } from '../../../src/geometry/distanceField';
 import { buildFabricGrid, CONSTRAINT_OFFSETS, gridTriangles } from '../../../src/geometry/fabricGrid';
-import { inspect } from '../../../src/geometry/mesh/mesh';
+import { bounds, inspect } from '../../../src/geometry/mesh/mesh';
 import { outerSurface } from '../../../src/geometry/mesh/outer';
 import { meshOf, OBJECTS } from './meshes';
 import { surfacePoints } from './surface';
@@ -122,8 +122,14 @@ describe.each(OBJECTS)('rest state of %s', (name) => {
       );
       expect(nearest).toBeGreaterThanOrEqual(0.005);
       expect(middle).toBeGreaterThan(0);
-      // A sleeve may span a gap, and the open bowl has a wide one; a tube follows its object everywhere.
-      expect(spanning / (cu * rows)).toBeLessThanOrEqual(closedV ? 0 : name === 'obj' ? 0.4 : 0.15);
+      // Only a sleeve may stand off, where it spans a gap: between the legs of the dog, across the mouth of the open
+      // bowl and beside the ring of the uploaded column.
+      expect(spanning / (cu * rows)).toBeLessThanOrEqual(({ balloonDog: 0.15, obj: 0.25, glb: 0.1 } as Record<string, number>)[name] ?? 0);
+      // Wherever it stands off, it stays within reach of the object and does not fly away.
+      const { low, high } = bounds(mesh.positions);
+      for (let i = 0; i < positions.length; i++) {
+        expect(positions[i]! > low[i % 3]! - 0.2 && positions[i]! < high[i % 3]! + 0.2).toBe(true);
+      }
       expect(outliers / constraints).toBeLessThanOrEqual(0.01);
     }, 60_000);
   });

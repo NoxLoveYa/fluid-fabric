@@ -23,6 +23,8 @@ declare global {
       capture(): Promise<string>;
       /** Builds the field and the fabric of the shown object in the worker, and draws the fabric over it. */
       wrap(tier: 'high' | 'lite'): Promise<{ field: number; grid: number; vertices: number }>;
+      /** Looks at what is shown from another side. */
+      look(view: View): void;
       /** A picture of the five weave tiles. */
       tiles(): string;
     };
@@ -106,6 +108,10 @@ window.s1 = {
     fabric = gridLines(grid, tier === 'high' ? 4 : 2);
     scene.add(fabric);
     return { ...milliseconds, vertices: grid.positions.length / 3 };
+  },
+  look(view) {
+    camera.position.set(...EYES[view]);
+    camera.lookAt(0, 0, 0);
   },
   tiles: drawTiles,
   async capture() {

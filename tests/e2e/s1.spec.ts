@@ -72,17 +72,19 @@ test.describe('viewer', () => {
   });
 
   test('wraps every object in fabric, built in the worker', async ({ page }) => {
+    // Every object is built twice in the worker, which takes a few seconds each time.
+    test.setTimeout(180_000);
     const errors = await open(page);
     const times: string[] = [];
     for (const [name, object] of objects) {
-      for (const view of ['front', 'side'] as View[]) {
-        await page.evaluate(([o, v]) => window.s1!.show(o, v), [object, view] as const);
-        for (const tier of view === 'front' ? (['lite', 'high'] as const) : (['high'] as const)) {
-          const built = await page.evaluate((t) => window.s1!.wrap(t), tier);
-          if (view === 'front') times.push(`TIME ${name} ${tier}: field ${built.field.toFixed(0)} ms, grid ${built.grid.toFixed(0)} ms, ${built.vertices} vertices`);
-        }
-        await shoot(page, view === 'front' ? `fabric/${name}` : `fabric/${name}-side`);
+      await page.evaluate((o) => window.s1!.show(o, 'front'), object);
+      for (const tier of ['lite', 'high'] as const) {
+        const built = await page.evaluate((t) => window.s1!.wrap(t), tier);
+        times.push(`TIME ${name} ${tier}: field ${built.field.toFixed(0)} ms, grid ${built.grid.toFixed(0)} ms, ${built.vertices} vertices`);
       }
+      await shoot(page, `fabric/${name}`);
+      await page.evaluate(() => window.s1!.look('side'));
+      await shoot(page, `fabric/${name}-side`);
     }
     console.log(times.join('\n'));
     expect(errors).toEqual([]);
