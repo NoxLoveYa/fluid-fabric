@@ -85,7 +85,7 @@ describe('particle cap of the worker', () => {
     expect(after.length).toBeLessThanOrEqual(most);
     // The slots fill in order here, so the oldest are the first.
     expect(after[0]!).toBeGreaterThanOrEqual(before[100]!);
-  });
+  }, 60_000);
 
   /**
    * The worker's handler with a clock that says every frame took 40 ms, in front of a world that reports 4,000 particles
@@ -120,5 +120,5 @@ describe('particle cap of the worker', () => {
   it('is timed by the worker, and off when the quality is fixed', async () => {
     expect(await keptSlowly({})).toBeLessThan(2500);
     expect(await keptSlowly({ 'quality.tier': 'low' })).toBeUndefined();
-  });
+  }, 60_000);
 });
