@@ -7,7 +7,7 @@ import { collectErrors } from '../helpers/errors';
 import type { AppServer } from '../helpers/server';
 import { startViewerServer } from './s1/server';
 import type { Shown, View } from './s1/viewer';
-import { openObj } from '../unit/s1/testFiles';
+import { openObj, watertightGlb } from '../unit/s1/testFiles';
 
 const SHOTS = fileURLToPath(new URL('../../artifacts/shots/s1/', import.meta.url));
 
@@ -30,7 +30,8 @@ test.describe('viewer', () => {
 
   const objects: [string, Shown][] = [
     ['knot', 'knot'], ['sphere', 'sphere'], ['vase', 'vase'], ['balloonDog', 'balloonDog'], ['statue', 'statue'],
-    ['upload', { name: 'bowl.obj', text: openObj() }],
+    ['upload', { name: 'column.glb', bytes: [...new Uint8Array(watertightGlb())] }],
+    ['upload-open', { name: 'bowl.obj', bytes: [...new TextEncoder().encode(openObj())] }],
   ];
 
   test('shows every object and an uploaded one', async ({ page }) => {
@@ -44,8 +45,17 @@ test.describe('viewer', () => {
     expect(errors).toEqual([]);
   });
 
+  test('shows the five weave tiles', async ({ page }) => {
+    const errors = await open(page);
+    await save('weave-tiles', await page.evaluate(() => window.s1!.tiles()));
+    expect(errors).toEqual([]);
+  });
+
   async function shoot(page: Page, name: string): Promise<void> {
-    const url = await page.evaluate(() => window.s1!.capture());
+    await save(name, await page.evaluate(() => window.s1!.capture()));
+  }
+
+  async function save(name: string, url: string): Promise<void> {
     const png = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1280, 720]);
     await mkdir(`${SHOTS}extra`, { recursive: true });

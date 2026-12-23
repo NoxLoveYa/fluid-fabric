@@ -1,14 +1,15 @@
 // A test page that shows the geometry without the app: each object under studio light.
 
 import {
-  ACESFilmicToneMapping, BufferAttribute, BufferGeometry, Color, DirectionalLight, Mesh, MeshPhysicalNodeMaterial,
+  ACESFilmicToneMapping, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, FrontSide, Mesh, MeshPhysicalNodeMaterial,
   PerspectiveCamera, PMREMGenerator, Scene, WebGPURenderer,
 } from 'three/webgpu';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { ObjectKind } from '../../../src/contracts/settings';
 import { buildObject } from '../../../src/geometry';
+import { drawTiles } from './tiles';
 
-export type Shown = Exclude<ObjectKind, 'upload'> | { readonly name: string; readonly text: string };
+export type Shown = Exclude<ObjectKind, 'upload'> | { readonly name: string; readonly bytes: readonly number[] };
 export type View = 'front' | 'side' | 'top';
 
 declare global {
@@ -17,6 +18,8 @@ declare global {
       readonly fallback: boolean;
       show(object: Shown, view: View): Promise<{ vertices: number; triangles: number }>;
       capture(): Promise<string>;
+      /** A picture of the five weave tiles. */
+      tiles(): string;
     };
   }
 }
@@ -50,7 +53,10 @@ window.s1 = {
   async show(object, view) {
     const data = await buildObject(typeof object === 'string'
       ? { kind: object }
-      : { kind: 'upload', file: new File([object.text], object.name) });
+      : { kind: 'upload', file: new File([new Uint8Array(object.bytes)], object.name) });
+    // An open model shows its inside only when both sides are drawn.
+    material.side = typeof object === 'string' ? FrontSide : DoubleSide;
+    material.needsUpdate = true;
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(data.positions, 3));
     geometry.setAttribute('normal', new BufferAttribute(data.normals, 3));
@@ -62,6 +68,7 @@ window.s1 = {
     camera.lookAt(0, 0, 0);
     return { vertices: data.positions.length / 3, triangles: data.indices.length / 3 };
   },
+  tiles: drawTiles,
   async capture() {
     // The canvas can be read only in the task that drew it.
     renderer.render(scene, camera);
