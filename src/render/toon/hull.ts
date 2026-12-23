@@ -16,8 +16,8 @@ import type { ToonLook } from './look';
 export const LINE = 1;
 
 /** The place on the screen, moved along the normal by the width of the line. Pens press harder on the side away from the light. */
-function pushed(look: ToonLook, position: Node<'vec3'>, normal: Node<'vec3'>): Node<'vec4'> {
-  const place = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(position, 1)).toVar();
+function pushed(look: ToonLook, position: Node<'vec3'>, normal: Node<'vec3'>, back = 0): Node<'vec4'> {
+  const place = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(position, 1)).sub(vec4(0, 0, back, 0))).toVar();
   const across = cameraViewMatrix.mul(vec4(normal, 0)).xy.toVar();
   const way = across.div(max(length(across), 1e-5));
   const shaded = smoothstep(0.3, -0.7, dot(normal, look.toLight)).mul(0.35).add(0.9);
@@ -28,7 +28,8 @@ function pushed(look: ToonLook, position: Node<'vec3'>, normal: Node<'vec3'>): N
 export function hullMaterial(look: ToonLook): NodeMaterial {
   const material = new MeshBasicNodeMaterial({ side: BackSide });
   material.name = 'object-outline';
-  material.vertexNode = pushed(look, positionLocal, attribute('outward', 'vec3'));
+  // A little farther away, or it shows through in dots where the surface is seen from the side.
+  material.vertexNode = pushed(look, positionLocal, attribute('outward', 'vec3'), 0.012);
   material.outputNode = vec4(look.ink, LINE);
   return material;
 }
@@ -52,9 +53,9 @@ export function clothHullMaterial(look: ToonLook, type: FabricType, fabric: Fabr
   return material;
 }
 
-/** Corners at the same place get one common direction, so that the line stays closed at a hard edge. */
-export function closeSeams(geometry: BufferGeometry): void {
-  if (geometry.hasAttribute('outward')) return;
+/** Corners at the same place get one common direction, so that the line stays closed at a hard edge. Tells whether there is one. */
+export function closeSeams(geometry: BufferGeometry): boolean {
+  if (geometry.hasAttribute('outward')) return geometry.userData.hard as boolean;
   const [position, normal] = [geometry.getAttribute('position'), geometry.getAttribute('normal')];
   const sums = new Map<string, [number, number, number]>();
   const keys: string[] = [];
@@ -68,12 +69,16 @@ export function closeSeams(geometry: BufferGeometry): void {
     sums.set(key, sum);
   }
   const outward = new Float32Array(position.count * 3);
+  let hard = false;
   keys.forEach((key, i) => {
     const sum = sums.get(key)!;
     const size = Math.hypot(...sum) || 1;
     sum.forEach((value, k) => (outward[i * 3 + k] = value / size));
+    if ((normal.getX(i) * sum[0] + normal.getY(i) * sum[1] + normal.getZ(i) * sum[2]) / size < 0.95) hard = true;
   });
   geometry.setAttribute('outward', new BufferAttribute(outward, 3));
+  geometry.userData.hard = hard;
+  return hard;
 }
 
 /** What the alpha of the object starts at: so much more than a line that any mixture with one shows. */

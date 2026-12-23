@@ -1,7 +1,7 @@
 // The drawn style: which tones a surface can have, the colour of shadows and lines, and how wide a line is.
 
 import { Color, Vector3, Vector4, type Node } from 'three/webgpu';
-import { dot, float, fwidth, max, mix, smoothstep, uniform, vec3 } from 'three/tsl';
+import { dot, float, fwidth, max, min, mix, smoothstep, uniform, vec3 } from 'three/tsl';
 import type { Settings } from '../../contracts/settings';
 import type { Rig } from '../scene/rigs';
 
@@ -36,6 +36,8 @@ export function createToonLook() {
     ink: uniform(new Color()),
     /** Width of a line in pixels. */
     line: uniform(0),
+    /** 1 for an object with hard edges. Around the parts of a round one the outline is all it needs. */
+    creases: uniform(0),
     /** Widths of the bright edge and of the lighter rim of fluid, in pixels. */
     edge: uniform(1),
     belt: uniform(1),
@@ -96,10 +98,11 @@ export function stepsDown(look: ToonLook, turned: Float, reached: Float, cut: (v
   return max(below[0]!, reached.oneMinus()).add(below[1]!).add(below[2]!).add(below[3]!).mul(look.step);
 }
 
-/** The colour of a surface that many steps down. A shadow keeps the colour strong and turns it towards violet. */
+/** The colour of a surface that many steps down. A shadow keeps the colour strong and turns it towards violet. Yellow would turn brown, so it goes to orange. */
 export function toned(look: ToonLook, color: Vec3, down: Float): Vec3 {
   const bright = dot(color, vec3(0.2126, 0.7152, 0.0722));
-  const shade = look.shadow.pow(vec3(down));
+  const warm = min(color.r, color.g).sub(color.b).div(max(color.r, color.g).max(1e-3)).mul(1.3).clamp(0, 1);
+  const shade = look.shadow.mul(vec3(warm.mul(0.62).add(1), 1, 1)).pow(vec3(down));
   return color.mul(look.lit).mul(shade).add(vec3(0.1, 0.02, 0.2).mul(bright.mul(down.min(1)).mul(0.22)));
 }
 

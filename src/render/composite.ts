@@ -106,7 +106,7 @@ function drawnBase({ base, fluid, toon }: CompositeInput): Node<'vec3'> {
 }
 
 function drawnWithoutFluid(input: CompositeInput): Node<'vec4'> {
-  return vec4(over(texture(input.cloth.texture, screenUV), drawnBase(input)), 1);
+  return Fn(() => vec4(over(texture(input.cloth.texture, screenUV), drawnBase(input)), 1))();
 }
 
 /** Two strips inside the outline of the fluid that have the same width everywhere: a thin one towards the light, and one all around. */

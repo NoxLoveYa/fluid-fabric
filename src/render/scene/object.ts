@@ -144,7 +144,7 @@ export function createObjectLayer(decal: Decal, openness: Openness, toon: ToonLo
     const isDrawn = settings['style.mode'] === 'toon';
     mesh.material = isDrawn ? drawn : material;
     outline.visible = isDrawn && settings['style.outline'] > 0;
-    if (outline.visible && object) closeSeams(mesh.geometry);
+    if (outline.visible && object) toon.creases.value = closeSeams(mesh.geometry) ? 1 : 0;
     color.value.set(settings['object.color']);
     roughness.value = settings['object.roughness'];
     metalness.value = settings['object.metalness'];

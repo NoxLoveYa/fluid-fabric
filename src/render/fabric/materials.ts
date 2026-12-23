@@ -3,7 +3,7 @@
 import { BackSide, Color, DoubleSide, FrontSide, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, type Material, type Node } from 'three/webgpu';
 import {
   attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cos, cross, dFdx, dFdy, dot, float, fwidth, length, max, min, mix,
-  normalize, output, positionGeometry, positionLocal, positionWorld, screenSize, sin, smoothstep, sqrt, texture, varying, vec2, vec3,
+  bool, normalize, output, positionGeometry, positionLocal, positionWorld, screenSize, sin, smoothstep, sqrt, texture, varying, vec2, vec3,
   vec4,
 } from 'three/tsl';
 import type { FabricType } from '../../contracts/settings';
@@ -100,7 +100,8 @@ export function drawnMaterials(look: FabricLook, toon: ToonLook, type: FabricTyp
   const cloth = (front: boolean) => {
     const material = drawnClothMaterial(look, toon, type, maps, openness, front);
     material.positionNode = tight(openness);
-    if (front) material.maskShadowNode = clothMaterial(look, type, maps, openness, true).maskShadowNode;
+    // Through the shadow map a net would only leave crumbs next to the clean shadow of the object.
+    if (front) material.maskShadowNode = type === 'fishnet' || type === 'lace' ? bool(false) : clothMaterial(look, type, maps, openness, true).maskShadowNode;
     return material;
   };
   return {
