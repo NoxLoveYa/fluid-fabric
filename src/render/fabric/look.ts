@@ -30,7 +30,7 @@ export const TEXTILES: Readonly<Record<FabricType, Textile>> = {
   fishnet: { roughness: [0.52, 0.2], specular: 1, fuzz: [0.25, 0.5], depth: 0.25, fibre: 0.6, round: 1, fullness: 1, veil: [0, 1], fray: 0.62 },
   nylon: { roughness: [0.55, 0.32], specular: 1, fuzz: [1, 0.32], depth: 0.2, fibre: 0, round: 0.75, fullness: 1, veil: [0.58, 1], fray: 0.4 },
   lace: { roughness: [0.7, 0.35], specular: 0.55, fuzz: [0.25, 0.5], depth: 0.2, fibre: 0.3, round: 0.9, fullness: 0.95, veil: [0, 1], fray: 0.55 },
-  knit: { roughness: [0.95, 0.6], specular: 0.5, fuzz: [1, 0.7], depth: 0.4, fibre: 0.4, round: 1, fullness: 1.4, veil: [0.86, 0.3], fray: 0.6 },
+  knit: { roughness: [0.95, 0.6], specular: 0.5, fuzz: [1, 0.7], depth: 0.4, fibre: 0.4, round: 1, fullness: 1.4, veil: [0.97, 0.3], fray: 0.6 },
   latex: { roughness: [0.42, 0.22], specular: 1, fuzz: [0, 1], depth: 0, fibre: 0, round: 0, fullness: 1, veil: [0, 1], fray: 0.1 },
 };
 

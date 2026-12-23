@@ -59,7 +59,10 @@ export function weaveAt(look: FabricLook, type: FabricType, at: Vec2, pixelX: Ve
   const outside = vec2(along.y.negate(), along.x);
   const half = length(vec2(dot(pixelX, outside), dot(pixelY, outside))).mul(0.5).add(blur).mul(look.steepness).max(1e-4).toVar();
   /** 1 where the threads are too fine to see one by one. */
-  const far = smoothstep(0.16, 0.5, max(length(pixelX), length(pixelY)).mul(0.5).add(blur).mul(look.steepness)).toVar();
+  const spread = max(length(pixelX), length(pixelY)).mul(0.5).add(blur).mul(look.steepness).toVar();
+  const far = smoothstep(0.16, 0.5, spread).toVar();
+  /** The same for their relief. The loops of a knit are much larger than its yarn and show for longer. */
+  const flat = type === 'knit' ? smoothstep(0.4, 1.1, spread).toVar() : far;
   // The ground net of lace is finer than the cords of its motifs.
   const halfWidth = (type === 'lace' ? widest.mul(smoothstep(0.35, 0.7, cell.g).mul(0.4).add(0.6)) : widest).toVar();
   const mean = look.coverage.sample(vec2(halfWidth.mul(63).add(0.5).div(64), 0.5)).r;
@@ -82,7 +85,7 @@ export function weaveAt(look: FabricLook, type: FabricType, at: Vec2, pixelX: Ve
     knot = { share: smoothstep(1.05, 0.7, distance.div(size)), toward: from.div(max(length(from), 1e-4)), distance: distance.div(size) };
     all = mean.add(halfWidth.mul(halfWidth).mul(KNOT_AREA)).min(1);
   }
-  return { cell, frame, along, outside, halfWidth, far, knot, cover: mix(cover, all, far).toVar() };
+  return { cell, frame, along, outside, halfWidth, far, flat, knot, cover: mix(cover, all, far).toVar() };
 }
 
 /** The film does not store which fluid it is, but its colour tells how clear it must be. */
@@ -150,7 +153,7 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   const kept = smoothstep(softEnd.negate(), softEnd, left.sub(0.5)).toVar();
 
   const weave = weaveAt(look, type, at, pixelX, pixelY, min(own.mul(leaning).mul(mix(1, 1.25, ending)), 1), float(0));
-  const { cell, frame, far, halfWidth } = weave;
+  const { cell, frame, far, flat, halfWidth } = weave;
 
   // ---- how the thread is turned
 
@@ -206,8 +209,8 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
     const roll = normalize(outOfHole.add(vec3(1e-5))).mul(cos(bead.mul(Math.PI)).negate()).mul(smoothstep(0, 0.25, bead));
     normal = facing.add(roll.mul(0.9));
   } else {
-    normal = mix(normal, facing, far);
-    shade = mix(shade, 1 - textile.depth * 0.45, far);
+    normal = mix(normal, facing, flat);
+    shade = mix(shade, 1 - textile.depth * 0.45, flat);
   }
 
   // ---- how much shows through
@@ -271,7 +274,7 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   return {
     color, cover, facing, wet,
     // The film is flat between the threads and swells a little over them.
-    normal: normalize(mix(normal, facing, wet.mul(weave.cover.mul(-0.4).add(1)))),
+    normal: normalize(mix(normal, facing, wet.mul(weave.cover.mul(-0.15).add(1)))),
     roughness: mix(roughness, mix(0.3, 0.09, gloss), wetness),
     specular: mix(textile.specular, max(filmShare, textile.specular * 0.8), wetness),
     fuzz: look.sheen.mul(textile.fuzz[0]).mul(wetness.oneMinus()),

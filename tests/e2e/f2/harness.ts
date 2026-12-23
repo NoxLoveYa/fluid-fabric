@@ -29,6 +29,8 @@ export interface FabricChecks {
   flicker(type: FabricType, distance: number): Promise<number>;
   /** Mean opacity of a flat piece that is stretched evenly. */
   alpha(type: FabricType, strain: number): Promise<number>;
+  /** Pixels of the strong red that only the decal of `setDecal` has. */
+  printedPixels(): Promise<number>;
   /** Share of the canvas pixels that let the page behind show through. */
   translucentPixels(): Promise<number>;
   /** GPU time of a frame with and without the fabric and its fine shadow, in milliseconds. */
@@ -80,6 +82,13 @@ installTestHook({
   },
 }, errors);
 
+async function canvasPixels(): Promise<Uint8ClampedArray> {
+  const bitmap = await createImageBitmap(await (await fetch(await window.__fluidFabric!.capture())).blob());
+  const pen = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+  pen.drawImage(bitmap, 0, 0);
+  return pen.getImageData(0, 0, bitmap.width, bitmap.height).data;
+}
+
 window.fabricChecks = {
   async setType(type) {
     stage.setWeaveTile(await loadWeaveTile(type));
@@ -99,11 +108,14 @@ window.fabricChecks = {
   brightness: async (type, distance) => brightnessOfPatch(context.renderer, await loadWeaveTile(type), distance),
   flicker: async (type, distance) => flickerOfPatch(context.renderer, await loadWeaveTile(type), distance),
   alpha: async (type, strain) => alphaOfPatch(context.renderer, await loadWeaveTile(type), strain),
+  async printedPixels() {
+    const data = await canvasPixels();
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i]! > 60 && Math.max(data[i + 1]!, data[i + 2]!) < data[i]! * 0.35) count++;
+    return count;
+  },
   async translucentPixels() {
-    const bitmap = await createImageBitmap(await (await fetch(await window.__fluidFabric!.capture())).blob());
-    const pen = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
-    pen.drawImage(bitmap, 0, 0);
-    const { data } = pen.getImageData(0, 0, bitmap.width, bitmap.height);
+    const data = await canvasPixels();
     let count = 0;
     for (let i = 3; i < data.length; i += 4) if (data[i]! < 255) count++;
     return count / (data.length / 4);

@@ -174,8 +174,11 @@ test.describe('shots', () => {
     const { noErrors } = await open(page, 'webgpu');
     await setType(page, 'knit');
     await page.evaluate(() => window.fabricChecks!.setDecal());
-    await patch(page, { 'fabric.color': '#e8dfd0', 'decal.fabric.pattern': 'image', 'decal.fabric.opacity': 1 });
+    await patch(page, { 'fabric.color': '#e8dfd0', 'decal.fabric.u': 0.5, 'decal.fabric.v': 0.1 });
     await look(page, ...CLOSE);
+    expect(await page.evaluate(() => window.fabricChecks!.printedPixels())).toBeLessThan(50);
+    await patch(page, { 'decal.fabric.pattern': 'image' });
+    expect(await page.evaluate(() => window.fabricChecks!.printedPixels())).toBeGreaterThan(5000);
     await shoot(page, 'fabric-decal');
     await noErrors();
   });
