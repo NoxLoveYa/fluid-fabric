@@ -22,7 +22,7 @@ struct Maps {
 @group(0) @binding(20) var<uniform> maps: Maps;
 
 /** Film of this thickness, soaked in by a fluid of full stain strength, leaves a full stain. */
-const STAIN_FULL = 0.0024;
+const STAIN_FULL = 0.005;
 /** Film of this thickness fills dry fibres with moisture. */
 const FIBRE_FULL = 0.0016;
 

@@ -4,7 +4,8 @@ import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
-import type { AppServer } from '../helpers/server';
+import { FABRIC_TYPE_PATCH } from '../../src/contracts/settings';
+import { startProductionServer, type AppServer } from '../helpers/server';
 import { startCouplingServer } from './s4/server';
 
 const SHOTS = fileURLToPath(new URL('../../artifacts/shots/s5/', import.meta.url));
@@ -206,6 +207,39 @@ test.describe('stains', () => {
     expect(result.reset).toEqual({ film: 0, pigment: 0, colour: 0, water: 0 });
   });
 
+  test('weighs wet fabric down, which comes home when the stains are reset', async ({ page }) => {
+    test.setTimeout(180_000);
+    const noErrors = await open(page);
+    const result = await page.evaluate(async ([x, y]) => {
+      const s = window.s5!;
+      await s.load('knot');
+      // Ink that does not dry stays in the fibres.
+      await s.restart({ 'fluid.ink.dryingSpeed': 0 });
+      s.fabric('knit', { 'fluid.ink.dryingSpeed': 0 });
+      await s.frames(180);
+      const rest = await s.fabricPositions();
+      const off = async () => {
+        const now = await s.fabricPositions();
+        let most = 0;
+        for (let i = 0; i < now.length; i += 4) {
+          most = Math.max(most, Math.hypot(now[i]! - rest[i]!, now[i + 1]! - rest[i + 1]!, now[i + 2]! - rest[i + 2]!));
+        }
+        return most;
+      };
+      await s.pour(x, y, 150);
+      s.reset('fluid');
+      await s.frames(240);
+      const wet = await off();
+      s.simulation().dispatch({ type: 'reset', scope: 'stains' });
+      await s.frames(240);
+      return { wet, home: await off() };
+    }, ON_KNOT);
+    await record('wet weight', result);
+    await noErrors();
+    expect(result.wet, 'sag of the wet fabric').toBeGreaterThan(4 * result.home);
+    expect(result.home).toBeLessThanOrEqual(0.005);
+  });
+
   test('leaves a wet trace on the object under a net, and clears it with the stains', async ({ page }) => {
     test.setTimeout(180_000);
     const noErrors = await open(page);
@@ -249,26 +283,32 @@ test.describe('stains', () => {
         await s.frames(120);
       };
       for (const type of ['nylon', 'knit'] as const) {
+        // Knit shows a stain best; nylon is sheer.
+        const suffix = type === 'knit' ? '' : `-${type}`;
         await pourOn(type, light, 150);
-        out[`stain-wet-${type}`] = wide();
-        out[`close-wet-${type}`] = near();
+        out[`stain-wet${suffix}`] = wide();
+        out[`stain-wet-close${suffix}`] = near();
         s.set({ 'fluid.ink.dryingSpeed': 1 });
         s.reset('fluid');
         for (let i = 0; i < 10; i++) await s.frames(300);
-        out[`stain-dry-${type}`] = wide();
-        out[`stain-close-${type}`] = near();
+        out[`stain-dry${suffix}`] = wide();
+        out[`stain-close${suffix}`] = near();
       }
-      await pourOn('nylon', { ...light, 'pour.height': 1.2 }, 150);
-      s.set({ 'fluid.ink.dryingSpeed': 1 });
-      s.reset('fluid');
-      await s.frames(900);
-      out.specks = s.view([0.75, 1.6, 1.6], [0.3, 0.3, 0.2], 40);
-      await pourOn('nylon', { ...light, 'pour.fluid': 'water' }, 150);
+      // Clear water only darkens: it shows on a coloured cloth.
+      await pourOn('knit', { 'fabric.color': '#8a2f3a', 'pour.fluid': 'water' }, 150);
       s.reset('fluid');
       await s.frames(30);
       out['stain-water'] = wide();
-      await s.frames(900);
+      await s.frames(1800);
       out['stain-water-later'] = wide();
+      // A pour from full height, which throws specks around the spot.
+      await s.restart({ 'fluid.ink.dryingSpeed': 1, 'pour.height': 1.2 });
+      s.fabric('knit', { ...light, 'pour.height': 1.2 });
+      await s.frames(30);
+      await s.pour(x, y + 0.45, 90);
+      s.reset('fluid');
+      await s.frames(900);
+      out.specks = wide();
       await pourOn('fishnet', light, 120);
       out['wet-net'] = near();
       await pourOn('fishnet', {}, 120);
@@ -282,4 +322,28 @@ test.describe('stains', () => {
     for (const [name, url] of Object.entries(pictures)) await shoot(name, url);
     await noErrors();
   });
+});
+
+test('the whole app shows the stain of a pour', async ({ page }) => {
+  test.setTimeout(180_000);
+  const server = await startProductionServer();
+  try {
+    await page.goto(`${server.url}?tier=high&test=1`);
+    await page.waitForFunction(() => window.__fluidFabric !== undefined);
+    const errors = await page.evaluate(async (patch) => {
+      const app = window.__fluidFabric!;
+      await app.ready;
+      app.patchSettings({ ...patch, 'fabric.type': 'knit', 'fabric.color': '#e8e2da' });
+      await app.advance(60);
+      app.pointer({ phase: 'down', x: 0.54, y: 0.35 });
+      await app.advance(150);
+      app.pointer({ phase: 'up', x: 0.54, y: 0.35 });
+      await app.advance(600);
+      return app.errors;
+    }, FABRIC_TYPE_PATCH.knit);
+    await shoot('app-stain', `,${(await page.screenshot()).toString('base64')}`);
+    expect(errors).toEqual([]);
+  } finally {
+    await server.close();
+  }
 });
