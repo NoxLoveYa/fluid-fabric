@@ -14,15 +14,20 @@ struct Batch {
 @group(0) @binding(7) var sdfTexture: texture_3d<f32>;
 @group(0) @binding(8) var sdfSampler: sampler;
 
-/** How many times stronger than usual the anchor of a fully slack vertex is, less one. */
-const SLACK_ANCHOR = 5.0;
-
 /** Above 1 the flanks of a pulled tent curve inward, as stretched fabric does. */
 const CONE_POWER = 1.6;
 /** Height of the cone above which the guide grows toward a hard one. */
 const FIRM = 0.88;
 /** Depth behind the picked point, against its normal, over which the guide of a pull fades out. */
 const BEHIND = vec2f(0.02, 0.18);
+/** After a release, the time in which a vertex that the object keeps from its place may pass through it. */
+const FREE_FROM = 0.4;
+const FREE_UNTIL = 2.5;
+/** A vertex this far from its place may be lost, and is back when it is this near. */
+const LOST = 0.004;
+const BACK = 0.001;
+/** Share of the way home that a vertex covers in one second once the fabric is taken home after a release. */
+const HOMING = 6.0;
 // The cone that a pull is guided into: how far vertex v follows the pinched one, and how firmly. 1 at the pinched
 // vertex and 0 at the reach, with a rounded tip. Threads alone would give a needle, as any membrane under a point load.
 fn cone(tool: Tool, v: u32, home: vec3f, pinched: vec3f) -> vec2f {
@@ -51,7 +56,7 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
   let old = previous[v];
   var shift = (x - old.xyz) * params.push.w + params.push.xyz;
   var next = x;
-  var mass = select(0.0, 1.0, home.w > 0.0);
+  var mass = select(0.0, 1.0, home.w != 0.0);
   if (mass > 0.0) {
     let dt = params.compliance.w;
     for (var t = 0u; t < params.counts.x; t++) {
@@ -65,7 +70,7 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
       shift += tool.vector.xyz * (tool.vector.w * exp(-across * across) * dt * dt);
     }
     next = x + clampLength(shift, params.motion.x);
-    next += (home.xyz - next) * min(params.motion.y * home.w, 1.0);
+    next += (home.xyz - next) * min(params.motion.y * abs(home.w), 1.0);
     for (var t = 0u; t < params.counts.x; t++) {
       let tool = params.tools[t];
       if (tool.info.x == GRAB) {
@@ -88,6 +93,15 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
           next = tool.centre.xyz + out * tool.centre.w;
         }
       }
+    }
+    // A while after a release the whole fabric is taken home, where the threads cannot push it: they have other shapes
+    // in which they would hold a part of it for good. Not in a tilted scene, where the fabric sags away from its place
+    // and would be lifted only to sag again.
+    let released = params.cloth.y;
+    let upright = length(params.push.xz) <= 0.01 * abs(params.push.y);
+    if (upright && released > FREE_FROM && released < FREE_UNTIL) {
+      next = x + (home.xyz - x) * (HOMING * smoothstep(FREE_FROM, FREE_FROM + 0.5, released) * params.compliance.w);
+      mass = 0.0;
     }
     // Tools move the fabric no faster than it may move by itself.
     next = x + clampLength(next - x, params.motion.x);
@@ -139,20 +153,34 @@ fn solve(@builtin(global_invocation_id) id: vec3u) {
   position[other] = vec4f(b.xyz - correction * b.w, b.w);
 }
 
-// Keeps the fabric at its distance from the object, with a little friction along it.
+// Keeps the fabric at its distance from the object, with a little friction along it. After a release, a vertex whose
+// way home leads into the object is hooked behind a part and would stay there for good. It passes through instead, and
+// is marked with a negative anchor strength until it is home.
 @compute @workgroup_size(64)
 fn collide(@builtin(global_invocation_id) id: vec3u) {
   let v = id.x;
   if (v >= vertexCount() || anchor[v].w == 0.0) { return; }
   let x = position[v];
+  let home = anchor[v];
+  let released = params.cloth.y;
   let field = textureSampleLevel(sdfTexture, sdfSampler, (x.xyz - params.sdf.xyz) / params.sdf.w, 0.0);
-  if (field.w >= params.motion.z) { return; }
   let n = field.xyz / max(length(field.xyz), 1e-6);
-  let out = x.xyz + n * (params.motion.z - field.w);
-  position[v] = vec4f(out, x.w);
-  let old = previous[v];
-  let shift = out - old.xyz;
-  previous[v] = vec4f(old.xyz + (shift - n * dot(shift, n)) * 0.05, old.w);
+  // Lost until home, or through to where the way home no longer leads into the object.
+  var lost = home.w < 0.0 && released > 0.0 && released < FREE_UNTIL && distance(x.xyz, home.xyz) > BACK
+    && (field.w < 0.0 || dot(home.xyz - x.xyz, n) < 0.0);
+  if (!lost && field.w < params.motion.z) {
+    let out = x.xyz + n * (params.motion.z - field.w);
+    // Judged from outside the object: the threads press a vertex into it on every step.
+    let way = home.xyz - out;
+    lost = released > FREE_FROM && released < FREE_UNTIL && length(way) > LOST && dot(way, n) < -0.5 * length(way);
+    if (!lost) {
+      position[v] = vec4f(out, x.w);
+      let old = previous[v];
+      let shift = out - old.xyz;
+      previous[v] = vec4f(old.xyz + (shift - n * dot(shift, n)) * 0.05, old.w);
+    }
+  }
+  anchor[v].w = select(abs(home.w), -abs(home.w), lost);
 }
 
 // Keeps the velocity when the inner step changes its length, as slow motion and the iteration budget do.
@@ -164,39 +192,13 @@ fn rescale(@builtin(global_invocation_id) id: vec3u) {
   previous[v] = vec4f(x - (x - previous[v].xyz) * params.motion.w, previous[v].w);
 }
 
-// Length over rest length of the threads from vertex `at`, averaged over the two sides of one direction.
-fn tension(at: vec2i, family: u32, step: vec2i) -> f32 {
-  let size = vec2i(params.grid.xy);
-  let x = position[at.y * size.x + at.x].xyz;
-  var sum = 0.0;
-  var count = 0.0;
-  for (var side = -1; side <= 1; side += 2) {
-    let other = (at + step * side + size) % size;
-    let lower = select(at, other, side < 0);
-    let restLength = rest[6u * u32(lower.y * size.x + lower.x) + family];
-    if (restLength > 0.0) {
-      sum += distance(x, position[other.y * size.x + other.x].xyz) / restLength;
-      count += 1.0;
-    }
-  }
-  return sum / max(count, 1.0);
-}
-
-// The shape that the fabric has settled into becomes the place that it is held to and returns to. Where it settled
-// without tension, the threads do not hold it there, so its anchor is stronger.
+// The shape that the fabric has settled into becomes the place that it is held to and returns to.
 @compute @workgroup_size(64)
 fn adopt(@builtin(global_invocation_id) id: vec3u) {
   let v = id.x;
   if (v >= vertexCount()) { return; }
   let x = position[v].xyz;
-  var share = anchor[v].w;
-  if (share > 0.0) {
-    let width = i32(params.grid.x);
-    let at = vec2i(i32(v) % width, i32(v) / width);
-    let least = min(tension(at, 0u, vec2i(1, 0)), tension(at, 1u, vec2i(0, 1)));
-    share = 1.0 + SLACK_ANCHOR * (1.0 - smoothstep(1.0, 1.06, least));
-  }
-  anchor[v] = vec4f(x, share);
+  anchor[v] = vec4f(x, anchor[v].w);
   previous[v] = vec4f(x, 0.0);
 }
 

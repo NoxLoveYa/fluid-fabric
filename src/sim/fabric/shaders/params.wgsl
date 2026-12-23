@@ -14,7 +14,7 @@ struct Params {
   compliance: vec4f,  // structural, diagonal, bending, inner step in seconds
   sdf: vec4f,         // corner and size of the object distance field
   counts: vec4u,      // tools in use
-  cloth: vec4f,       // length of one cell along, unused, share of the guide of a pull
+  cloth: vec4f,       // length of one cell along, seconds since a tool held the fabric, share of the guide of a pull
   tools: array<Tool, 4>,
 }
 

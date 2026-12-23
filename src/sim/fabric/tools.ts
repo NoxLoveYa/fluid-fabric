@@ -10,6 +10,8 @@ export const FABRIC_TOOLS: ReadonlySet<SimTool> = new Set(['grab', 'poke', 'blow
 const MAX_PULL = 1.2;
 /** Acceleration of the air at full strength, in units per second squared. */
 const AIR = 60;
+/** Seconds since a release for a fabric that nothing has held. */
+const NEVER_HELD = 1e6;
 
 interface Held {
   sample: PointerSample;
@@ -34,6 +36,7 @@ export class FabricTools {
   private readonly held = new Map<number, Held>();
   /** Picks that wait for a frame with room. */
   private requests: PickRequest[] = [];
+  private idle = NEVER_HELD;
 
   /** Takes the samples of one frame. */
   handle(samples: readonly PointerSample[], cameraForward: Vec3): void {
@@ -112,9 +115,18 @@ export class FabricTools {
     return tools.slice(0, MAX_TOOLS);
   }
 
+  /** Seconds of fabric time that no tool has held the fabric, up to the frame that adds `seconds`. */
+  freeFor(seconds: number): number {
+    const holding = [...this.held.values()].some(({ sample, grab, poke }) => grab || poke || sample.tool === 'blow');
+    const before = holding ? 0 : this.idle;
+    this.idle = holding ? 0 : before + seconds;
+    return before;
+  }
+
   clear(): void {
     this.held.clear();
     this.requests = [];
+    this.idle = NEVER_HELD;
   }
 }
 

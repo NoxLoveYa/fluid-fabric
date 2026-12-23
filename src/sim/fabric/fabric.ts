@@ -116,7 +116,7 @@ export async function createFabric(context: FabricContext, { field, grid }: Rest
   }
   const collide = await solver('collide', { 0: p, 1: position, 2: previous, 3: anchor, 7: sdfView, 8: sampler });
   const rescale = await solver('rescale', { 0: p, 1: position, 2: previous });
-  const adopt = await solver('adopt', { 0: p, 1: position, 2: previous, 3: anchor, 4: { buffer: state.rest } });
+  const adopt = await solver('adopt', { 0: p, 1: position, 2: previous, 3: anchor });
   const restore = await solver('restore', { 0: p, 1: position, 2: previous, 3: anchor });
   const output = await factory.create(modules.output, 'renderVertices', {
     0: p, 1: position, 2: { buffer: state.rest }, 3: { buffer: resources.buffers.position },

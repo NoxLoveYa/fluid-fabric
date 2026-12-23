@@ -103,6 +103,31 @@ describe('tent', () => {
   });
 });
 
+describe('FabricTools.freeFor', () => {
+  it('is far in the past for fabric that nothing has held', () => {
+    expect(new FabricTools().freeFor(0.1)).toBeGreaterThan(1000);
+  });
+
+  it('counts from the frame in which the fabric was let go', () => {
+    const tools = new FabricTools();
+    press(tools, 'grab');
+    expect(tools.freeFor(0.1)).toBe(0);
+    tools.handle([sample('up')], FORWARD);
+    expect(tools.freeFor(0.1)).toBe(0);
+    expect(tools.freeFor(0.1)).toBeCloseTo(0.1, 9);
+    expect(tools.freeFor(0.1)).toBeCloseTo(0.2, 9);
+  });
+
+  it('is held by air, and not by a grab that missed', () => {
+    const tools = new FabricTools();
+    press(tools, 'blow');
+    expect(tools.freeFor(0.1)).toBe(0);
+    const missed = new FabricTools();
+    press(missed, 'grab', null);
+    expect(missed.freeFor(0.1)).toBeGreaterThan(1000);
+  });
+});
+
 describe('dragTarget', () => {
   it('follows the pointer on the plane that faces the camera', () => {
     expect(dragTarget(sample('move', 'grab', 0.4), [0, 0, 0.5], FORWARD)).toEqual([0.4, 0, 0.5]);

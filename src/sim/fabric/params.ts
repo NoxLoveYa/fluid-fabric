@@ -48,6 +48,8 @@ export interface Step {
   /** The last inner step over this one; `rescale` keeps the velocity with it. */
   readonly velocityRatio: number;
   readonly settling?: boolean;
+  /** Seconds that no tool has held the fabric. */
+  readonly released?: number;
 }
 
 export function writeParams(
@@ -70,7 +72,7 @@ export function writeParams(
   floats.set([-HALF_EXTENT, -HALF_EXTENT, -HALF_EXTENT, 2 * HALF_EXTENT], 16);
   words[20] = tools.length;
   const guide = GUIDE_FREQUENCY ** 2 * squared;
-  floats.set([(grid.uvWorldSize[1] * PRETENSION) / grid.cells[1], 0, guide / (1 + guide)], 24);
+  floats.set([(grid.uvWorldSize[1] * PRETENSION) / grid.cells[1], step.released ?? 0, guide / (1 + guide)], 24);
   tools.forEach((tool, i) => {
     const at = 28 + i * 16;
     floats.set([...tool.centre, tool.radius], at);
