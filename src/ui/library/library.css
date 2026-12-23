@@ -44,6 +44,10 @@
   bottom: auto;
   z-index: 1;
 }
+/* The open panel begins where the tip would be. */
+.library-bar [aria-expanded='true'] > .tip {
+  display: none;
+}
 @media (hover: hover) {
   .library-bar button:hover:not([aria-expanded='true']) {
     background: var(--raised);
@@ -103,7 +107,7 @@
   }
 }
 /* Here a tall panel would reach the toolbar. */
-@media (max-width: 1540px) {
+@media (max-width: 1640px) {
   .looks-panel {
     max-height: calc(100dvh - 2 * var(--edge) - 126px);
   }
@@ -412,5 +416,12 @@
   }
   .drop-zones {
     flex-direction: column;
+  }
+}
+
+/* The tips of the other buttons lie over the open panel. */
+@media (hover: hover) and (min-width: 700px) {
+  .corner {
+    z-index: 2;
   }
 }

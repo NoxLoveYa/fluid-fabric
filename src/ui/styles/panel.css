@@ -19,7 +19,7 @@
   visibility: visible;
 }
 /* Here a tall panel would reach the toolbar. */
-@media (max-width: 1540px) {
+@media (max-width: 1610px) {
   .panel {
     max-height: calc(100dvh - 2 * var(--edge) - 76px);
   }

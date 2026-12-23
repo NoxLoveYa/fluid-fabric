@@ -61,3 +61,25 @@ test('every preset in the library shows its picture', async ({ page }) => {
     await expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth), { message: id }).toBe(320);
   }
 });
+
+test('tips and panels keep clear of each other, and a message that is over leaves no text', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+  await page.addInitScript(() => localStorage.setItem('fluid-fabric.poured.v1', '1'));
+  await page.goto(server.url);
+  await page.waitForSelector('html[data-ready]', { timeout: 60_000 });
+  const looks = page.locator('.library-bar button[aria-expanded]');
+  await looks.click();
+  await expect(looks).toHaveAttribute('aria-expanded', 'true');
+  await expect(looks.locator('.tip')).toBeHidden();
+  const dock = (await page.locator('.dock').boundingBox())!;
+  for (const name of ['.looks-panel', '.panel']) {
+    const panel = (await page.locator(name).first().boundingBox())!;
+    const beside = panel.x + panel.width + 8 <= dock.x || dock.x + dock.width + 8 <= panel.x;
+    expect(beside || panel.y + panel.height + 8 <= dock.y, name).toBe(true);
+  }
+  // A preset is a slow task, and the message of loading has to end with it.
+  await page.locator('[data-look="tide-pool"]').first().click();
+  await expect.poll(() => page.locator('#notice').evaluate((notice) => (notice as HTMLElement).hidden && notice.textContent), { timeout: 60_000 }).toBe('');
+  await page.close();
+});

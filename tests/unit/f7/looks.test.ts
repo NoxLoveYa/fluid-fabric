@@ -2,7 +2,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 import { PRESETS } from '../../../src/app/presets';
-import { createRandom, createRandomiser, luminance } from '../../../src/app/randomise';
+import { createRandom, createRandomiser, difference, luminance, MIN_DIFFERENCE } from '../../../src/app/randomise';
 
 const PICTURES = fileURLToPath(new URL('../../../src/ui/library/pictures/', import.meta.url));
 
@@ -37,5 +37,15 @@ test('random looks keep metal under an open net, evening light away, and walls t
       if (look['light.environment'] === 'night' || look['light.environment'] === 'neon') expect(luminance(look['background.colorA']!), name).toBeGreaterThan(0.05);
       expect(look, name).not.toHaveProperty('style.mode');
     }
+  }
+});
+
+test('the ink of a random look stands out from what it is poured on, and water is deeper on light things', () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const look = createRandomiser(createRandom(seed))();
+    const closed = look['fabric.type'] === 'knit' || look['fabric.type'] === 'latex';
+    const ground = closed ? look['fabric.color']! : look['object.color']!;
+    for (const other of [look['fabric.color']!, ground]) expect(difference(look['fluid.ink.color']!, other), `seed ${seed}`).toBeGreaterThan(MIN_DIFFERENCE - 0.01);
+    expect(luminance(look['fluid.water.color']!) < 0.75, `seed ${seed}`).toBe(luminance(ground) > 0.3);
   }
 });
