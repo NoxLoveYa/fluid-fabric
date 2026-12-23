@@ -6,7 +6,7 @@ import {
   type NodeBuilder,
 } from 'three/webgpu';
 import {
-  cameraPosition, dot, float, Fn, fwidth, interleavedGradientNoise, length, max, mix, normalize, positionWorld, screenCoordinate, screenSize, screenUV, smoothstep,
+  cameraPosition, dot, float, Fn, fwidth, length, max, mix, normalize, positionWorld, screenSize, screenUV, smoothstep,
   texture, uniform, vec2, vec3,
 } from 'three/tsl';
 import type { Settings } from '../../contracts/settings';
@@ -138,9 +138,7 @@ export function createBackdrop(): Backdrop {
     const picture = image.sample(screenUV.sub(0.5).mul(covering).add(0.5)).rgb;
     const onFloor = bent.oneMinus();
     const dark = hidden.mul(0.85).oneMinus().mul(mix(1, shadow.mul(0.45).add(0.55), onFloor));
-    // Long dark gradients would show steps of 8 bits.
-    const grain = interleavedGradientNoise(screenCoordinate.xy).sub(0.5).mul(0.02).add(1);
-    return mode.equal(3).select(picture.mul(dark), paper.mul(light).mul(grain));
+    return mode.equal(3).select(picture.mul(dark), paper.mul(light));
   });
 
   const material = new BackdropMaterial((keyLight, shadow) => shade(keyLight, shadow) as unknown as Node<'vec3'>);

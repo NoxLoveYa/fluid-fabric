@@ -1,7 +1,7 @@
 // A page with the real stage and fluid made by hand. The fabric comes from the source, or with `sim=real` from the real
 // simulation, whose mesh is finer.
 
-import { BufferAttribute, GPUTimer, Vector3, type Material, type Mesh } from 'three/webgpu';
+import { BufferAttribute, BufferGeometry, GPUTimer, Mesh, Raycaster, Vector2, Vector3, type Material } from 'three/webgpu';
 import { AppState } from '../../../src/app/appState';
 import { gravityOf, PointerQueue } from '../../../src/app/frameInput';
 import { createGpuContext } from '../../../src/app/gpuContext';
@@ -13,7 +13,7 @@ import { TIER_SPECS } from '../../../src/contracts/quality';
 import {
   defaultSettings, FABRIC_TYPE_PATCH, SETTINGS_SCHEMA, type FabricType, type SettingKey, type SettingsPatch, type TierId,
 } from '../../../src/contracts/settings';
-import type { Simulation } from '../../../src/contracts/simulation';
+import type { PointerHit, Simulation } from '../../../src/contracts/simulation';
 import { createStage } from '../../../src/render';
 
 import { Liquid, pour, Skin } from './liquid';
@@ -33,8 +33,13 @@ export interface FluidChecks {
   drawFabric(shown: boolean): void;
   /** GPU time of each frame in milliseconds, from the first pass to the last. */
   frameTimes(frames: number): Promise<number[]>;
-  counts(): { readonly textures: number; readonly geometries: number };
+  counts(): { readonly textures: number; readonly geometries: number; readonly programs: number };
   live(): number;
+  /** Where the camera stands. */
+  eye(): readonly [number, number, number];
+  /** What the simulation tells about a pointer at this place on the screen, 0 to 1. Fluid counts as a surface too. */
+  pick(x: number, y: number): PointerHit | null;
+  hit(hit: PointerHit | null, toolRadius: number): void;
 }
 declare global {
   interface Window {
@@ -79,6 +84,10 @@ async function copyFabric(): Promise<Skin> {
   return new Skin({ ...fabric, position: await read('fabric.position'), normal: await read('fabric.normal') } as typeof fabric);
 }
 const skin = await copyFabric();
+const solidMesh = new Mesh(new BufferGeometry()
+  .setAttribute('position', new BufferAttribute(object.positions, 3))
+  .setAttribute('normal', new BufferAttribute(object.normals, 3))
+  .setIndex(new BufferAttribute(object.indices, 1)));
 const stage = createStage(context);
 stage.setWeaveTile(await loadWeaveTile('fishnet'));
 stage.bind(simulation, object);
@@ -239,8 +248,30 @@ window.fluidChecks = {
     return (await Promise.all(times)).flatMap((time) => (time ? [time.delta] : []));
   },
   counts() {
-    const { textures, geometries } = context.renderer.info.memory;
-    return { textures, geometries };
+    const { textures, geometries, programs } = context.renderer.info.memory;
+    return { textures, geometries, programs };
   },
   live: () => liquid.fluid.count,
+  eye: () => stage.camera.position.toArray(),
+  pick(x, y) {
+    const ray = new Raycaster();
+    stage.camera.updateMatrixWorld();
+    ray.setFromCamera(new Vector2(x * 2 - 1, 1 - y * 2), stage.camera);
+    const solid = ray.intersectObject(solidMesh)[0];
+    let away = solid?.distance ?? Infinity;
+    let position = solid?.point;
+    const at = new Vector3();
+    for (let i = 0; i < liquid.fluid.count; i++) {
+      const radius = liquid.fluid.position.getW(i);
+      at.fromBufferAttribute(liquid.fluid.position, i);
+      const along = at.clone().sub(ray.ray.origin).dot(ray.ray.direction) - radius;
+      if (along >= away || ray.ray.distanceSqToPoint(at) > radius ** 2) continue;
+      away = along;
+      position = ray.ray.at(along, new Vector3());
+    }
+    if (!position) return null;
+    const normal = solid ? solid.normal! : ray.ray.direction.clone().negate();
+    return { pointerId: 1, target: 'object', position: position.toArray(), normal: normal.toArray() };
+  },
+  hit: (hit, toolRadius) => stage.setPointerHit(hit, toolRadius),
 };

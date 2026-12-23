@@ -20,7 +20,7 @@ import { TIER_SPECS } from '../../contracts/quality';
 import type { Settings } from '../../contracts/settings';
 import type { InstancedOutputs, SimOutputs } from '../../contracts/simulation';
 import { smoothing, surfaceOf } from './filter';
-import { createFluidLook, setFluidCamera, setFluidLook, type FluidLook } from './look';
+import { createFluidLook, setFluidLook, type FluidLook } from './look';
 import {
   coarseMaterial, depthMaterial, distanceAt, objectMaterial, particleQuads, particleShape, shadowMaterial, stringQuads, stringShape, thicknessMaterial, type InstancedMesh,
 } from './shapes';
@@ -41,6 +41,7 @@ export interface FluidLayer {
   set(settings: Readonly<Settings>, toLight: readonly [number, number, number], keyColor: Color): void;
   /** Size of the fluid passes and of the whole picture, in pixels. */
   resize(size: readonly [number, number], picture: readonly [number, number]): void;
+  /** `setFluidCamera` comes first. */
   render(renderer: WebGPURenderer, camera: PerspectiveCamera): void;
   /** Lets go of the buffers of the simulation. */
   release(): void;
@@ -71,6 +72,7 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
     pong: target(RGFormat, FloatType),
     surface: target(RGBAFormat, HalfFloatType),
   };
+  for (const [name, each] of Object.entries(targets)) each.texture.name = `fluid ${name}`;
   const scenes = { coarse: new Scene(), thickness: new Scene(), depth: new Scene() };
 
   const pass = (node: Node<'vec4'>, to: RenderTarget) => {
@@ -169,7 +171,6 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
         if (!outputs.drawArgs) meshes[0]!.geometry.instanceCount = outputs.count;
         for (const mesh of meshes) mesh.visible = outputs.drawArgs !== null || outputs.count > 0;
       }
-      setFluidCamera(look, camera);
       draw(renderer, scenes.coarse, camera, targets.coarse);
       draw(renderer, scenes.depth, camera, raw);
       draw(renderer, scenes.thickness, camera, targets.thickness);

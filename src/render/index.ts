@@ -4,10 +4,9 @@
 // then sorts them at every pixel.
 
 import {
-  ACESFilmicToneMapping, AgXToneMapping, Color, DepthTexture, FloatType, GPUTimer, Group, HalfFloatType, HemisphereLight, Mesh, MeshBasicNodeMaterial,
-  NeutralToneMapping, NoToneMapping, PerspectiveCamera, RenderPipeline, RenderTarget, Scene, type ToneMapping,
+  Color, DepthTexture, FloatType, GPUTimer, Group, HalfFloatType, HemisphereLight, Mesh, MeshBasicNodeMaterial, PerspectiveCamera, RenderTarget, Scene,
 } from 'three/webgpu';
-import { texture, vec4 } from 'three/tsl';
+import { vec4 } from 'three/tsl';
 import type { ObjectMeshData } from '../contracts/geometry';
 import { defaultSettings, type SettingKey, type Settings } from '../contracts/settings';
 import type { GpuContext, Simulation } from '../contracts/simulation';
@@ -15,6 +14,8 @@ import type { Stage } from '../contracts/stage';
 import { createComposite } from './composite';
 import { createFabricLayer } from './fabric';
 import { createFluidLayer } from './fluid';
+import { setFluidCamera } from './fluid/look';
+import { createPost } from './post';
 import { createBackdrop } from './scene/backdrop';
 import { createDecal } from './scene/decal';
 import { createEnvironment } from './scene/environment';
@@ -33,9 +34,6 @@ const SOFT_LIGHT = 0.55;
 /** Bits of `layers`. The shadow camera sees all of them, the camera one at a time. */
 const LAYER = { base: 0, cloth: 1, fluidShadow: 2 } as const;
 const SAMPLES = 4;
-const TONE_MAPPING: Readonly<Record<Settings['post.toneMapping'], ToneMapping>> = {
-  neutral: NeutralToneMapping, agx: AgXToneMapping, aces: ACESFilmicToneMapping, none: NoToneMapping,
-};
 
 export function createStage(context: GpuContext): Stage {
   const { renderer, backend } = context;
@@ -75,18 +73,19 @@ export function createStage(context: GpuContext): Stage {
   camera.position.set(0.7, 0.9, 2.9);
   camera.lookAt(0, 0, 0);
 
-  const layerTarget = () => {
+  const layerTarget = (name: string) => {
     const target = new RenderTarget(1, 1, { type: HalfFloatType, samples: SAMPLES, depthTexture: new DepthTexture(1, 1, FloatType) });
     target.texture.generateMipmaps = false;
+    target.texture.name = name;
     return target;
   };
-  const targets = { base: layerTarget(), cloth: layerTarget() };
+  const targets = { base: layerTarget('object'), cloth: layerTarget('fabric') };
   const fluid = createFluidLayer(targets.base.depthTexture!);
   const composite = createComposite({
     ...targets, fluid, openness, environment: environment.texture, environmentRotation: scene.environmentRotation,
   });
-  // Part F4 adds its effects here.
-  const pipeline = new RenderPipeline(renderer, texture(composite.target.texture));
+  const post = createPost(renderer, backend, { ...targets, scene: composite.target.texture, fluid });
+  let simulation: Simulation | null = null;
   let occlusion: { readonly of: ObjectMeshData; readonly baked: Occlusion } | null = null;
 
   const clearColor = new Color();
@@ -129,8 +128,10 @@ export function createStage(context: GpuContext): Stage {
   return {
     camera,
 
-    bind({ outputs }: Simulation, mesh: ObjectMeshData) {
+    bind(next: Simulation, mesh: ObjectMeshData) {
       release();
+      simulation = next;
+      const { outputs } = next;
       const baked = occlusionOf(mesh);
       openness.bind(baked);
       backdrop.bind(baked);
@@ -152,17 +153,14 @@ export function createStage(context: GpuContext): Stage {
       if (slot === 'fabricDecal') fabric.setDecalImage(image);
     },
 
-    // The cursor ring and autofocus belong to part F4.
-    setPointerHit() {},
+    // A tool radius of 0 moves the focus without showing the ring.
+    setPointerHit: post.setPointerHit,
 
     applySettings(next: Readonly<Settings>, changed: ReadonlySet<SettingKey>) {
       settings = { ...next };
       if (changed.has('light.environment')) environment.show(settings['light.environment']);
       applyScene();
-
-      // Part F4 moves these two into its own pipeline.
-      renderer.toneMapping = TONE_MAPPING[settings['post.toneMapping']];
-      renderer.toneMappingExposure = 2 ** settings['post.exposure'];
+      post.set(settings);
     },
 
     setResolution(width, height, pixelRatio, fluidScale) {
@@ -173,11 +171,13 @@ export function createStage(context: GpuContext): Stage {
       const [across, down] = [renderer.domElement.width, renderer.domElement.height];
       for (const target of Object.values(targets)) target.setSize(across, down);
       composite.resize(across, down);
+      post.resize(across, down);
       fluid.resize([Math.max(1, Math.round(across * fluidScale)), Math.max(1, Math.round(down * fluidScale))], [across, down]);
     },
 
     render() {
       fabric.update();
+      setFluidCamera(fluid.look, camera);
       timer.begin();
       const { mask } = camera.layers;
       const { background } = scene;
@@ -198,7 +198,7 @@ export function createStage(context: GpuContext): Stage {
       scene.background = background;
       renderer.setClearColor(clear, clearAlpha);
       renderer.setRenderTarget(null);
-      pipeline.render();
+      post.render(simulation?.stats.ticksLastFrame ?? 0);
       times.push(timer.end().then((result) => result?.delta ?? null));
       if (times.length > TIMED_FRAMES) times.shift();
     },
@@ -216,12 +216,12 @@ export function createStage(context: GpuContext): Stage {
       object.dispose();
       objectDecal.dispose();
       backdrop.dispose();
-      key.light.dispose();
+      key.dispose();
       environment.dispose();
       fabric.dispose();
       fluid.dispose();
       composite.dispose();
-      pipeline.dispose();
+      post.dispose();
       hole.dispose();
       for (const target of Object.values(targets)) {
         target.depthTexture!.dispose();

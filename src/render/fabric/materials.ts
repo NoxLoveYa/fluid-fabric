@@ -19,8 +19,8 @@ const GAP = 0.012;
 const CURL = 0.028;
 /** How far a loose thread swings to its sides. */
 const WAVE = 0.0075;
-/** Cloth that is stretched to this many times its area counts as lifted from the object: from, to. */
-const LIFTED = [1.5, 2.4] as const;
+/** Cloth this far from the object counts as lifted, and throws its shadow through the shadow map: from, to. */
+const LIFTED = [0.022, 0.042] as const;
 
 const toView = (direction: Node<'vec3'>) => normalize(cameraViewMatrix.transformDirection(direction));
 
@@ -30,11 +30,7 @@ function curled(): Node<'vec3'> {
   return positionLocal.add(attribute('normal', 'vec4').xyz.mul(curl.mul(curl).mul(CURL)));
 }
 
-/**
- * shortcut: tells lifted cloth from its stretch, so slack flaps count as resting; the shadow camera cannot see the
- * distance to the object, so upgrade when the simulation stores it per vertex.
- */
-const lifted = () => smoothstep(LIFTED[0], LIFTED[1], attribute('position', 'vec4').w);
+const lifted = (openness: Openness) => varying(smoothstep(LIFTED[0], LIFTED[1], openness.distance(positionLocal)));
 
 export function clothMaterial(look: FabricLook, type: FabricType, maps: FabricMaps, openness: Openness, front: boolean): MeshPhysicalNodeMaterial {
   const material = new MeshPhysicalNodeMaterial({ side: front ? FrontSide : BackSide, transparent: true, premultipliedAlpha: true });
@@ -67,19 +63,19 @@ export function clothMaterial(look: FabricLook, type: FabricType, maps: FabricMa
   const alpha = max(surface.cover, gleam).toVar();
   material.outputNode = vec4(output.rgb.mul(alpha), alpha);
   // Resting cloth is so close to the object that the shadow map cannot see the gap. That shadow has its own material.
-  if (front) material.maskShadowNode = surface.cover.greaterThan(0.4).and(varying(lifted()).greaterThan(0.1));
+  if (front) material.maskShadowNode = surface.cover.greaterThan(0.4).and(lifted(openness).greaterThan(0.1));
   return material;
 }
 
 /** Darkens the object where resting threads take its light, by looking up the weave where the light came through. */
-export function contactMaterial(look: FabricLook, type: FabricType, fabric: FabricOutputs): MeshBasicNodeMaterial {
+export function contactMaterial(look: FabricLook, type: FabricType, fabric: FabricOutputs, openness: Openness): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({ transparent: true, premultipliedAlpha: true, depthWrite: false });
   material.name = `fabric-${type}-contact`;
   const { at, outward, tangentU, tangentV, strainU, strainV, uv } = clothFrame(look);
   const view = normalize(cameraPosition.sub(positionWorld));
   const toEye = dot(outward, view).toVar();
   const toSun = dot(outward, look.toLight).toVar();
-  const loose = varying(lifted());
+  const loose = lifted(openness);
   const step = look.toLight.div(max(toSun, 0.45)).mul(smoothstep(-0.1, 0.25, toSun)).sub(view.div(max(toEye, 0.4))).mul(GAP);
   const size = look.worldSize.div(look.cells);
   const moved = vec2(dot(step, tangentU).div(strainU), dot(step, tangentV).div(strainV)).div(size);
