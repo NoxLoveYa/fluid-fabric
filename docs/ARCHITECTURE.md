@@ -272,7 +272,7 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | Buffer | Element | Count | Content |
 |---|---|---|---|
 | `particlePosition` | `vec4f` | N | position, mass share (0 is dead) |
-| `particlePredicted` | `vec4f` | N | predicted position, bits: side 2 (2-3), contact and alive flags (4-11), generation 8 (16-23) |
+| `particlePredicted` | `vec4f` | N | predicted position, bits: fluid index 2 (0-1, always 0 in the prototype), side 2 (2-3), contact and alive flags (4-11), generation 8 (16-23) |
 | `particleVelocity` | `vec4f` | N | velocity, density multiplier |
 | `particleContact` | `vec4f` | N | cell index (bits), position in the cell, signed distance |
 | `particleSpring` | `vec2u` | 8 N, by slot | partner slot (bits 0-15), its generation (16-23), used (31); rest length (bits). The lower slot of a pair owns the spring |
