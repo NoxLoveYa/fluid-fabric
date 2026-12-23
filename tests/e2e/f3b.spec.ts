@@ -119,8 +119,8 @@ for (const fluid of ['ink', 'jelly', 'glue'] as const) test(`a falling rope of $
 });
 
 /**
- * Of the pool: how much longer its outline is than the same outline smoothed over a few particles, and the fine pattern
- * of the normal inside of it: its distance from the mean of its four neighbours three pixels away.
+ * Of the pool: how far each stretch of its outline moves, in pixels, when it is smoothed over half a particle, and the fine pattern of the
+ * normal inside of it: its distance from the mean of its four neighbours three pixels away.
  */
 const measurePool = (page: Page) => page.evaluate(async () => {
   const { width, height, data } = await window.passes!.read('fluid surface');
@@ -148,13 +148,17 @@ const measurePool = (page: Page) => page.evaluate(async () => {
   // Well inside of the rounded rim.
   const deep = blurred(blurred(shape, 1, 12), width, 12);
   const inPool = (x: number, y: number) => y > top && y < height * 0.85 && x > width * 0.3 && x < width * 0.65;
-  let [moved, edge] = [0, 0];
+  /** For each square of 40 pixels: how many pixels change sides, and how many lie on the outline. */
+  const squares = new Map<number, [moved: number, edge: number]>();
   const pattern: number[] = [];
   for (let y = 4; y < height - 4; y++) for (let x = 4; x < width - 4; x++) {
     if (!inPool(x, y)) continue;
     const i = y * width + x;
-    if (shape[i] !== shape[i + 1] || shape[i] !== shape[i + width]) edge++;
-    if ((shape[i]! > 0.5) !== (soft[i]! > 0.5)) moved++;
+    const place = Math.floor(y / 40) * 100 + Math.floor(x / 40);
+    const square = squares.get(place) ?? [0, 0];
+    squares.set(place, square);
+    if ((shape[i]! > 0.5) !== (soft[i]! > 0.5)) square[0]++;
+    if (shape[i] !== shape[i + 1] || shape[i] !== shape[i + width]) square[1]++;
     if (deep[i]! < 0.995) continue;
     const off = (k: number) => {
       const at = (dx: number, dy: number) => data[((y + dy) * width + x + dx) * 4 + k]!;
@@ -162,21 +166,28 @@ const measurePool = (page: Page) => page.evaluate(async () => {
     };
     pattern.push(Math.hypot(off(0), off(1)));
   }
+  const rough = [...squares.values()].filter(([, edge]) => edge >= 20).map(([moved, edge]) => moved / edge);
   // Drops that lie on the pool are no pattern, so most of the surface counts and not the few places that differ most.
-  return { rough: moved / edge, pattern: pattern.sort((a, b) => a - b)[Math.floor(pattern.length * 0.8)]!, inside: pattern.length };
+  return { rough, pattern: pattern.sort((a, b) => a - b)[Math.floor(pattern.length * 0.8)]!, inside: pattern.length };
 });
 
 for (const fluid of ['ink', 'glue'] as const) test(`a landed pool of ${fluid} has a smooth outline and no pattern in its surface`, async ({ page }) => {
-  await pour(page, fluid, 100);
-  await shoot(page, `landed-${fluid}`, POOL);
-  const pool = await measurePool(page);
-  console.log(`pool ${fluid}: outline moves ${pool.rough.toFixed(3)} px when smoothed, pattern of the normal ${pool.pattern.toFixed(5)}`);
-  expect(pool.inside).toBeGreaterThan(10_000);
-  // Five runs each, as every pour lands a little differently. Before: ink 0.24 to 0.41, glue 0.17 to 0.20. Now: ink 0.15
-  // to 0.23, glue 0.08 to 0.12.
-  expect(pool.rough).toBeLessThan({ ink: 0.27, glue: 0.15 }[fluid]);
-  // Before: 0.0045 to 0.0106. Now: 0.0017 to 0.0029.
-  expect(pool.pattern).toBeLessThan(0.0035);
+  // Every pour lands a little differently, and a splash can touch the pool: three pours, and the middle one of all stretches.
+  const pools: Awaited<ReturnType<typeof measurePool>>[] = [];
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => window.s3!.load('knot'));
+    await pour(page, fluid, 100);
+    await shoot(page, `landed-${fluid}`, POOL);
+    pools.push(await measurePool(page));
+    expect(pools[i]!.inside).toBeGreaterThan(10_000);
+  }
+  const middle = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+  const [rough, pattern] = [middle(pools.flatMap((pool) => pool.rough)), middle(pools.map((pool) => pool.pattern))];
+  console.log(`pool ${fluid}: outline moves ${rough.toFixed(3)} px when smoothed, pattern of the normal ${pattern.toFixed(5)}`);
+  // Eight runs each. Before: ink 0.21 to 0.31, glue 0.15 to 0.18. Now: ink 0.09 to 0.16, glue 0.09 to 0.11.
+  expect(rough).toBeLessThan({ ink: 0.19, glue: 0.14 }[fluid]);
+  // Before: 0.0041 to 0.0096. Now: 0.0013 to 0.0026.
+  expect(pattern).toBeLessThan(0.0035);
 });
 
 test('a pool does not flicker while the camera turns slowly', async ({ page }) => {
