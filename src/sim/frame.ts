@@ -3,6 +3,7 @@
 
 import { MAX_TICKS_PER_FRAME, TICK_RATE } from '../contracts/quality';
 import type { PassTimer } from '../gpu/timing';
+import type { Coupling } from './coupling/contact';
 import type { Fabric } from './fabric/fabric';
 import type { Fluid } from './fluid/fluid';
 
@@ -42,7 +43,7 @@ export interface FramePlan {
  * or null. `fluid.plan` must have run for the same ticks.
  */
 export function recordFrame(
-  encoder: GPUCommandEncoder, timer: PassTimer, fabric: Fabric, fluid: Fluid, plan: FramePlan,
+  encoder: GPUCommandEncoder, timer: PassTimer, fabric: Fabric, fluid: Fluid, coupling: Coupling, plan: FramePlan,
 ): (() => Promise<void>) | null {
   const run = (label: string, record: (pass: GPUComputePassEncoder) => void) => {
     const pass = timer.pass(encoder, label);
@@ -52,17 +53,28 @@ export function recordFrame(
   if (plan.rescale) run('fabric', (pass) => fabric.rescale(pass));
   for (let tick = 0; tick < plan.ticks; tick++) {
     for (let substep = 0; substep < plan.substeps; substep++) {
+      // The side that a particle is on is taken from where both bodies are before either moves. So the fluid is sorted
+      // first, then the fabric moves, and then the contacts are found again.
+      const wet = fluid.begin(encoder, tick * plan.substeps + substep);
+      if (wet) {
+        coupling.begin(encoder);
+        run('fluid', (pass) => fluid.sort(pass));
+        run('coupling', (pass) => coupling.start(pass));
+      }
       run('fabric', (pass) => fabric.substep(pass, plan.iterations));
-      if (!fluid.begin(encoder, tick * plan.substeps + substep)) continue;
-      run('fluid', (pass) => {
-        fluid.sort(pass);
-        fluid.neighbours(pass);
-        for (let iteration = 0; iteration < DENSITY_ITERATIONS; iteration++) {
+      if (!wet) continue;
+      run('fluid', (pass) => fluid.neighbours(pass));
+      run('coupling', (pass) => coupling.find(pass));
+      for (let iteration = 0; iteration < DENSITY_ITERATIONS; iteration++) {
+        run('fluid', (pass) => {
           fluid.correct(pass);
           fluid.contact(pass);
-        }
-        fluid.finish(pass);
-      });
+        });
+        run('coupling', (pass) => coupling.contact(pass));
+      }
+      run('fluid', (pass) => fluid.velocity(pass));
+      run('coupling', (pass) => coupling.friction(pass));
+      run('fluid', (pass) => fluid.finalize(pass));
     }
   }
   if (plan.ticks > 0 || plan.refresh) run('output', (pass) => fabric.writeOutputs(pass));
