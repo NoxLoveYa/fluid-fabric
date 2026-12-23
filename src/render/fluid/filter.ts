@@ -135,6 +135,8 @@ export function smoothing(source: Texture, maps: Maps, look: FluidLook, along: r
       const tail = bell(float(stride.mul(SAMPLES + 1))).toVar();
       /** The vote on whose pixel this is looks less far, or a strand would grow over the one behind it. */
       const vote = (w: Float) => w.mul(w).mul(w).mul(w);
+      /** How surely a sample this far off is another strand. A ledge about as high as the range belongs to both. */
+      const other = (off: Float) => round === 0 ? float(0) : smoothstep(range, range.mul(1.7), off);
       Loop({ start: int(1), end: int(SAMPLES), type: 'int', condition: '<=' }, ({ i }) => {
         const offset = i.mul(stride).toVar();
         const a = load(offset).toVar();
@@ -164,9 +166,10 @@ export function smoothing(source: Texture, maps: Maps, look: FluidLook, along: r
         const pair = w.mul(fits(a, offA)).mul(fits(b, offB)).toVar();
         for (const [s, off] of both) {
           const share = vote(w).mul(s.y).toVar();
-          own.addAssign(abs(off).lessThanEqual(range).select(share, 0));
-          near.addAssign(vec2(s.x, 1).mul(off.lessThan(range.negate()).select(share, 0)));
-          far.addAssign(vec2(s.x, 1).mul(off.greaterThan(range).select(share, 0)));
+          const [ahead, beyond] = [other(off.negate()).toVar(), other(off).toVar()];
+          own.addAssign(share.mul(ahead.add(beyond).oneMinus()));
+          near.addAssign(vec2(s.x, 1).mul(share.mul(ahead)));
+          far.addAssign(vec2(s.x, 1).mul(share.mul(beyond)));
           // What lies far behind counts as just behind, which rounds the edge.
           const behind = mix(off, radius, smoothstep(range.mul(0.4), range, off));
           same.addAssign(vec2(layer.add(behind).add(s.x.sub(layer).mul(slope)), 1).mul(pair.mul(s.y)));
