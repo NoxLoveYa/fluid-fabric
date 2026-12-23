@@ -16,7 +16,8 @@ Updated 2026-12-23. Work is in progress.
 - F3: one smooth, glossy surface for all four fluids, sorted with the fabric at every pixel, on both backends. Its passes and the composite take 0.89 to 1.20 ms on High (limit 1.5); one run on a busy GPU took 1.60 ms. Tested with hand-made fluid, not yet with real particles.
 - F4: depth of field, bloom, tone mapping, vignette, grain, cursor ring, and softer shadows that also fall from hanging fabric. Drawing takes 2.14 to 2.27 ms on High (limit 3.5). Medium takes 1.55 to 1.62 ms, above its limit of 1.5, although its passes add up to 0.84 ms; other programs used the GPU in every run. Measure again on a quiet machine. If it still misses, start with the object pass and the fabric pass.
 - F5: tools, settings panel, input, shortcuts and screen states.
-- F6: eight presets, randomise, share link, saves, uploads, PNG and WebM export, automatic quality. Open until S2, S3 and F3 are merged: the presets and thumbnails against the real drape and fluid, and automatic quality under real load. An upload slot keeps only its latest file, so an older save can show a newer one.
+- F6: presets, randomise, share link, saves, uploads, PNG and WebM export, automatic quality. Open until S2, S3 and F3 are merged: the presets and thumbnails against the real drape and fluid, and automatic quality under real load. An upload slot keeps only its latest file, so an older save can show a newer one.
+- F8: a toon style next to the realistic one, the backgrounds `halftone` and `speedLines`, and three presets. On High it takes 0.27 to 0.44 ms less than realistic. Randomise never changes the style. Fluid was tuned with hand-made scenes, and tears with the stand-in only.
 
 ## Running
 
@@ -24,7 +25,6 @@ Updated 2026-12-23. Work is in progress.
 |---|---|---|
 | S3b: visible rope, strings | `C:\bs\bs-projects\wt\ff-ui` | `s3b-rope` |
 | S4 | `C:\bs\bs-projects\wt\ff-sim` | `s4-coupling` |
-| F8 | `C:\bs\bs-projects\wt\ff-render` | `f8-toon` |
 
 For S5: splatter specks carry a mass of 0.2 and should turn wholly into stain.
 
@@ -42,7 +42,7 @@ For S7: the CPU version needs the cone guide, the way home, the pass-through mar
 
 For F7: with depth of field, a blurred near part ends in a hard edge against a sharp part behind it (`f4/post-dof.png`, left). Faint dots show on the object near drips at 2x zoom. An export draws one extra frame, so set `post.grain` to 0 when comparing pictures. The CSS cursor ring stays for tilt and orbit, which have no hit.
 
-For F8: `shadeFluid` in `src/render/fluid/shading.ts` is the place for the toon look of the fluid; normal, outline and thickness are there.
+Also for F7: look at the toon presets again with real fluid, tears and stains. One F4 test on WebGL2 fails now and then (2 of 15 runs), because two runs of the same scene differ by a few pixels.
 
 The prototype keeps the old `threadHalfWidth`. S4 must use the one in `src/contracts/weave.ts`.
 
@@ -58,6 +58,6 @@ The prototype keeps the old `threadHalfWidth`. S4 must use the one in `src/contr
 ## Decided by the owner
 
 - The app shows abstract objects only, in every style.
-- A toon style is added as part F8, after the realistic rendering. Its settings enter the contracts when F8 starts, so the running parts are not disturbed.
+- The app has a toon style next to the realistic one, which stays the default.
 - The interface style of F5 is approved. Later parts continue it.
 - No laptop speed test. The Medium budget on a laptop stays an estimate, and automatic quality scaling has to cover the difference.

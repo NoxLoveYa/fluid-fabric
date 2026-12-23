@@ -41,6 +41,8 @@ export interface FluidLayer {
   set(settings: Readonly<Settings>, toLight: readonly [number, number, number], keyColor: Color): void;
   /** Size of the fluid passes and of the whole picture, in pixels. */
   resize(size: readonly [number, number], picture: readonly [number, number]): void;
+  /** Once a frame, also without fluid: the last particles have to take their shadow with them. */
+  update(): void;
   /** `setFluidCamera` comes first. */
   render(renderer: WebGPURenderer, camera: PerspectiveCamera): void;
   /** Lets go of the buffers of the simulation. */
@@ -72,6 +74,8 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
     pong: target(RGFormat, FloatType),
     surface: target(RGBAFormat, HalfFloatType),
   };
+  // Only the lines of the drawn style read this between its texels.
+  targets.surface.texture.magFilter = targets.surface.texture.minFilter = LinearFilter;
   for (const [name, each] of Object.entries(targets)) each.texture.name = `fluid ${name}`;
   const scenes = { coarse: new Scene(), thickness: new Scene(), depth: new Scene() };
 
@@ -166,11 +170,14 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
       for (const full of [raw, ping, pong, targets.surface]) full.setSize(width, height);
     },
 
-    render(renderer, camera) {
+    update() {
       for (const { outputs, meshes } of drawn) {
         if (!outputs.drawArgs) meshes[0]!.geometry.instanceCount = outputs.count;
         for (const mesh of meshes) mesh.visible = outputs.drawArgs !== null || outputs.count > 0;
       }
+    },
+
+    render(renderer, camera) {
       draw(renderer, scenes.coarse, camera, targets.coarse);
       draw(renderer, scenes.depth, camera, raw);
       draw(renderer, scenes.thickness, camera, targets.thickness);

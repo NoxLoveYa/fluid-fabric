@@ -1,15 +1,18 @@
 // The three materials of the fabric: its two sides, the fine shadow that it throws on the object, and loose threads.
 
-import { BackSide, Color, DoubleSide, FrontSide, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, type Node } from 'three/webgpu';
+import { BackSide, Color, DoubleSide, FrontSide, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, type Material, type Node } from 'three/webgpu';
 import {
   attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cos, cross, dFdx, dFdy, dot, float, fwidth, length, max, min, mix,
-  normalize, output, positionGeometry, positionLocal, positionWorld, screenSize, sin, smoothstep, sqrt, texture, varying, vec2, vec3,
+  bool, normalize, output, positionGeometry, positionLocal, positionWorld, screenSize, sin, smoothstep, sqrt, texture, varying, vec2, vec3,
   vec4,
 } from 'three/tsl';
 import type { FabricType } from '../../contracts/settings';
 import type { FabricOutputs } from '../../contracts/simulation';
 import type { Openness } from '../scene/object';
 import { TEXTILES, type FabricLook } from './look';
+import { drawnClothMaterial, drawnThreadMaterial } from '../toon/cloth';
+import { clothHullMaterial } from '../toon/hull';
+import type { ToonLook } from '../toon/look';
 import { clothFrame, fabricSurface, weaveAt, type FabricMaps } from './surface';
 import { threadHalfWidth } from './weave';
 
@@ -92,11 +95,50 @@ export function contactMaterial(look: FabricLook, type: FabricType, fabric: Fabr
   return material;
 }
 
+/** The same four for the drawn style. The fine shadow gives way to the line around lifted cloth. */
+export function drawnMaterials(look: FabricLook, toon: ToonLook, type: FabricType, maps: FabricMaps, openness: Openness): Record<'back' | 'front' | 'contact' | 'loose', Material> {
+  const cloth = (front: boolean) => {
+    const material = drawnClothMaterial(look, toon, type, maps, openness, front);
+    material.positionNode = tight(openness);
+    // Through the shadow map a net would only leave crumbs next to the clean shadow of the object.
+    if (front) material.maskShadowNode = type === 'fishnet' || type === 'lace' ? bool(false) : clothMaterial(look, type, maps, openness, true).maskShadowNode;
+    return material;
+  };
+  return {
+    back: cloth(false), front: cloth(true), contact: clothHullMaterial(toon, type, maps.fabric, openness),
+    loose: drawnThreadMaterial(look, toon, ribbon()),
+  };
+}
+
+/** Resting cloth moves so close to the object that its threads end inside the outline and not beside it. */
+function tight(openness: Openness): Node<'vec3'> {
+  const outward = attribute('normal', 'vec4').xyz;
+  return curled().sub(outward.mul(smoothstep(0.032, 0.014, openness.distance(positionLocal)).mul(GAP - 0.0045)));
+}
+
 /** Ribbons that always face the camera and are lit like round threads. */
 export function threadMaterial(look: FabricLook, type: FabricType, openness: Openness): MeshPhysicalNodeMaterial {
   const material = new MeshPhysicalNodeMaterial({ side: DoubleSide, transparent: true, premultipliedAlpha: true, forceSinglePass: true });
   material.name = 'loose-thread';
   material.userData.cloth = true;
+  const { position, x, share, axis, side } = ribbon();
+  material.positionNode = position;
+  const [worldAxis, worldSide] = [normalize(varying(axis)), normalize(varying(side))];
+  const front = cross(worldAxis, worldSide);
+  const toward = front.mul(dot(front, cameraPosition.sub(positionWorld)).sign());
+  const textile = TEXTILES[type];
+  const normal = normalize(worldSide.mul(x).add(toward.mul(sqrt(max(x.mul(x).oneMinus(), 0)))));
+  const cover = strokeOf(x, share).toVar();
+  material.colorNode = vec4(look.color, 1);
+  material.roughnessNode = mix(textile.roughness[0], textile.roughness[1], look.sheen);
+  material.normalNode = toView(normal);
+  material.aoNode = openness.diffuse(positionWorld, toward);
+  material.outputNode = vec4(output.rgb.mul(cover), cover);
+  return material;
+}
+
+/** Where a piece of a loose thread lies, and how much of a pixel it covers. */
+function ribbon() {
   const a = attribute('endA', 'vec4');
   const b = attribute('endB', 'vec4');
   // Yarn that comes out of a weave stays wavy. Both ends of a piece move by their place, so that the pieces stay joined.
@@ -117,19 +159,9 @@ export function threadMaterial(look: FabricLook, type: FabricType, openness: Ope
   const drawn = max(radius, pixel.mul(0.9));
   // The pieces overlap a little, so that no gap opens at a bend.
   const reach = positionGeometry.y.sub(0.5).mul(span.add(drawn.mul(0.8)));
-  material.positionNode = middle.add(axis.mul(reach)).add(side.mul(positionGeometry.x.mul(drawn)));
+  const position = middle.add(axis.mul(reach)).add(side.mul(positionGeometry.x.mul(drawn)));
   const x = varying(positionGeometry.x);
   const share = varying(radius.div(drawn).mul(b.w));
-  const [worldAxis, worldSide] = [normalize(varying(axis)), normalize(varying(side))];
-  const front = cross(worldAxis, worldSide);
-  const toward = front.mul(dot(front, cameraPosition.sub(positionWorld)).sign());
-  const textile = TEXTILES[type];
-  const normal = normalize(worldSide.mul(x).add(toward.mul(sqrt(max(x.mul(x).oneMinus(), 0)))));
-  const cover = smoothstep(1, min(fwidth(x), 1).oneMinus(), x.abs()).mul(share).toVar();
-  material.colorNode = vec4(look.color, 1);
-  material.roughnessNode = mix(textile.roughness[0], textile.roughness[1], look.sheen);
-  material.normalNode = toView(normal);
-  material.aoNode = openness.diffuse(positionWorld, toward);
-  material.outputNode = vec4(output.rgb.mul(cover), cover);
-  return material;
+  return { position, x, share, axis, side, cover: strokeOf(x, share).toVar() };
 }
+const strokeOf = (x: Node<'float'>, share: Node<'float'>) => smoothstep(1, min(fwidth(x), 1).oneMinus(), x.abs()).mul(share);

@@ -1,5 +1,5 @@
 // Paints a look as a small picture, on the CPU: the object in its material, the weave around it, and the fluid that is
-// poured over it. It needs no graphics device, so eight of them cost no simulation, and a saved look needs no stored image.
+// poured over it. It needs no graphics device, so a page of them costs no simulation, and a saved look needs no stored image.
 
 import { FLUID_IDS, type HexColor, type Settings } from '../../../contracts/settings';
 import { mirror, ROOMS, type Rgb } from './light';
@@ -29,6 +29,44 @@ const smooth = (from: number, to: number, value: number) => {
   const t = within((value - from) / (to - from));
   return t * t * (3 - 2 * t);
 };
+
+/** The toon style: where one tone ends and the next begins, and what a step into the shadow leaves of each channel. */
+const TONES: Readonly<Record<number, readonly number[]>> = { 2: [0.54], 3: [0.58, 0.3], 4: [0.68, 0.46, 0.24], 5: [0.76, 0.58, 0.4, 0.2] };
+const SHADOW: Rgb = [0.52, 0.38, 0.62];
+
+/** Dots that grow toward the lower right. 1 is the second colour of the paper. */
+const dots = (x: number, y: number) => {
+  const [a, b] = [(x + 0.45 * y) / 9, (y - 0.45 * x) / 9];
+  const size = 0.62 * smooth(0.35, 1.25, 0.45 * (x / WIDTH) + 0.95 * (y / HEIGHT));
+  return Math.min(...[0, 0.5].map((shift) => Math.hypot(a + shift - Math.floor(a + shift) - 0.5, b + shift - Math.floor(b + shift) - 0.5))) < size ? 1 : 0;
+};
+/** Wedges that point at the middle. */
+const rays = (x: number, y: number) => {
+  const [a, b] = [x / WIDTH - 0.5, (y / HEIGHT - 0.5) * 0.85];
+  const place = (Math.atan2(b, a) / (2 * Math.PI) + 0.5) * 54;
+  const odd = (Math.sin(Math.floor(place) * 12.9898) * 43758.5453) % 1;
+  return Math.abs(place - Math.floor(place) - 0.5) < 0.9 * (Math.hypot(a, b) - 0.34 - 0.12 * Math.abs(odd)) ? 1 : 0;
+};
+
+/** Draws a line where one part ends, or where the object passes in front of itself. */
+function ink(pixels: Uint8ClampedArray, parts: Uint8Array, depth: Float32Array, wide: number, colour: HexColor): void {
+  const reach = Math.ceil(wide);
+  const rgb = [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16));
+  for (let y = 0; y < HEIGHT; y++) {
+    for (let x = 0; x < WIDTH; x++) {
+      const i = y * WIDTH + x;
+      let near = Infinity;
+      for (let v = Math.max(0, y - reach); v <= Math.min(HEIGHT - 1, y + reach); v++) {
+        for (let u = Math.max(0, x - reach); u <= Math.min(WIDTH - 1, x + reach); u++) {
+          const j = v * WIDTH + u;
+          if (parts[j] !== parts[i] || (parts[i] === 1 && Math.abs(depth[i]! - depth[j]!) > 0.16)) near = Math.min(near, Math.hypot(u - x, v - y));
+        }
+      }
+      const cover = within(wide / 2 + 1 - near);
+      for (let c = 0; c < 3; c++) pixels[i * 4 + c] = pixels[i * 4 + c]! * (1 - cover) + rgb[c]! * cover;
+    }
+  }
+}
 
 function draw(patches: readonly Patch[], pixels: Float32Array, depth: Float32Array, cover: Uint8Array): void {
   for (const [index, { rows, columns, points }] of patches.entries()) {
@@ -123,19 +161,26 @@ export function paintLook(canvas: HTMLCanvasElement, settings: Readonly<Settings
   const [bodyColour, fabricColour, fluidColour] = [linear(settings['object.color']), linear(settings['fabric.color']), linear(own('color') as HexColor)];
   const [backA, backB] = [linear(settings['background.colorA']), linear(settings['background.colorB'])];
   const mode = settings['background.mode'];
-  const metal = settings['object.metalness'];
+  const toon = settings['style.mode'] === 'toon';
+  const edges = TONES[settings['style.bands']] ?? TONES[3]!;
+  // A drawing has no mirror images, and so no metal.
+  const metal = toon ? 0 : settings['object.metalness'];
   const weave: Omit<Weave, 'cells'> = { type: settings['fabric.type'], thread: settings['fabric.threadThickness'] };
   const net = settings['fabric.netSize'] * COARSER;
   const sheer = settings['fabric.sheerness'];
   const cells = patches.map(({ points, columns }) => Math.max(3, Math.round(points[(columns - 1) * POINT + 6]! / net)));
 
   const image = context.createImageData(WIDTH, HEIGHT);
+  /** Paper, object or fluid. */
+  const parts = new Uint8Array(count);
   const out: Rgb = [0, 0, 0];
   const shine: Rgb = [0, 0, 0];
 
   /** Light on a matt surface with this normal, for one colour channel. */
   const matt = (nx: number, ny: number, nz: number, c: number, shade: number) => {
-    const facing = Math.max(0, nx * key.at[0] + ny * key.at[1] + nz * key.at[2]);
+    const turned = nx * key.at[0] + ny * key.at[1] + nz * key.at[2];
+    if (toon) return SHADOW[c]! ** (edges.filter((edge) => turned * 0.5 + 0.5 < edge).length * (1.8 / edges.length) ** 0.5);
+    const facing = Math.max(0, turned);
     const sky = room.above[c]! * (0.5 + 0.5 * ny) + room.below[c]! * (0.5 - 0.5 * ny) + 0.35 * room.level[c]!;
     return power * shade * facing * (key.colour[c]! / keyPeak) + ambient * sky * (0.55 + 0.45 * shade);
   };
@@ -145,13 +190,13 @@ export function paintLook(canvas: HTMLCanvasElement, settings: Readonly<Settings
       const i = y * WIDTH + x;
 
       // The paper, with the soft shadow of the object where the floor begins.
-      const t = mode === 'solid' ? 0 : mode === 'grid' ? 0 : y / HEIGHT;
-      const shadow = 1 - 0.42 * Math.exp(-(((x - WIDTH * 0.54) / 92) ** 2) - ((y - HEIGHT * 0.955) / 15) ** 2);
-      const lineOfGrid = mode === 'grid' && (x % 20 < 1.4 || y % 20 < 1.4) ? 0.8 : 0;
+      const t = mode === 'gradient' || mode === 'image' ? y / HEIGHT : 0;
+      const under = Math.exp(-(((x - WIDTH * 0.54) / 92) ** 2) - ((y - HEIGHT * 0.955) / 15) ** 2);
+      const print = mode === 'grid' ? (x % 20 < 1.4 || y % 20 < 1.4 ? 0.8 : 0) : mode === 'halftone' ? dots(x, y) : mode === 'speedLines' ? rays(x, y) : 0;
       const centre = 1.06 - 0.24 * (((x - WIDTH * 0.4) / WIDTH) ** 2 + ((y - HEIGHT * 0.35) / HEIGHT) ** 2);
       for (let c = 0; c < 3; c++) {
-        const paper = backA[c]! + (backB[c]! - backA[c]!) * Math.max(t, lineOfGrid);
-        out[c] = paper * room.wall[c]! * shadow * centre;
+        const paper = backA[c]! + (backB[c]! - backA[c]!) * Math.max(t, print);
+        out[c] = toon ? paper * (under > 0.45 && mode !== 'speedLines' ? SHADOW[c]! : 1) : paper * room.wall[c]! * (1 - 0.42 * under) * centre;
       }
 
       const toEyeOf = (from: Float32Array): Rgb => {
@@ -162,6 +207,12 @@ export function paintLook(canvas: HTMLCanvasElement, settings: Readonly<Settings
       /** Adds what a smooth layer mirrors. Returns how much light the layer lets through. */
       const gloss = (nx: number, ny: number, nz: number, eye: Rgb, roughness: number, base: number, strength: number) => {
         const facing = Math.max(0, nx * eye[0] + ny * eye[1] + nz * eye[2]);
+        if (toon) {
+          // One hard white shape where the lamp is.
+          shine.fill(1);
+          const towards = [0, 1, 2].reduce((sum, k) => sum + (2 * facing * [nx, ny, nz][k]! - eye[k]!) * key.at[k]!, 0);
+          return strength > 0.25 && towards > 0.94 ? 1 : 0;
+        }
         const share = strength * (base + (1 - base) * (1 - facing) ** 5 * (1 - 0.6 * roughness));
         shine[0] = shine[1] = shine[2] = 0;
         mirror(room, 2 * facing * nx - eye[0], 2 * facing * ny - eye[1], 2 * facing * nz - eye[2], roughness, 1, shine);
@@ -239,7 +290,9 @@ export function paintLook(canvas: HTMLCanvasElement, settings: Readonly<Settings
           lay(lean[0]! / n, lean[1]! / n, lean[2]! / n, eye, 0.35 + 0.5 * h * (0.4 + 0.6 * thick), within(h * 2.2));
         }
       }
+      parts[i] = body.cover[i] === 0 ? 0 : height[i]! > 0 ? 2 : 1;
       if (stream.cover[i] !== 0 && stream.depth[i]! < body.depth[i]! + 0.02) {
+        parts[i] = 2;
         const p = stream.pixels;
         const o = i * LAYERS;
         lay(p[o + 3]!, p[o + 4]!, p[o + 5]!, toEyeOf(p), 0.7, 1);
@@ -248,12 +301,13 @@ export function paintLook(canvas: HTMLCanvasElement, settings: Readonly<Settings
       for (let c = 0; c < 3; c++) {
         // Up to 0.76 colours stay as they are. Above it they bend toward white.
         const value = out[c]! * exposure;
-        const shown = value < 0.76 ? value : 1 - 0.0576 / (value - 0.76 + 0.24);
+        const shown = toon ? Math.min(1, out[c]!) : value < 0.76 ? value : 1 - 0.0576 / (value - 0.76 + 0.24);
         image.data[i * 4 + c] = 255 * shown ** (1 / 2.2);
       }
       image.data[i * 4 + 3] = 255;
     }
   }
+  if (toon) ink(image.data, parts, body.depth, settings['style.outline'] * 3.4, settings['style.outlineColor']);
   context.putImageData(image, 0, 0);
 }
 

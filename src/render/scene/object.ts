@@ -1,6 +1,6 @@
 // The sculptural object: paint or metal under a clear coat, with a decal in the paint and wet fluid on top.
 
-import { BufferAttribute, BufferGeometry, Color, Data3DTexture, Mesh, MeshPhysicalNodeMaterial, Vector2, Vector3, type Node } from 'three/webgpu';
+import { BufferAttribute, BufferGeometry, Color, Data3DTexture, Mesh, MeshPhysicalNodeMaterial, Vector2, Vector3, type Material, type Node } from 'three/webgpu';
 import {
   atan, dot, float, fract, length, max, mix, normalize, normalLocal, normalWorld, positionLocal, positionWorldDirection,
   smoothstep, texture3D, transformNormalToView, uniform, vec2, vec3, vec4,
@@ -10,6 +10,9 @@ import type { Settings } from '../../contracts/settings';
 import type { ObjectFilmOutputs } from '../../contracts/simulation';
 import type { Decal } from './decal';
 import { VOLUME_EXTENT, type Occlusion } from './occlusion';
+import { closeSeams, hullMaterial } from '../toon/hull';
+import { crisp, type ToonLook } from '../toon/look';
+import { drawnObjectMaterial } from '../toon/object';
 
 /** How far the edge of the film stands out, as a slope of the normal. */
 const FILM_RELIEF = 0.075;
@@ -17,6 +20,8 @@ const COAT_ROUGHNESS = 0.045;
 
 export interface ObjectLayer {
   readonly mesh: Mesh;
+  /** The line around it, in the drawn style. */
+  readonly outline: Mesh;
   /** `occlusion` belongs to the same object. */
   bind(object: ObjectMeshData, film: ObjectFilmOutputs, occlusion: Occlusion): void;
   set(settings: Readonly<Settings>): void;
@@ -62,7 +67,7 @@ export function createOpenness(): Openness {
   };
 }
 
-export function createObjectLayer(decal: Decal, openness: Openness): ObjectLayer {
+export function createObjectLayer(decal: Decal, openness: Openness, toon: ToonLook): ObjectLayer {
   const color = uniform(new Color());
   const roughness = uniform(0);
   const metalness = uniform(0);
@@ -75,6 +80,7 @@ export function createObjectLayer(decal: Decal, openness: Openness): ObjectLayer
   const filmExtent = uniform(1);
   let bounds: Occlusion['bounds'] = { bottom: -1, top: 1 };
   let last: Readonly<Settings> | null = null;
+  let object = false;
 
   const material = new MeshPhysicalNodeMaterial();
   const normal = normalize(normalLocal).toVar();
@@ -120,12 +126,25 @@ export function createObjectLayer(decal: Decal, openness: Openness): ObjectLayer
   material.clearcoatNormalNode = filmNormal;
   material.aoNode = openness.diffuse(positionLocal, normal);
 
-  const mesh = new Mesh(new BufferGeometry(), material);
+  // The edge of the print is sharp already, and the film gets one.
+  const covered = crisp(wet.a, 0.22).toVar();
+  const drawn = drawnObjectMaterial(toon, {
+    color: mix(base, pigment, covered), roughness, metalness: metalness.mul(covered.oneMinus()), clearcoat, wet: covered,
+  }, openness);
+
+  const mesh: Mesh = new Mesh(new BufferGeometry(), material);
   mesh.name = 'object';
   mesh.castShadow = mesh.receiveShadow = true;
+  const outline = new Mesh(mesh.geometry, hullMaterial(toon));
+  outline.name = 'object-outline';
+  outline.visible = false;
 
   function set(settings: Readonly<Settings>): void {
     last = settings;
+    const isDrawn = settings['style.mode'] === 'toon';
+    mesh.material = isDrawn ? drawn : material;
+    outline.visible = isDrawn && settings['style.outline'] > 0;
+    if (outline.visible && object) toon.creases.value = closeSeams(mesh.geometry) ? 1 : 0;
     color.value.set(settings['object.color']);
     roughness.value = settings['object.roughness'];
     metalness.value = settings['object.metalness'];
@@ -144,14 +163,15 @@ export function createObjectLayer(decal: Decal, openness: Openness): ObjectLayer
   }
 
   return {
-    mesh, set,
-    bind(object, { map, halfExtent }, occlusion) {
+    mesh, outline, set,
+    bind(shape, { map, halfExtent }, occlusion) {
       mesh.geometry.dispose();
       const geometry = new BufferGeometry();
-      geometry.setAttribute('position', new BufferAttribute(object.positions, 3));
-      geometry.setAttribute('normal', new BufferAttribute(object.normals, 3));
-      geometry.setIndex(new BufferAttribute(object.indices, 1));
-      mesh.geometry = geometry;
+      geometry.setAttribute('position', new BufferAttribute(shape.positions, 3));
+      geometry.setAttribute('normal', new BufferAttribute(shape.normals, 3));
+      geometry.setIndex(new BufferAttribute(shape.indices, 1));
+      mesh.geometry = outline.geometry = geometry;
+      object = true;
       film.value = map;
       filmExtent.value = halfExtent;
       bounds = occlusion.bounds;
@@ -160,6 +180,8 @@ export function createObjectLayer(decal: Decal, openness: Openness): ObjectLayer
     dispose() {
       mesh.geometry.dispose();
       material.dispose();
+      drawn.dispose();
+      (outline.material as Material).dispose();
       emptyFilm.dispose();
     },
   };

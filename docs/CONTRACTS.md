@@ -29,7 +29,7 @@ export type HexColor = `#${string}`;
 
 export type SettingGroup =
   | 'fluid' | 'pour' | 'fabric' | 'object' | 'decal' | 'light' | 'background'
-  | 'post' | 'tool' | 'world' | 'quality';
+  | 'style' | 'post' | 'tool' | 'world' | 'quality';
 
 /** Which side reads the value. 'app' means the application shell only. */
 export type SettingConsumer = 'sim' | 'render' | 'both' | 'app';
@@ -189,9 +189,17 @@ export const SETTINGS_SCHEMA = {
   'light.rotation': num('light', 'Environment angle (degrees)', 0, 360, 1, 0, 'render'),
   'light.key': num('light', 'Key light', 0, 6, 0.1, 2, 'render'),
 
-  'background.mode': choice('background', 'Background', ['solid', 'gradient', 'grid', 'image'], 'gradient', 'render'),
+  'background.mode': choice(
+    'background', 'Background', ['solid', 'gradient', 'grid', 'halftone', 'speedLines', 'image'], 'gradient', 'render',
+  ),
   'background.colorA': color('background', 'Colour A', '#f7d9b8', 'render'),
   'background.colorB': color('background', 'Colour B', '#e39468', 'render'),
+
+  'style.mode': choice('style', 'Drawing style', ['realistic', 'toon'], 'realistic', 'render'),
+  /** Tones of light and shadow on one surface. */
+  'style.bands': num('style', 'Tones', 2, 5, 1, 3, 'render'),
+  'style.outline': num('style', 'Outline', 0, 1, 0.01, 0.5, 'render'),
+  'style.outlineColor': color('style', 'Outline colour', '#17131f', 'render'),
 
   'post.exposure': num('post', 'Exposure (stops)', -3, 3, 0.05, 0, 'render'),
   'post.toneMapping': choice('post', 'Tone mapping', ['neutral', 'agx', 'aces', 'none'], 'neutral', 'render'),
@@ -253,6 +261,8 @@ export const RANDOMISE_GROUPS: readonly SettingGroup[] = [
   'fluid', 'fabric', 'object', 'decal', 'light', 'background', 'post',
 ];
 ```
+
+The group `style` chooses how the scene is drawn. `bands`, `outline` and `outlineColor` do nothing while `style.mode` is `realistic`. Randomise leaves the style as it is, so a drawing stays a drawing. A link or a save from before this group opens in `realistic`, because a missing key means the default.
 
 Randomise never picks `object.kind = 'upload'`, `background.mode = 'image'` or a decal pattern of `'image'`, because those need a file from the user. A value that arrives from a link or a save is clamped to its range; an unknown key is dropped; an invalid choice becomes the default.
 

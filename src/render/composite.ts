@@ -1,12 +1,15 @@
 // Puts the three layers of a frame together: object, fabric and fluid, sorted at every pixel.
 
 import { HalfFloatType, NodeMaterial, QuadMesh, RenderTarget, type Euler, type Material, type Node, type Texture, type WebGPURenderer } from 'three/webgpu';
-import { exp, float, Fn, fwidth, If, ivec2, max, min, mix, normalize, screenCoordinate, screenUV, smoothstep, texture, vec2, vec4 } from 'three/tsl';
+import { exp, float, Fn, fwidth, If, ivec2, max, min, mix, normalize, screenCoordinate, screenUV, smoothstep, texture, vec2, vec3, vec4 } from 'three/tsl';
 import type { FluidLayer } from './fluid';
 import { shadeOf } from './fluid/look';
 import { shadeFluid } from './fluid/shading';
 import { distanceAt, within } from './fluid/shapes';
 import type { Openness } from './scene/object';
+import { drawFluid } from './toon/fluid';
+import { around as ringOf, objectLines } from './toon/lines';
+import { toned, type ToonLook } from './toon/look';
 
 /** Where to read the way of the light: the middle and two rings. */
 const WAY_TAPS: readonly (readonly [number, number])[] = [[0, 0], ...[0, 1, 2, 3, 4, 5, 6, 7].map((k): [number, number] => {
@@ -29,12 +32,13 @@ export interface CompositeInput {
   readonly environment: Texture;
   readonly environmentRotation: Euler;
   readonly openness: Openness;
+  readonly toon: ToonLook;
 }
 
 export interface Composite {
   /** The whole scene in linear light, before tone mapping. Its alpha is 1. */
   readonly target: RenderTarget;
-  render(renderer: WebGPURenderer): void;
+  render(renderer: WebGPURenderer, drawn: boolean): void;
   resize(width: number, height: number): void;
   dispose(): void;
 }
@@ -51,12 +55,16 @@ export function createComposite(input: CompositeInput): Composite {
     Object.assign(material, { envMapRotation: input.environmentRotation });
     return new QuadMesh(material);
   };
-  const quads = { wet: build(withFluid(input)), dry: build(withoutFluid(input)) };
+  const quads = {
+    wet: build(withFluid(input, false)), dry: build(withoutFluid(input)),
+    drawnWet: build(withFluid(input, true)), drawnDry: build(drawnWithoutFluid(input)),
+  };
   return {
     target,
-    render(renderer) {
+    render(renderer, drawn) {
       renderer.setRenderTarget(target);
-      (input.fluid.present ? quads.wet : quads.dry).render(renderer);
+      const { present } = input.fluid;
+      (drawn ? (present ? quads.drawnWet : quads.drawnDry) : present ? quads.wet : quads.dry).render(renderer);
       renderer.setRenderTarget(null);
     },
     resize: (width, height) => target.setSize(width, height),
@@ -92,7 +100,29 @@ function withoutFluid({ base, cloth }: CompositeInput): Node<'vec4'> {
   return vec4(over(texture(cloth.texture, screenUV), texture(base.texture, screenUV).rgb), 1);
 }
 
-function withFluid({ base, cloth, fluid, environment, openness }: CompositeInput): Node<'vec4'> {
+/** Object and backdrop with their lines. */
+function drawnBase({ base, fluid, toon }: CompositeInput): Node<'vec3'> {
+  return mix(texture(base.texture, screenUV).level(float(0)).rgb, toon.ink, objectLines(toon, base.texture, fluid.look.picture));
+}
+
+function drawnWithoutFluid(input: CompositeInput): Node<'vec4'> {
+  return Fn(() => vec4(over(texture(input.cloth.texture, screenUV), drawnBase(input)), 1))();
+}
+
+/** Two strips inside the outline of the fluid that have the same width everywhere: a thin one towards the light, and one all around. */
+function rims({ fluid: { surface, look }, toon }: CompositeInput, last: Node<'ivec2'>, distance: Node<'float'>) {
+  const light = look.cameraView.mul(vec4(look.toLight, 0)).xy.mul(vec2(1, -1)).toVar();
+  const toward = light.div(max(light.length(), 1e-4)).toVar();
+  const strip = (width: Node<'float'>, count: number, part: (x: number, y: number) => Node<'float'>) => ringOf(count).map(([x, y]) => {
+    const at = screenUV.add(vec2(x, y).mul(width).div(look.picture)).clamp(0, 1).toVar();
+    const beyond = texture(surface).load(within(ivec2(at.mul(look.size)), last)).w.add(look.middle).sub(distance).div(look.spacing);
+    return max(smoothstep(0.57, 0.43, texture(surface, at).level(float(0)).z), smoothstep(5, 7, beyond)).mul(part(x, y));
+  }).reduce((a, b) => max(a, b)).toVar();
+  return { edge: strip(toon.edge, 12, (x, y) => smoothstep(0.3, 0.55, toward.x.mul(x).add(toward.y.mul(y)))), belt: strip(toon.belt, 14, () => float(1)) };
+}
+
+function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
+  const { base, cloth, fluid, environment, openness, toon } = input;
   const { look } = fluid;
   return Fn(() => {
     const pixel = ivec2(screenCoordinate.xy);
@@ -105,7 +135,11 @@ function withFluid({ base, cloth, fluid, environment, openness }: CompositeInput
     If(texture(fluid.coarse, screenUV).level(look.level.add(3)).w.greaterThan(1e-4), () => {
       contact.assign(contactShadow(fluid, placeAt(objectAt)));
     });
-    const behind = texture(base.texture, screenUV).level(float(0)).rgb.mul(contact.oneMinus()).toVar();
+    const plain = drawn ? drawnBase(input) : texture(base.texture, screenUV).level(float(0)).rgb;
+    // In a drawing, fluid throws a small hard shadow on what it lies on.
+    const behind = (drawn
+      ? mix(plain, toned(toon, plain, float(0.75)), smoothstep(0.22, 0.4, contact))
+      : plain.mul(contact.oneMinus())).toVar();
     const result = over(fabric, behind).toVar();
 
     // Enlarges the surface to the size of the picture. The outline is blended evenly and cut afterwards, so its edge is
@@ -120,6 +154,34 @@ function withFluid({ base, cloth, fluid, environment, openness }: CompositeInput
     }));
     const outline = taps.reduce<Node<'float'>>((sum, { value, share }) => sum.add(value.z.mul(share)), float(0)).toVar();
     const softness = max(fwidth(outline).mul(0.75), 0.015).toVar();
+    const inkInside = float(0).toVar();
+
+    if (drawn) {
+      // A line where fluid ends within its width: the fluid may end in front of the scene or in front of other fluid.
+      If(texture(fluid.coarse, screenUV).level(look.level.add(2)).w.greaterThan(1e-4).and(toon.line.greaterThan(0.05)), () => {
+        const own = outline.greaterThan(0.5).select(texture(fluid.surface).load(within(ivec2(screenUV.mul(look.size)), last)).w.add(look.middle), 1e3).toVar();
+        const solid = min(objectAt, own.add(look.spacing)).toVar();
+        const clothHere = distanceAt(cloth.depthTexture!, pixel, look.planes).toVar();
+        const line = float(0).toVar();
+        const overlap = float(0).toVar();
+        for (const [x, y] of ringOf(14)) {
+          const at = screenUV.add(vec2(x, y).mul(toon.line).mul(1.5).div(look.picture)).clamp(0, 1).toVar();
+          const away = texture(fluid.surface).load(within(ivec2(at.mul(look.size)), last)).w.add(look.middle).toVar();
+          const edge = texture(fluid.surface, at).level(float(0)).z;
+          const free = smoothstep(-0.8, -0.4, solid.sub(away).div(look.spacing));
+          const inner = smoothstep(5, 7, own.sub(away).abs().div(look.spacing));
+          const above = smoothstep(-1, 0, clothHere.sub(away).div(look.spacing));
+          const ends = smoothstep(0.43, 0.57, edge).mul(free).mul(above);
+          line.assign(max(line, ends));
+          overlap.addAssign(smoothstep(0.43, 0.57, edge).mul(above).mul(inner).div(14));
+        }
+        // Where fluid passes in front of other fluid, the share of the ring makes a smooth line out of whole texels.
+        line.assign(outline.greaterThan(0.5).select(smoothstep(0.1, 0.32, overlap), line));
+        result.assign(mix(result, toon.ink, line));
+        behind.assign(mix(behind, toon.ink, line.mul(outline.greaterThan(0.5).select(0, 1))));
+        inkInside.assign(line);
+      });
+    }
 
     If(outline.greaterThan(0.3), () => {
       const nearest = texture(fluid.surface).load(within(ivec2(screenUV.mul(look.size)), last)).toVar();
@@ -145,6 +207,8 @@ function withFluid({ base, cloth, fluid, environment, openness }: CompositeInput
         const reachOut = vec2(look.level.mul(0.5).exp2().mul(1.5)).div(look.size.mul(0.5)).toVar();
         const around = vec4(0).toVar();
         const counted = float(1e-4).toVar();
+        const calm = vec2(0).toVar();
+        const alikes = float(0).toVar();
         for (const [x, y] of WAY_TAPS) {
           const at = screenUV.add(reachOut.mul(vec2(x, y))).toVar();
           const there = texture(fluid.surface).load(within(ivec2(at.mul(look.size)), last)).toVar();
@@ -152,16 +216,35 @@ function withFluid({ base, cloth, fluid, environment, openness }: CompositeInput
           const alike = exp(step.mul(step).negate()).mul(there.z.greaterThan(0.05).select(1, 0)).add(1e-3).toVar();
           around.addAssign(texture(fluid.thickness, at).level(look.level.mul(0.15)).mul(alike));
           counted.addAssign(alike);
+          // Large shapes need a surface without the small bumps.
+          if (drawn) calm.addAssign(there.xy.mul(alike));
         }
         around.divAssign(counted);
+        if (drawn) {
+          for (const [x, y] of WAY_TAPS) {
+            const there = texture(fluid.surface).load(within(ivec2(screenUV.add(reachOut.mul(2.4).mul(vec2(x, y))).mul(look.size)), last)).toVar();
+            const step = there.w.sub(surface.w).div(look.spacing.mul(3)).toVar();
+            const alike = exp(step.mul(step).negate()).mul(there.z.greaterThan(0.05).select(1, 0)).toVar();
+            calm.addAssign(there.xy.mul(alike));
+            alikes.addAssign(alike);
+          }
+          tilt.assign(calm.div(counted.add(alikes)));
+        }
         const raw = max(around.x.add(around.y).add(around.z).add(around.w), 1e-6).toVar();
         const whole = max(raw.div(max(outline, 0.45)), look.spacing.mul(0.9)).toVar();
         const way = around.mul(whole.div(raw)).toVar();
 
-        const { light, passes } = shadeFluid(look, environment, openness, { position, normal, ray, way, bend });
+        const { light, passes } = drawn
+          ? drawFluid(look, toon, {
+            normal: vec3(tilt, max(tilt.dot(tilt).oneMinus(), 1e-4).sqrt()), way, bend, lit: smoothstep(0.24, 0.3, openness.toward(position, normal, look.toLight)),
+            ...rims(input, last, distance),
+          })
+          : shadeFluid(look, environment, openness, { position, normal, ray, way, bend });
 
         // What is behind, seen through a curved surface. Things in front of the fluid must not be pulled into it.
-        const reach = min(whole.mul(1.1).add(look.spacing.mul(0.6)), 0.16);
+        // In a drawing the threads bend, but stay whole.
+        const full = min(whole.mul(1.1).add(look.spacing.mul(0.6)), 0.16);
+        const reach = drawn ? full.mul(0.4) : full;
         const bent = screenUV.sub(tilt.mul(vec2(1, -1)).mul(reach).div(look.tangent.mul(2).mul(distance))).clamp(0.001, 0.999).toVar();
         const margin = look.spacing.mul(2);
         const from = distanceAt(base.depthTexture!, ivec2(bent.mul(look.picture)), look.planes).greaterThan(distance.sub(margin)).select(bent, screenUV).toVar();
@@ -177,7 +260,8 @@ function withFluid({ base, cloth, fluid, environment, openness }: CompositeInput
 
         const under = mix(behind, light.add(passes.mul(seenBase)), shown);
         const above = mix(result, light.add(passes.mul(over(seenCloth, seenBase))), shown);
-        result.assign(mix(over(fabric, under), above, inFront));
+        const sorted = mix(over(fabric, under), above, inFront);
+        result.assign(drawn ? mix(sorted, toon.ink, inkInside.mul(outline.greaterThan(0.5).select(1, 0))) : sorted);
       });
     });
     return vec4(result, 1);

@@ -209,6 +209,9 @@ export function coarseMaterial(shape: Shape, look: FluidLook): NodeMaterial {
   return material;
 }
 
+/** In the drawn style a fluid throws a whole shadow or none. This is how dark it has to be. */
+const DRAWN_SHADOW = 0.3;
+
 /** Casts the shadow of the fluid. Clear fluid lets part of the light through, as a dither that the soft shadow hides. */
 export function shadowMaterial(shape: Shape, look: FluidLook): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({ side: DoubleSide });
@@ -216,7 +219,7 @@ export function shadowMaterial(shape: Shape, look: FluidLook): MeshBasicNodeMate
   material.positionNode = shape.corner(look.toLight);
   const body = flat(look.body.element(int(shape.fluid.add(0.5))).w);
   const at = varying(positionGeometry.xy);
-  material.maskShadowNode = dot(at, at).lessThan(1).and(interleavedGradientNoise(screenCoordinate.xy).lessThan(shadeOf(body)));
+  material.maskShadowNode = dot(at, at).lessThan(1).and(look.hard.greaterThan(0).select(DRAWN_SHADOW, interleavedGradientNoise(screenCoordinate.xy)).lessThan(shadeOf(body)));
   return material;
 }
 

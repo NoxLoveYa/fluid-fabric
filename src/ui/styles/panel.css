@@ -392,6 +392,17 @@
     linear-gradient(90deg, var(--b) 1px, transparent 1px) 5px 0 / 9px 9px,
     var(--a);
 }
+.scene-swatch.halftone {
+  background:
+    radial-gradient(circle, var(--b) 2.6px, transparent 3.1px) 0 0 / 9px 9px,
+    radial-gradient(circle, var(--b) 2.6px, transparent 3.1px) 4.5px 4.5px / 9px 9px,
+    var(--a);
+}
+.scene-swatch.speedLines {
+  background:
+    radial-gradient(closest-side, var(--a) 50%, transparent 95%),
+    repeating-conic-gradient(var(--b) 0 4deg, var(--a) 5deg 14deg, var(--b) 15deg 17deg, var(--a) 18deg 24deg);
+}
 
 /* ---------- colour ---------- */
 

@@ -54,7 +54,13 @@ const LAYOUT: readonly Section[] = [
   {
     group: 'background', title: 'Background', blocks: [
       { keys: ['background.mode', 'background.colorA'] },
-      { keys: ['background.colorB'], when: (settings) => ['gradient', 'grid'].includes(settings['background.mode']) },
+      { keys: ['background.colorB'], when: (settings) => !['solid', 'image'].includes(settings['background.mode']) },
+    ],
+  },
+  {
+    group: 'style', title: 'Style', blocks: [
+      { keys: ['style.mode'] },
+      { keys: ['style.bands', 'style.outline', 'style.outlineColor'], when: (settings) => settings['style.mode'] === 'toon' },
     ],
   },
   {
@@ -114,7 +120,7 @@ export function labelOf(key: SettingKey): string {
 export const unitOf = (key: SettingKey) => (SETTINGS_SCHEMA[key].label.endsWith('(degrees)') ? '°' : '');
 
 const OPTION_LABELS: Readonly<Record<string, string>> = {
-  balloonDog: 'Balloon dog', agx: 'AgX', aces: 'ACES', image: 'Image', upload: 'Your model',
+  balloonDog: 'Balloon dog', agx: 'AgX', aces: 'ACES', image: 'Image', upload: 'Your model', speedLines: 'Speed lines',
 };
 export const optionLabel = (option: string) => OPTION_LABELS[option] ?? option[0]!.toUpperCase() + option.slice(1);
 

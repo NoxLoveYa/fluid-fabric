@@ -2,16 +2,19 @@
 // printed on the paper, the environment lights it, and the object darkens it where it stands.
 
 import {
-  BackSide, Color, DataTexture, LatheGeometry, LightingModel, Mesh, NodeMaterial, Vector2, Vector3, type LightsNode, type Node,
-  type NodeBuilder,
+  BackSide, Color, DataTexture, LatheGeometry, Mesh, Vector2, Vector3, type Node,
 } from 'three/webgpu';
 import {
-  cameraPosition, dot, float, Fn, fwidth, length, max, mix, normalize, positionWorld, screenSize, screenUV, smoothstep,
-  texture, uniform, vec2, vec3,
+  cameraPosition, dot, Fn, fwidth, length, max, mix, normalize, output, positionWorld, screenSize, screenUV, smoothstep,
+  texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl';
 import type { Settings } from '../../contracts/settings';
 import { emptyTexture, imageTexture } from './decal';
+import { setBack } from '../toon/hull';
+import { arrives, toned, type ToonLook } from '../toon/look';
+import { KeyLitMaterial } from './keyLit';
 import { FLOOR_EXTENT, type Occlusion } from './occlusion';
+import { halftone, speedLines } from './prints';
 import { directionOf, type Rig } from './rigs';
 
 const FLOOR_RADIUS = 2.7;
@@ -20,53 +23,7 @@ const WALL_TOP = 9;
 /** Grid lines per unit of length. Every fourth one is stronger. */
 const LINES = 5;
 
-type Shade = (keyLight: Node<'vec3'>, shadow: Node<'float'>) => Node<'vec3'>;
-type Sum = { addAssign(value: Node): void };
-type Product = { mulAssign(value: Node): void };
-
-/** Hands the key light and its shadow to the colour, which does the rest of the lighting itself. */
-class BackdropLighting extends LightingModel {
-  constructor(private readonly shade: Shade) {
-    super();
-  }
-  private shadow: Node<'float'> = float(1);
-  private light: Node<'vec3'> = vec3(0);
-
-  override start(builder: NodeBuilder): void {
-    this.shadow = float(1).toVar('keyShadow');
-    this.light = vec3(0).toVar('keyLight');
-    super.start(builder);
-  }
-  /** The colour of the light has the shadow in it already. */
-  override direct({ lightNode, lightColor }: Parameters<LightingModel['direct']>[0]): void {
-    (this.light as unknown as Sum).addAssign(lightColor);
-    const { shadowNode } = lightNode as Node & { shadowNode: Node<'float'> | null };
-    if (shadowNode) (this.shadow as unknown as Product).mulAssign(shadowNode);
-  }
-  override finish(builder: NodeBuilder): void {
-    const { outgoingLight } = (builder as NodeBuilder & { context: { outgoingLight: { assign(value: Node): void } } }).context;
-    outgoingLight.assign(this.shade(this.light, this.shadow));
-  }
-  override isRequired(_lights: LightsNode): boolean {
-    return true;
-  }
-}
-
-class BackdropMaterial extends NodeMaterial {
-  constructor(private readonly shade: Shade) {
-    super();
-    this.lights = true;
-    // The profile runs outward and up, which makes the inside of the paper the back.
-    this.side = BackSide;
-    // Three.js updates the uniforms of a material every frame only when one of its own nodes is set.
-    this.colorNode = vec3(1);
-  }
-  override setupLightingModel(): LightingModel {
-    return new BackdropLighting(this.shade);
-  }
-}
-
-const MODES: readonly Settings['background.mode'][] = ['solid', 'gradient', 'grid', 'image'];
+const MODES: readonly Settings['background.mode'][] = ['solid', 'gradient', 'grid', 'image', 'halftone', 'speedLines'];
 
 export interface Backdrop {
   readonly mesh: Mesh;
@@ -76,7 +33,7 @@ export interface Backdrop {
   dispose(): void;
 }
 
-export function createBackdrop(): Backdrop {
+export function createBackdrop(toon: ToonLook): Backdrop {
   const colorA = uniform(new Color());
   const colorB = uniform(new Color());
   const mode = uniform(0);
@@ -94,7 +51,7 @@ export function createBackdrop(): Backdrop {
   // A link can ask for an image that did not come with it. The gradient stands in for it.
   const update = () => void (mode.value = MODES.indexOf(chosen === 'image' && !hasImage ? 'gradient' : chosen));
 
-  const shade = Fn(([keyLight, shadow]: [Node<'vec3'>, Node<'float'>]) => {
+  const shader = (drawn: boolean) => Fn(([keyLight, shadow]: [Node<'vec3'>, Node<'float'>]) => {
     const aspect = screenSize.x.div(screenSize.y);
     const onScreen = screenUV.sub(0.5).mul(vec2(aspect, 1));
     const flat = positionWorld.xz;
@@ -117,8 +74,17 @@ export function createBackdrop(): Backdrop {
     const fade = smoothstep(FLOOR_RADIUS + CURVE_RADIUS * 0.75, FLOOR_RADIUS * 0.45, away);
     const lines = max(line(LINES, 0.1).mul(0.42), line(LINES / 4, 0.35).mul(0.95)).mul(fade);
     const grid = mix(colorA, colorB, lines);
-    const printed = mode.equal(0).select(colorA, mode.equal(2).select(grid, gradient));
+    const printed = mode.equal(0).select(colorA, mode.equal(2).select(grid, mode.equal(4).select(
+      mix(colorA, colorB, halftone(onScreen, aspect)), mode.equal(5).select(mix(colorA, colorB, speedLines(onScreen, aspect)), gradient),
+    )));
     const paper = (printed as unknown as Node<'vec3'>).toVar();
+
+    if (drawn) {
+      // Flat paper with one hard shadow on the floor. Behind speed lines there is no floor.
+      const down = arrives(toon, keyLight).oneMinus().mul(smoothstep(0.5, 0.2, bent)).mul(mode.equal(5).select(0, 0.8));
+      const seen = image.sample(screenUV.sub(0.5).mul(vec2(aspect.div(imageAspect).min(1), imageAspect.div(aspect).min(1))).add(0.5)).rgb;
+      return toned(toon, mode.equal(3).select(seen, paper) as unknown as Node<'vec3'>, down);
+    }
 
     // Its light: everywhere, in a pool behind the object, and in the two glows of the environment.
     const view = normalize(positionWorld.sub(cameraPosition));
@@ -141,7 +107,18 @@ export function createBackdrop(): Backdrop {
     return mode.equal(3).select(picture.mul(dark), paper.mul(light));
   });
 
-  const material = new BackdropMaterial((keyLight, shadow) => shade(keyLight, shadow) as unknown as Node<'vec3'>);
+  const build = (isDrawn: boolean) => {
+    const shade = shader(isDrawn);
+    // The profile runs outward and up, which makes the inside of the paper the back.
+    return new KeyLitMaterial((keyLight, shadow) => shade(keyLight, shadow) as unknown as Node<'vec3'>, BackSide);
+  };
+  const material = build(false);
+  const drawn = build(true);
+  drawn.userData.drawn = true;
+  // The composite tells the backdrop from the object by its alpha.
+  drawn.outputNode = vec4(output.rgb, 0);
+  // The line around an object reaches a little below the floor it stands on.
+  drawn.vertexNode = setBack(positionWorld, 0.25);
   const mesh = new Mesh(sweepGeometry(), material);
   mesh.name = 'backdrop';
   mesh.receiveShadow = true;
@@ -155,6 +132,7 @@ export function createBackdrop(): Backdrop {
       mesh.position.y = floorY;
     },
     set(settings, { backdrop, key }) {
+      mesh.material = settings['style.mode'] === 'toon' ? drawn : material;
       colorA.value.set(settings['background.colorA']);
       colorB.value.set(settings['background.colorB']);
       chosen = settings['background.mode'];
@@ -182,6 +160,7 @@ export function createBackdrop(): Backdrop {
     dispose() {
       mesh.geometry.dispose();
       material.dispose();
+      drawn.dispose();
       image.value.dispose();
       emptyFloor.dispose();
     },

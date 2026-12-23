@@ -4,7 +4,7 @@
 // then sorts them at every pixel.
 
 import {
-  Color, DepthTexture, FloatType, GPUTimer, Group, HalfFloatType, HemisphereLight, Mesh, MeshBasicNodeMaterial, PerspectiveCamera, RenderTarget, Scene,
+  BackSide, Color, DepthTexture, FloatType, GPUTimer, Group, HalfFloatType, HemisphereLight, Mesh, MeshBasicNodeMaterial, NodeMaterial, PerspectiveCamera, RenderTarget, Scene,
 } from 'three/webgpu';
 import { vec4 } from 'three/tsl';
 import type { ObjectMeshData } from '../contracts/geometry';
@@ -23,6 +23,7 @@ import { createKeyLight } from './scene/keyLight';
 import { createObjectLayer, createOpenness } from './scene/object';
 import { bakeOcclusion, type Occlusion } from './scene/occlusion';
 import { RIGS } from './scene/rigs';
+import { createToonLook, setToonLine, setToonLook } from './toon/look';
 
 const TIMED_FRAMES = 60;
 /** Texels on one side of a reflection cube face. Clear coat and polished metal show every one of them. */
@@ -48,15 +49,16 @@ export function createStage(context: GpuContext): Stage {
   scene.background = outside;
   const key = createKeyLight(backend);
   const bounce = new HemisphereLight('#000000');
-  const backdrop = createBackdrop();
+  const toon = createToonLook();
+  const backdrop = createBackdrop(toon);
   const objectDecal = createDecal();
   const openness = createOpenness();
-  const object = createObjectLayer(objectDecal, openness);
+  const object = createObjectLayer(objectDecal, openness, toon);
 
-  const fabric = createFabricLayer(openness);
+  const fabric = createFabricLayer(openness, toon);
   const layers = { object: new Group(), fabric: fabric.group, fluidShadow: new Group() };
   // The fine shadow of the threads lies on the object, below the fluid that touches it.
-  layers.object.add(object.mesh, backdrop.mesh, fabric.contact);
+  layers.object.add(object.mesh, object.outline, backdrop.mesh, fabric.contact);
   scene.add(key.light, key.light.target, bounce, layers.object, layers.fabric, layers.fluidShadow);
   // The fabric has a target of its own, where the object only hides what is behind it.
   const hole = new MeshBasicNodeMaterial();
@@ -64,6 +66,11 @@ export function createStage(context: GpuContext): Stage {
   const occluder = new Mesh(object.mesh.geometry, hole);
   occluder.layers.set(LAYER.cloth);
   scene.add(occluder);
+  // Cloth behind the object must not lie on its line either.
+  const lineHole = new Mesh(object.outline.geometry, new NodeMaterial());
+  Object.assign(lineHole.material, { side: BackSide, vertexNode: (object.outline.material as NodeMaterial).vertexNode, fragmentNode: vec4(0) });
+  lineHole.layers.set(LAYER.cloth);
+  scene.add(lineHole);
   for (const light of [key.light, bounce]) light.layers.enable(LAYER.cloth);
   key.light.shadow.camera.layers.enableAll();
   // One shadow map serves both targets.
@@ -82,7 +89,7 @@ export function createStage(context: GpuContext): Stage {
   const targets = { base: layerTarget('object'), cloth: layerTarget('fabric') };
   const fluid = createFluidLayer(targets.base.depthTexture!);
   const composite = createComposite({
-    ...targets, fluid, openness, environment: environment.texture, environmentRotation: scene.environmentRotation,
+    ...targets, fluid, openness, environment: environment.texture, environmentRotation: scene.environmentRotation, toon,
   });
   const post = createPost(renderer, backend, { ...targets, scene: composite.target.texture, fluid });
   let simulation: Simulation | null = null;
@@ -115,6 +122,8 @@ export function createStage(context: GpuContext): Stage {
     object.set(settings);
     const strength = settings['light.key'];
     const toLight = key.light.position.clone().normalize().toArray();
+    setToonLook(toon, settings, rig, toLight as [number, number, number], renderer.domElement.height);
+    lineHole.visible = object.outline.visible;
     fluid.set(settings, toLight, new Color(...rig.key.color).multiplyScalar(strength));
     fabric.set(settings, toLight, strength / (strength + SOFT_LIGHT * settings['light.intensity'] + 1e-3));
 
@@ -136,7 +145,7 @@ export function createStage(context: GpuContext): Stage {
       openness.bind(baked);
       backdrop.bind(baked);
       object.bind(mesh, outputs.objectFilm, baked);
-      occluder.geometry = object.mesh.geometry;
+      occluder.geometry = lineHole.geometry = object.mesh.geometry;
 
       fabric.bind(outputs.fabric, outputs.threads);
       for (const part of layers.fabric.children) part.layers.set(LAYER.cloth);
@@ -171,12 +180,15 @@ export function createStage(context: GpuContext): Stage {
       const [across, down] = [renderer.domElement.width, renderer.domElement.height];
       for (const target of Object.values(targets)) target.setSize(across, down);
       composite.resize(across, down);
+      setToonLine(toon, settings, down);
       post.resize(across, down);
       fluid.resize([Math.max(1, Math.round(across * fluidScale)), Math.max(1, Math.round(down * fluidScale))], [across, down]);
     },
 
     render() {
       fabric.update();
+      // Without this, the shadow of the last fluid stays. The realistic picture still has that fault: its look is fixed for now.
+      if (fluid.present || settings['style.mode'] === 'toon') fluid.update();
       setFluidCamera(fluid.look, camera);
       timer.begin();
       const { mask } = camera.layers;
@@ -193,7 +205,7 @@ export function createStage(context: GpuContext): Stage {
       renderer.render(scene, camera);
       camera.layers.set(LAYER.base);
       if (fluid.present) fluid.render(renderer, camera);
-      composite.render(renderer);
+      composite.render(renderer, settings['style.mode'] === 'toon');
       camera.layers.mask = mask;
       scene.background = background;
       renderer.setClearColor(clear, clearAlpha);
@@ -223,6 +235,7 @@ export function createStage(context: GpuContext): Stage {
       composite.dispose();
       post.dispose();
       hole.dispose();
+      lineHole.material.dispose();
       for (const target of Object.values(targets)) {
         target.depthTexture!.dispose();
         target.dispose();

@@ -82,7 +82,8 @@ export function createPost(renderer: WebGPURenderer, backend: GpuContext['backen
 
   function pipelineFor(chosen: Readonly<Settings>): RenderPipeline {
     const on = { bloom: chosen['post.bloom'] > 0, vignette: chosen['post.vignette'] > 0, grain: chosen['post.grain'] > 0 };
-    const mode = chosen['post.toneMapping'];
+    // Neutral is there to keep the chosen colours. In a drawing they are finished as they are, and white is white.
+    const mode = chosen['style.mode'] === 'toon' && chosen['post.toneMapping'] === 'neutral' ? 'none' : chosen['post.toneMapping'];
     const key = JSON.stringify([on, mode]);
     const known = pipelines.get(key);
     if (known) return known;
