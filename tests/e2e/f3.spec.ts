@@ -94,12 +94,10 @@ for (const backend of BACKENDS) {
         const line: number[] = [];
         for (let k = -90; k <= 90; k++) line.push(data[((height / 2 + k) * width + width / 2 - k) * 4 + 1]!);
         const [top, bottom] = [Math.max(...line.slice(0, 60)), Math.min(...line)];
-        // The first dark place. A highlight runs through the black strand, and the darkest pixel may lie beyond it.
-        const dark = line.findIndex((value) => value <= bottom + (top - bottom) * 0.1);
         const [high, low] = [bottom + (top - bottom) * 0.75, bottom + (top - bottom) * 0.4];
-        let [start, end] = [dark, 0];
-        while (start > 0 && line[start]! < low) start--;
-        end = start;
+        // The first edge from the white strand. A highlight runs through the black one, and must not count as part of it.
+        const start = line.findIndex((value) => value < low) - 1;
+        let end = start;
         while (end > 0 && line[end]! < high) end--;
         return { contrast: top - bottom, edge: start - end };
       });
