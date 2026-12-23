@@ -29,18 +29,18 @@ Updated 2026-12-23. Work is in progress.
 
 | Part | Worktree | Branch |
 |---|---|---|
+| S6b: loose threads, nylon ladder, opening of a cut | `C:\bs\bs-projects\wt\ff-p1` | `s6b-loose-threads` |
+| F9: faults of the fabric, object and fluid surfaces | `C:\bs\bs-projects\wt\ff-render` | `f9-surface-faults` |
+| S7a: CPU fabric, tools, tearing and undo | `C:\bs\bs-projects\wt\ff-sim` | `s7a-cpu-fabric` |
+| Docs: split of the long documents | `C:\bs\bs-projects\wt\ff-ui` | `docs-split` |
 
-For S5: splatter specks carry a mass of 0.2 and should turn wholly into stain. They arise only on hits of the object, and the fabric gives them no friction. The added weight of wet fabric is not built; `fabricPrevious.w` is free for it, and `fabricImpulse` carries the push of the particles. Seeping is marked `shortcut:` in `contact.wgsl`.
+After these: S7b (CPU fluid and maps), S8, F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
+
+## Notes for later parts
 
 For S8: the fluid keeps its own copy of the object distance field (16.8 MB on High); `src/sim/fabric/fabric.ts` could hand out its texture.
 
 For the final audit: a setting that changes while a new simulation is being built reaches only the old one (`changeTier` in `src/main.ts`). Binding the stage twice to the same outputs destroys the buffers of the simulation.
-
-For S5: `moistureMap` is `rg16float`, which a compute shader cannot write without an optional feature. Use a render pass or another format.
-
-For S6: from 0.4 to 2.5 s after any release, `integrate` in `solver.wgsl` moves all fabric home and takes its mass away, except where fluid touched it in the last 0.25 s within 0.25 units of home. Torn flaps would be pulled back into place; limit it to undamaged fabric. The fluid also passes torn cells only once `clearance` in `src/sim/coupling/contact.wgsl` reads the torn bit. A negative `anchor.w` marks a vertex that is passing through the object: read the strength with `abs()`.
-
-For S6: in a pull the highest edge stretch lies 0.12 to 0.24 from the grabbed point, not at the tip. It is 1.87, 2.17, 2.77 and 4.52 at pulls of 0.1, 0.2, 0.4 and 0.8.
 
 For S7: copy the rules for joining springs (0.9 and 0.5 units/s) and the phase, age and nozzle motion of the emission.
 

@@ -250,6 +250,12 @@ Performance: the maps share for High is at most 0.25 ms per tick.
 
 **Split point.** After the fabric, before the fluid.
 
+S7 is done in two parts: **S7a** is the fabric with its tools, tearing and undo, and **S7b** is the fluid, the coupling, the maps and the object film.
+
+### S6b: Loose threads, ladder and cut
+
+The second half of S6. Loose threads at torn edges, a nylon rip that runs as a ladder, and a cut that opens over time instead of at once. Same files as S6.
+
 ### S8: Tuning and budgets
 
 **Files.** All files of the simulation line
