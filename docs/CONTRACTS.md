@@ -623,7 +623,10 @@ export interface SimEvents {
   error: SimError;
 }
 
-/** All results are tightly packed. For tests and tools, never for a frame. */
+/**
+ * All results are tightly packed. For tests and tools, never for a frame. Maps with 8 bits per channel ('fabric.cellMap'
+ * and 'objectFilm') come back as 0 to 1, and the 'fluid.*' sources hold the live particles only.
+ */
 export type ReadbackSource =
   | 'fabric.position' | 'fabric.normal' | 'fabric.strain' | 'fabric.cellMap'
   | 'fabric.stainMap' | 'fabric.filmMap' | 'fabric.moistureMap'
