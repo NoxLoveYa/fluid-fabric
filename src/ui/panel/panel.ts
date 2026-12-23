@@ -164,6 +164,7 @@ function summaryOf(group: SettingGroup, settings: Readonly<Settings>): (Node | s
     case 'object': return [optionLabel(settings['object.kind']), dot(settings['object.color'])];
     case 'background': {
       const { 'background.mode': mode, 'background.colorA': a, 'background.colorB': b } = settings;
+      if (mode === 'image') return [optionLabel(mode)];
       return [optionLabel(mode), mode === 'solid' ? dot(a) : dot(a, b)];
     }
     case 'light': return [optionLabel(settings['light.environment'])];

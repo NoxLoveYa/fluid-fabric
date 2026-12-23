@@ -279,9 +279,6 @@
   color: var(--text);
   line-height: 40px;
 }
-:root[data-background='image'] [data-group='background'] .dot {
-  display: none;
-}
 
 /* ---------- drop ---------- */
 
