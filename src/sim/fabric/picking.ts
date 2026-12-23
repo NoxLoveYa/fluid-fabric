@@ -97,7 +97,7 @@ export async function createPicker(
   };
 }
 
-function readHit(ray: PickRay, values: Float32Array, words: Uint32Array, at: number, around: number): FabricHit | null {
+export function readHit(ray: PickRay, values: Float32Array, words: Uint32Array, at: number, around: number): FabricHit | null {
   const distance = values[at]!;
   if (!(distance >= 0)) return null;
   const [u, v] = [values[at + 1]!, values[at + 2]!];

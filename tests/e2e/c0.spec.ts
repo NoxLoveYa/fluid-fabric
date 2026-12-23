@@ -187,14 +187,14 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
   });
 }
 
-// The CPU simulation of the WebGL2 backend is still a placeholder.
-test('leads to the stub while the simulation is not built', async ({ page }) => {
+// Without sim=stub the WebGL2 backend runs the CPU fabric (part S7a; tests/e2e/s7.spec.ts looks closer).
+test('runs the CPU fabric on WebGL2', async ({ page }) => {
   const errors = collectErrors(page);
-  await page.goto(`${server.url}?backend=webgl2`);
-  await expect(page.locator('#notice')).toContainText('not built yet');
-  await page.locator('#notice a').click();
-  await page.waitForURL(/sim=stub/);
-  await expect(page.locator('canvas')).toBeVisible();
+  await page.goto(`${server.url}?test=1&backend=webgl2`);
+  await page.waitForFunction(() => window.__fluidFabric !== undefined);
+  await page.evaluate(() => window.__fluidFabric!.ready);
+  await advance(page, 5);
+  expect(await page.evaluate(() => window.__fluidFabric!.simulation.kind)).toBe('cpu');
   await expect(page.locator('#notice')).toBeHidden();
-  expect(errors).toEqual([]);
+  expect([...errors, ...(await page.evaluate(() => window.__fluidFabric!.errors))]).toEqual([]);
 });

@@ -40,10 +40,15 @@ const FRAME_SECONDS = 1 / 60;
 /** The CPU waits for the GPU after this many frames, so that a long run cannot fill the queue. */
 const FRAMES_IN_FLIGHT = 4;
 
+/** The CPU simulation answers from a worker, and a test waits for the frames that it asked for. */
+const answered = (simulation: Simulation) => (simulation as Simulation & { idle?(): Promise<void> }).idle?.();
+
 export function installTestHook(shell: Shell, errors: readonly string[]): void {
   const first = async () => {
     await shell.settled();
+    await answered(shell.simulation);
     shell.frame(0);
+    await answered(shell.simulation);
     await gpuFinished(shell.context);
   };
   window.__fluidFabric = {
@@ -64,6 +69,7 @@ export function installTestHook(shell: Shell, errors: readonly string[]): void {
       for (let i = 1; i <= frames; i++) {
         await shell.settled();
         shell.frame(FRAME_SECONDS);
+        await answered(shell.simulation);
         if (i % FRAMES_IN_FLIGHT === 0) await gpuFinished(shell.context);
       }
       await gpuFinished(shell.context);
