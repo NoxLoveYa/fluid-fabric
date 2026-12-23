@@ -112,7 +112,7 @@ test('the net rips under the mouse, and one click on Undo mends it', async ({ pa
   await expect.poll(() => violet(page), { timeout: 20_000 }).toBeLessThan(50);
   await page.waitForTimeout(3000);
   // Where the pulled net will have been: a whole net looks the same there after it is let go and mended.
-  const middle = { x: 500, y: 150, width: 300, height: 300 };
+  const middle = { x: 650, y: 150, width: 300, height: 300 };
   const whole = await page.screenshot({ clip: middle });
   const undo = page.getByRole('button', { name: /Undo/ });
   await expect(undo).toHaveAttribute('aria-disabled', 'true');
