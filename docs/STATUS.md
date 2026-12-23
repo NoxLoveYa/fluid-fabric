@@ -10,7 +10,8 @@ Updated 2026-12-23. Work is in progress.
 - C0: contracts, stub simulation and shell. `npm run dev`, then open `/?sim=stub`.
 - S1: five objects, GLB and OBJ upload, fabric grid, distance field in a worker and five weave tiles. Known: on an open uploaded shell, such as a bowl, the fabric has jagged steps at the rim and touches the shell.
 - S2: GPU base and the real fabric on every object. Without `sim=stub` the app runs it on WebGPU. The fabric takes 0.14 ms per tick on High (limit 0.45). A pull makes a broad tent, and hooked fabric is home 2 s after a release. Open: in an open bowl the fabric still enters the thin wall during a drag, up to 0.021 on Medium (1 of 16 drags) and 0.036 on Low (all 16), limit 0.005.
-- S3: the real fluid, all four kinds and mixed, against the object. It still falls through the fabric. The fluid takes 0.46 to 0.91 ms per tick on High (limit 1.1). Jelly is compressed by 4.6 to 4.8% (limit 5%), a thin margin. S3b improves the nozzle, the rope and the glue strings. `tests/e2e/app.spec.ts` pours in the whole app.
+- S3: the real fluid, all four kinds and mixed, against the object. It still falls through the fabric. The fluid takes 0.46 to 0.91 ms per tick on High (limit 1.1). `tests/e2e/app.spec.ts` pours in the whole app.
+- S3b: the stream falls along an arc onto the pointed place, and the rope is round and thins. 89 to 99% of the visible places get a fall of at least 0.3; steep undersides get the short pour along the ray. Fluid 0.45 to 0.76 ms per tick on High. Jelly is compressed by 3.3 to 3.5%. Known: a drag over the knot misses by more than 0.1 in 4 to 8% of the frames while the arc changes, and the arc search takes up to 0.44 ms when cold.
 - F1: stage, six environments, object material, decals and backgrounds. Shadow and object took 1.12 to 1.15 ms at 2560 x 1440 with the placeholder layers of that time, above the 1.0 ms budget. After F4 the two take about 0.46 ms on High.
 - F2: the look of five fabrics, with strain, torn edges, stains, film and decal. The whole frame takes 0.79 to 0.97 ms at 2560 x 1440 with the coarse mesh of the stub; measure again with the real fabric. F3 corrected the nylon and the knit.
 - F3: one smooth, glossy surface for all four fluids, sorted with the fabric at every pixel, on both backends. Its passes and the composite take 0.89 to 1.20 ms on High (limit 1.5); one run on a busy GPU took 1.60 ms. Tested with hand-made fluid, not yet with real particles.
@@ -23,7 +24,8 @@ Updated 2026-12-23. Work is in progress.
 
 | Part | Worktree | Branch |
 |---|---|---|
-| S3b: visible rope, strings | `C:\bs\bs-projects\wt\ff-ui` | `s3b-rope` |
+| S3c: glue strings | `C:\bs\bs-projects\wt\ff-ui` | `s3c-strings` |
+| F3b: fluid surface on real particles | `C:\bs\bs-projects\wt\ff-render` | `f3b-surface` |
 | S4 | `C:\bs\bs-projects\wt\ff-sim` | `s4-coupling` |
 
 For S5: splatter specks carry a mass of 0.2 and should turn wholly into stain.
@@ -38,6 +40,8 @@ For S4 and S6: from 0.4 to 2.5 s after any release, `integrate` in `solver.wgsl`
 
 For S6: in a pull the highest edge stretch lies 0.12 to 0.24 from the grabbed point, not at the tip. It is 1.87, 2.17, 2.77 and 4.52 at pulls of 0.1, 0.2, 0.4 and 0.8.
 
+For S7: copy the rules for joining springs (0.9 and 0.5 units/s) and the phase, age and nozzle motion of the emission.
+
 For S7: the CPU version needs the cone guide, the way home, the pass-through mark and the two collision pushes.
 
 For F7: with depth of field, a blurred near part ends in a hard edge against a sharp part behind it (`f4/post-dof.png`, left). Faint dots show on the object near drips at 2x zoom. An export draws one extra frame, so set `post.grain` to 0 when comparing pictures. The CSS cursor ring stays for tilt and orbit, which have no hit.
@@ -48,7 +52,6 @@ The prototype keeps the old `threadHalfWidth`. S4 must use the one in `src/contr
 
 ## Known weaknesses of the prototype, for S3, S4 and F3
 
-- A scene holds one fluid. The app needs a fluid index per particle, and mixed fluids are untested.
 - Up close, a rope has a wavy outline and a translucent rim, and ink that went through the net shows round droplets.
 - The glue string is a thick neck and depends on the shape of the drop.
 - Glue follows a fast drag much worse than ink: 40 to 83% stays on.
