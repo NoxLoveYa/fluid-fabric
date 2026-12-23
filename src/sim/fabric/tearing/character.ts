@@ -61,3 +61,11 @@ export function tearLimits(tearStrength: number, { strength, carry }: TearCharac
   const limit = (1.9 + 2.75 * tearStrength) * strength;
   return { limit, carry: Math.max(LEAST_CARRY, limit * carry), stop: limit * STOP };
 }
+
+/**
+ * Least share of its normal towards the camera for cloth that a rip may start on. On a coarse grid a rip that starts
+ * near the outline of an object opens under it, where the hole does not show.
+ */
+export function seenStart(tubeAround: number): number {
+  return tubeAround <= 32 ? 0.6 : 0.35;
+}
