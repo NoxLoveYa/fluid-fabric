@@ -43,7 +43,8 @@ Updated 2026-12-23. Work is in progress.
 
 | Part | Worktree | Branch |
 |---|---|---|
-| S8b: jelly lumps, budgets, tiers, soak, on the GPU | `C:\bs\bs-projects\wt\ff-ui` | `s8b-tiers` |
+| S8c: jelly that holds together and wobbles, on both backends. Contains S8b (not merged: its stronger pull packs jelly too densely on the CPU, 1.92 against 1.7) | `C:\bs\bs-projects\wt\ff-ui` | `s8c-jelly` |
+| S8d: shared distance field, soak, `changeTier`, full particle count, Low. Contains S8b | `C:\bs\bs-projects\wt\ff-sim` | `s8d-soak` |
 | F7a: water, presets, thumbnails, drawing time on Medium | `C:\bs\bs-projects\wt\ff-render` | `f7a-finish` |
 
 After these: F7b (both backends checked together), then one audit and one round of fixes. The full end-to-end set last passed on `main` before S6b and S7a were merged (222 passed, 2 skipped); F7b runs it again.
