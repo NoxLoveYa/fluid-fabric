@@ -1,10 +1,10 @@
-// Part S7a: the CPU fabric of the WebGL2 fallback in the app, and its pictures next to the WebGPU simulation.
+// Part S7: the CPU fabric and fluid of the WebGL2 fallback in the app, and pictures next to the WebGPU simulation.
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { PerspectiveCamera, Vector3 } from 'three';
-import { FABRIC_TYPES } from '../../src/contracts/settings';
+import { FABRIC_TYPES, FLUID_IDS } from '../../src/contracts/settings';
 import type { PointerPhase } from '../../src/contracts/simulation';
 import type { UiTool } from '../../src/contracts/testHook';
 import { collectErrors } from '../helpers/errors';
@@ -18,6 +18,8 @@ type World = readonly [number, number, number];
 /** On the outer right strand of the knot, which faces the camera. */
 const STRAND: World = [0.75, 0.1, 0.2];
 const TENT: World = [1.08, 0.2, 0.28];
+/** On top of the knot: a pour there runs over the strands and down. */
+const CROWN: World = [0.1, 0.72, 0.2];
 
 let server: AppServer;
 test.beforeAll(async () => {
@@ -83,6 +85,14 @@ const measure = (page: Page) => page.evaluate(async () => {
   return { moved, torn, finite: now.every(Number.isFinite) };
 });
 
+const liveParticles = (page: Page) => page.evaluate(() => window.__fluidFabric!.simulation.stats.liveParticles);
+
+/** Holds the pour tool on a place for so many frames. The pointer stays down. */
+async function pour(page: Page, frames: number, point: World = CROWN): Promise<void> {
+  await send(page, 'pour', 'down', point);
+  await advance(page, frames);
+}
+
 /** The whole app, with the interface. */
 async function shoot(page: Page, name: string): Promise<Buffer> {
   await advance(page, 2);
@@ -94,8 +104,7 @@ test('rests, drags, cuts and undoes on WebGL2', async ({ page }) => {
   const app = await open(page);
   expect(await page.evaluate(() => [window.__fluidFabric!.simulation.kind, window.__fluidFabric!.simulation.outputs.tier]))
     .toEqual(['cpu', 'lite']);
-  // Pour is not there yet, so the app starts on a tool that does something.
-  await expect(page.locator('[role=radio][data-value=grab]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[role=radio][data-value=pour]')).toHaveAttribute('aria-checked', 'true');
   await measure(page);
   await advance(page, 60);
   const rest = await measure(page);
@@ -135,8 +144,8 @@ test('rests, drags, cuts and undoes on WebGL2', async ({ page }) => {
   await shoot(page, 'lite-tear');
 
   // A tool that the fallback does not have does nothing, and breaks nothing.
-  await drag(page, 'pour', 5, STRAND, STRAND);
-  await send(page, 'pour', 'up', STRAND);
+  await drag(page, 'wipe', 5, STRAND, STRAND);
+  await send(page, 'wipe', 'up', STRAND);
   await advance(page, 2);
   await app.noErrors();
 });
@@ -160,6 +169,79 @@ test('loads every fabric and every object without a console message', async ({ p
   await app.noErrors();
 });
 
+test('pours each fluid in the default scene without a console message', async ({ page }) => {
+  test.setTimeout(240_000);
+  const app = await open(page);
+  for (const fluid of FLUID_IDS) {
+    await page.evaluate((id) => {
+      window.__fluidFabric!.simulation.dispatch({ type: 'reset', scope: 'all' });
+      window.__fluidFabric!.patchSettings({ 'pour.fluid': id });
+    }, fluid);
+    await advance(page, 2);
+    await pour(page, 180);
+    expect(await liveParticles(page), fluid).toBeGreaterThan(300);
+    await shoot(page, `lite-pour-${fluid}`);
+    await send(page, 'pour', 'up', CROWN);
+    await advance(page, 2);
+  }
+  await app.noErrors();
+});
+
+test('pools, stays outside latex and runs into a tear', async ({ page }) => {
+  test.setTimeout(240_000);
+  const app = await open(page);
+  await pour(page, 600);
+  await shoot(page, 'lite-pool');
+
+  await send(page, 'pour', 'up', CROWN);
+  await page.evaluate(() => {
+    window.__fluidFabric!.simulation.dispatch({ type: 'reset', scope: 'all' });
+    window.__fluidFabric!.patchSettings({ 'fabric.type': 'latex' });
+  });
+  await advance(page, 30);
+  await pour(page, 180);
+  await shoot(page, 'lite-latex');
+  await send(page, 'pour', 'up', CROWN);
+
+  await page.evaluate(() => window.__fluidFabric!.simulation.dispatch({ type: 'reset', scope: 'all' }));
+  await advance(page, 30);
+  await drag(page, 'cut', 20, [-0.12, 0.7, 0.3], [0.34, 0.72, 0.2]);
+  await send(page, 'cut', 'up', [0.34, 0.72, 0.2]);
+  await advance(page, 30);
+  await pour(page, 200);
+  await shoot(page, 'lite-into-tear');
+  await app.noErrors();
+});
+
+test('pours like the WebGPU simulation', async ({ page }) => {
+  test.setTimeout(240_000);
+  const shots: Buffer[] = [];
+  for (const [name, query] of [['gpu', 'backend=webgpu&tier=high'], ['cpu', 'backend=webgl2']] as const) {
+    const app = await open(page, query);
+    await pour(page, 180);
+    shots.push(await shoot(page, `${name}-pour`));
+    await app.noErrors();
+  }
+  await sideBySide(page, shots, 1, 'lite-vs-gpu');
+});
+
+/** Puts the pictures into one, so many rows of two: the first of each pair on the left. */
+async function sideBySide(page: Page, shots: readonly Buffer[], rows: number, name: string): Promise<void> {
+  const url = await page.evaluate(async ([images, lines]) => {
+    const loaded = await Promise.all(images.map(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      return image;
+    }));
+    const canvas = Object.assign(document.createElement('canvas'), { width: 1280, height: 360 * lines });
+    const context = canvas.getContext('2d')!;
+    loaded.forEach((image, i) => context.drawImage(image, (i % 2) * 640, Math.floor(i / 2) * 360, 640, 360));
+    return canvas.toDataURL('image/png');
+  }, [shots.map((shot) => shot.toString('base64')), rows] as const);
+  await writeFile(`${SHOTS}${name}.png`, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
+}
+
 test('looks like the WebGPU simulation at rest and in a tent', async ({ page }) => {
   const shots: Buffer[] = [];
   for (const [name, query] of [['gpu', 'backend=webgpu&tier=high'], ['cpu', 'backend=webgl2']] as const) {
@@ -171,18 +253,6 @@ test('looks like the WebGPU simulation at rest and in a tent', async ({ page }) 
     await app.noErrors();
   }
   // WebGPU High on the left, the fallback on the right: rest above, the tent below.
-  const url = await page.evaluate(async (images) => {
-    const loaded = await Promise.all(images.map(async (data) => {
-      const image = new Image();
-      image.src = `data:image/png;base64,${data}`;
-      await image.decode();
-      return image;
-    }));
-    const canvas = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 });
-    const context = canvas.getContext('2d')!;
-    const [gpuRest, gpuTent, cpuRest, cpuTent] = loaded;
-    [gpuRest, cpuRest, gpuTent, cpuTent].forEach((image, i) => context.drawImage(image!, (i % 2) * 640, Math.floor(i / 2) * 360, 640, 360));
-    return canvas.toDataURL('image/png');
-  }, shots.map((shot) => shot.toString('base64')));
-  await writeFile(`${SHOTS}lite-vs-gpu.png`, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
+  const [gpuRest, gpuTent, cpuRest, cpuTent] = shots;
+  await sideBySide(page, [gpuRest!, cpuRest!, gpuTent!, cpuTent!], 2, 'fabric-vs-gpu');
 });

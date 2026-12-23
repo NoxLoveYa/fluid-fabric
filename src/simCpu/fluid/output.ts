@@ -2,6 +2,7 @@
 // reports. The particles are coarse here, so the shapes are chosen for a smooth picture: long along a falling rope,
 // flat on a surface.
 
+import type { Vec3 } from '../../contracts/simulation';
 import { FLUID_MASK, ON_FABRIC, ON_OBJECT, SIDE_MASK, SIDE_SHIFT, SPLATTER, type Particles } from './particles';
 import type { Neighbours } from './neighbours';
 
@@ -21,6 +22,12 @@ export function createFluidArrays(capacity: number): FluidArrays {
 
 /** Drawing radius over the particle spacing: neighbours at rest spacing overlap well. */
 const DRAW_RADIUS = 0.8;
+/**
+ * The stream starts thin, as out of a spout: the first of an arc is often seen end on, where coarse particles stack
+ * into a knob. The share of the radius at the nozzle, and the way over which it grows to the whole.
+ */
+const SPOUT_SHARE = 0.55;
+const SPOUT_LENGTH = 0.22;
 
 export class FluidOutput {
   /** Live particles of the arrays. */
@@ -38,7 +45,7 @@ export class FluidOutput {
   }
 
   /** After the last substep of a frame, before the flags of the contacts are gone from `particles.bits`. */
-  update(particles: Particles, neighbours: Neighbours, spread: Float64Array): void {
+  update(particles: Particles, neighbours: Neighbours, spread: Float64Array, nozzle: Vec3 | null): void {
     const { x, bits, share, slot, velocity, live } = particles;
     const { particlePosition: position, particleAxis: axis, particleVelocity: out, particleContact: contact } = this.arrays;
     for (let i = 0; i < live; i++) {
@@ -49,6 +56,11 @@ export class FluidOutput {
       // A lone particle is a small drop, not a ball of the size of its share of a body of fluid.
       let radius = DRAW_RADIUS * this.spacing * (0.7 + 0.3 * Math.min(near / 8, 1));
       if (flags & SPLATTER) radius *= 0.6;
+      if (nozzle && !(flags & (ON_FABRIC | ON_OBJECT))) {
+        const a = x[i * 3]! - nozzle[0], b = x[i * 3 + 1]! - nozzle[1], c = x[i * 3 + 2]! - nozzle[2];
+        const way = a * a + b * b + c * c;
+        if (way < SPOUT_LENGTH * SPOUT_LENGTH) radius *= SPOUT_SHARE + (1 - SPOUT_SHARE) * Math.sqrt(way) / SPOUT_LENGTH;
+      }
       position[at] = x[i * 3]!;
       position[at + 1] = x[i * 3 + 1]!;
       position[at + 2] = x[i * 3 + 2]!;

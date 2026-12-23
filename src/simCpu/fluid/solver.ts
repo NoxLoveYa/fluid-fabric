@@ -235,7 +235,7 @@ export class CpuFluid {
     const last = this.substep === this.substeps;
     // The drawn shapes take the flags of the contacts, which finalize removes from the slots but not from here.
     this.finalize.run(particles, neighbours, fluids, spacing, dt, ADDED_SPEED, last);
-    if (last) this.output.update(particles, neighbours, this.finalize.spread);
+    if (last) this.output.update(particles, neighbours, this.finalize.spread, this.nozzle?.position ?? null);
   }
 
   /** How full each particle's surroundings are, as a share of the rest density. For the tests. */
