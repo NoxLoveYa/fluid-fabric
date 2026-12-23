@@ -266,7 +266,7 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
 
   // Pigment closes the fibres: a sheer thread that took it up hides more.
   const sheer = covered.mul(thread).mul(body).toVar();
-  const threads = sheer.oneMinus().max(1e-4).pow(taken.mul(2.6).add(rim.mul(1.5)).add(moist.mul(type === 'knit' ? 1.1 : 0)).add(1)).oneMinus().mul(kept).toVar();
+  const threads = sheer.oneMinus().max(1e-4).pow(taken.mul(3.4).add(rim.mul(1.5)).add(moist.mul(type === 'knit' ? 1.1 : 0)).add(1)).oneMinus().mul(kept).toVar();
   // The middle stays a little uneven, and the rim has the colour of many layers.
   const settled = mix(pigment, dye, moist.oneMinus().mul(0.13)).mul(blotch.add(speckle).mul(0.4).add(1.1)).mul(mix(vec3(1), dye.add(0.4).min(1), 0.25)).toVar();
   const printedOn = mix(dye, mix(settled, pigment.mul(pigment.mul(0.4).add(0.2)), rim), taken).toVar();
@@ -286,7 +286,7 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   // As opaque as the fluid itself: ink hides the threads, water only tints them.
   const opacity = opacityOf(look.fluids, filmColor).toVar();
   const filmShare = exp(film.a.mul(opacity.pow(5.5)).mul(-2400)).oneMinus().mul(wet).toVar();
-  const clear = filmColor.max(0.02).pow(vec3(film.a.mul(opacity.mul(2.6).min(1).mul(0.88).add(0.12)).mul(60).min(1.2).mul(wet)));
+  const clear = filmColor.max(0.02).pow(vec3(film.a.mul(opacity.mul(2.6).min(1).mul(0.94).add(0.06)).mul(60).min(opacity.mul(2.6).add(0.15).min(1.2)).mul(wet)));
   const cover = threads.oneMinus().mul(filmShare.oneMinus()).oneMinus().toVar();
   const color = mix(fibre.mul(clear), filmColor, filmShare.div(max(cover, 1e-3)).min(1));
   const dry = mix(textile.roughness[0], textile.roughness[1], look.sheen);
@@ -305,7 +305,7 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
     occlusion: shade,
     curl: cloth.damage,
     // For the drawn style, which cuts these into flat areas.
-    dye, pigment, film, filmColor, threads, kept, far, body, closes, cut: select(scrap, 0, alive.add(wobble)), amount: amount.add(speckle.mul(amount.oneMinus()).mul(amount).mul(0.9)), taken, rim,
+    dye, pigment, film, filmColor, opacity, threads, kept, far, body, closes, cut: select(scrap, 0, alive.add(wobble)), taken, rim,
     moist, relief: shade, view, outward,
   };
 }
