@@ -4,16 +4,15 @@
 // can draw each one into its own target.
 
 import {
-  ACESFilmicToneMapping, AgXToneMapping, Color, DataTexture, GPUTimer, Group, HemisphereLight, LinearFilter,
-  LinearMipmapLinearFilter, NeutralToneMapping, NoToneMapping, PerspectiveCamera, RepeatWrapping, RGBAFormat, Scene,
-  UnsignedByteType, type Material, type Mesh, type ToneMapping,
+  ACESFilmicToneMapping, AgXToneMapping, Color, GPUTimer, Group, HemisphereLight, NeutralToneMapping, NoToneMapping,
+  PerspectiveCamera, Scene, type Material, type ToneMapping,
 } from 'three/webgpu';
 import type { ObjectMeshData } from '../contracts/geometry';
 import { defaultSettings, FLUID_IDS, type SettingKey, type Settings } from '../contracts/settings';
 import type { GpuContext, InstancedOutputs, Simulation } from '../contracts/simulation';
 import type { Stage } from '../contracts/stage';
-import { weaveCells, type WeaveTile } from '../contracts/weave';
-import { createLook, fabricMesh, particleMesh, segmentMesh, type InstancedMesh } from './placeholder';
+import { createFabricLayer } from './fabric';
+import { createLook, particleMesh, stringMesh, type InstancedMesh } from './placeholder';
 import { createBackdrop } from './scene/backdrop';
 import { createDecal } from './scene/decal';
 import { createEnvironment } from './scene/environment';
@@ -27,6 +26,8 @@ const TIMED_FRAMES = 60;
 const REFLECTION_SIZE = { webgpu: 512, webgl2: 256 } as const;
 /** Share of the light on the paper that comes back up to the object. */
 const BOUNCE = 0.3;
+/** Brightness of the environment light next to a key light of strength 1. */
+const SOFT_LIGHT = 0.55;
 const TONE_MAPPING: Readonly<Record<Settings['post.toneMapping'], ToneMapping>> = {
   neutral: NeutralToneMapping, agx: AgXToneMapping, aces: ACESFilmicToneMapping, none: NoToneMapping,
 };
@@ -49,8 +50,10 @@ export function createStage(context: GpuContext): Stage {
   const openness = createOpenness();
   const object = createObjectLayer(objectDecal, openness);
 
-  const layers = { object: new Group(), fabric: new Group(), fluid: new Group() };
-  layers.object.add(object.mesh, backdrop.mesh);
+  const fabric = createFabricLayer(openness);
+  const layers = { object: new Group(), fabric: fabric.group, fluid: new Group() };
+  // The fine shadow of the threads lies on the object, below the fluid that touches it.
+  layers.object.add(object.mesh, backdrop.mesh, fabric.contact);
   scene.add(key.light, key.light.target, bounce, layers.object, layers.fabric, layers.fluid);
 
   const camera = new PerspectiveCamera(40, 1, 0.05, 20);
@@ -58,8 +61,6 @@ export function createStage(context: GpuContext): Stage {
   camera.lookAt(0, 0, 0);
 
   const look = createLook();
-  let uvWorldSize: readonly [number, number] = [1, 1];
-  let meshes: readonly Mesh[] = [];
   let instanced: readonly (readonly [InstancedMesh, InstancedOutputs])[] = [];
   let occlusion: { readonly of: ObjectMeshData; readonly baked: Occlusion } | null = null;
 
@@ -67,16 +68,15 @@ export function createStage(context: GpuContext): Stage {
   const times: Promise<number | null>[] = [];
 
   function release(): void {
-    layers.fabric.clear();
+    fabric.release();
     layers.fluid.clear();
-    for (const mesh of meshes) {
+    for (const [mesh] of instanced) {
       // Disposing a geometry destroys the GPU buffers of its attributes, and most of these belong to the simulation.
       mesh.geometry.setIndex(null);
       for (const name of Object.keys(mesh.geometry.attributes)) mesh.geometry.deleteAttribute(name);
       mesh.geometry.dispose();
       (mesh.material as Material).dispose();
     }
-    meshes = [];
     instanced = [];
   }
 
@@ -96,6 +96,8 @@ export function createStage(context: GpuContext): Stage {
     key.set(rig, rotation, settings['light.key']);
     backdrop.set(settings, rig);
     object.set(settings);
+    const strength = settings['light.key'];
+    fabric.set(settings, key.light.position.clone().normalize().toArray(), strength / (strength + SOFT_LIGHT * settings['light.intensity'] + 1e-3));
 
     outside.set(settings['background.colorA']).multiplyScalar(rig.backdrop.fill[1] * settings['light.intensity']);
     const upward = Math.sin((rig.key.elevation * Math.PI) / 180) * settings['light.key'];
@@ -109,7 +111,7 @@ export function createStage(context: GpuContext): Stage {
 
     bind({ outputs }: Simulation, mesh: ObjectMeshData) {
       release();
-      const { fabric, fluid, strings, threads, objectFilm } = outputs;
+      const { fluid, strings, objectFilm } = outputs;
       const baked = occlusionOf(mesh);
       openness.bind(baked);
       backdrop.bind(baked);
@@ -117,42 +119,24 @@ export function createStage(context: GpuContext): Stage {
 
       instanced = [
         [particleMesh(fluid, look), fluid],
-        [segmentMesh(strings, look, 'string'), strings],
-        [segmentMesh(threads, look, 'thread'), threads],
+        [stringMesh(strings, look), strings],
       ];
-      for (const [part, { drawArgs }] of instanced) if (drawArgs) part.geometry.setIndirect(drawArgs);
-      const net = fabricMesh(fabric, look);
-      const [particles, stringParts, threadParts] = instanced.map(([part]) => part);
-      layers.fabric.add(net, threadParts!);
-      layers.fluid.add(particles!, stringParts!);
-      meshes = [net, ...instanced.map(([part]) => part)];
-      for (const part of meshes) {
+      for (const [part, { drawArgs }] of instanced) {
+        if (drawArgs) part.geometry.setIndirect(drawArgs);
         // Three.js cannot see bounds that the simulation writes.
         part.frustumCulled = false;
-        part.receiveShadow = true;
+        part.receiveShadow = part.castShadow = true;
+        layers.fluid.add(part);
       }
-      for (const part of layers.fluid.children) part.castShadow = true;
-      uvWorldSize = fabric.uvWorldSize;
-      look.weaveCells.value.set(...weaveCells(uvWorldSize, settings['fabric.netSize']));
+      fabric.bind(outputs.fabric, outputs.threads);
     },
 
-    setWeaveTile({ data, size }: WeaveTile) {
-      const old = look.weaveTile.value;
-      const next = new DataTexture(data as Uint8Array<ArrayBuffer>, size, size, RGBAFormat, UnsignedByteType);
-      next.wrapS = next.wrapT = RepeatWrapping;
-      next.magFilter = LinearFilter;
-      next.minFilter = LinearMipmapLinearFilter;
-      next.generateMipmaps = true;
-      next.anisotropy = 8;
-      next.needsUpdate = true;
-      look.weaveTile.value = next;
-      old.dispose();
-    },
+    setWeaveTile: (tile) => fabric.setWeave(tile),
 
-    // The fabric decal belongs to part F2, which can use createDecal() as it is.
     setAsset(slot, image) {
       if (slot === 'backgroundImage') backdrop.setImage(image);
       if (slot === 'objectDecal') objectDecal.setImage(image);
+      if (slot === 'fabricDecal') fabric.setDecalImage(image);
     },
 
     // The cursor ring and autofocus belong to part F4.
@@ -163,10 +147,7 @@ export function createStage(context: GpuContext): Stage {
       if (changed.has('light.environment')) environment.show(settings['light.environment']);
       applyScene();
 
-      look.fabricColor.value.set(settings['fabric.color']);
-      look.threadThickness.value = settings['fabric.threadThickness'];
       FLUID_IDS.forEach((id, i) => (look.fluidColors.array![i] as Color).set(settings[`fluid.${id}.color`]));
-      look.weaveCells.value.set(...weaveCells(uvWorldSize, settings['fabric.netSize']));
 
       // Part F4 moves these two into its own pipeline.
       renderer.toneMapping = TONE_MAPPING[settings['post.toneMapping']];
@@ -183,6 +164,7 @@ export function createStage(context: GpuContext): Stage {
 
     render() {
       for (const [mesh, { count, drawArgs }] of instanced) if (!drawArgs) mesh.geometry.instanceCount = count;
+      fabric.update();
       timer.begin();
       renderer.render(scene, camera);
       times.push(timer.end().then((result) => result?.delta ?? null));
@@ -204,7 +186,7 @@ export function createStage(context: GpuContext): Stage {
       backdrop.dispose();
       key.light.dispose();
       environment.dispose();
-      look.weaveTile.value.dispose();
+      fabric.dispose();
     },
   };
 }
