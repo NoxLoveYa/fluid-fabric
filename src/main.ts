@@ -1,19 +1,24 @@
 import { Vector3 } from 'three/webgpu';
 import { AppState } from './app/appState';
+import { AssetFiles, readImage, type ImageSlot } from './app/assets';
 import { chooseTier, createSimulation } from './app/createSimulation';
 import { gravityOf, PointerQueue } from './app/frameInput';
 import { createGpuContext, describeAdapter, NoGraphicsError } from './app/gpuContext';
 import { loadObject, loadWeaveTile } from './app/loadObject';
 import { OrbitCamera } from './app/orbitCamera';
+import { FILE_SETTINGS } from './app/persistence';
 import { SceneInput } from './app/sceneInput';
 import { SettingsStore } from './app/settingsStore';
 import { addShortcuts } from './app/shortcuts';
 import { collectErrors, installTestHook, type Shell } from './app/testHook';
+import type { ObjectSource } from './contracts/geometry';
+import type { AssetSlot } from './contracts/persistence';
 import { TIER_SPECS } from './contracts/quality';
 import { FLUID_IDS, SETTINGS_SCHEMA, type SettingKey } from './contracts/settings';
 import type { SimError, Simulation } from './contracts/simulation';
 import { createStage } from './render';
 import { createInterface, TOOLS } from './ui';
+import { createLibrary } from './ui/library';
 import { describeProblem, hideLoading, notify, showNoGraphics, showStopped } from './ui/screens';
 
 const parameters = new URLSearchParams(location.search);
@@ -38,7 +43,13 @@ async function start(): Promise<void> {
   const seed = Number(parameters.get('seed') ?? (isTest ? 1 : Math.floor(Math.random() * 2 ** 31)));
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
-  let object = await loadObject({ kind: 'knot' });
+  const files = new AssetFiles();
+  /** The user's pictures that are in the scene, for when the stage is made again. */
+  const pictures = new Map<ImageSlot, ImageBitmap>();
+
+  /** What `object` was built from. */
+  let shown: ObjectSource = { kind: 'knot' };
+  let object = await loadObject(shown);
   let canvas = document.querySelector('canvas')!;
   let context = await createGpuContext(canvas, parameters.get('backend') === 'webgl2');
   let tier = chooseTier(context, settings['quality.tier'], parameters.get('tier'));
@@ -64,6 +75,7 @@ async function start(): Promise<void> {
     const opened = createStage(context);
     opened.setWeaveTile(await loadWeaveTile(settings['fabric.type']));
     opened.bind(simulation, object);
+    for (const [slot, picture] of pictures) opened.setAsset(slot, picture);
     opened.applySettings(settings, new Set(Object.keys(SETTINGS_SCHEMA) as SettingKey[]));
     return opened;
   }
@@ -87,6 +99,7 @@ async function start(): Promise<void> {
     stopped = true;
     input.cancelAll();
     pointers.take(stage.camera);
+    library.stopRecording();
     showStopped(code, message, restart);
   }
 
@@ -123,23 +136,50 @@ async function start(): Promise<void> {
   // Loading runs one at a time and in order. The frame loop goes on with the old object until the new one is there.
   let loading: Promise<void> = Promise.resolve();
   function load(task: () => Promise<void>): void {
-    const slow = setTimeout(() => notify('Preparing the scene…'), QUIET_LOADING_MS);
-    loading = loading.then(task)
-      .catch((error: unknown) => notify(messageOf(error)))
-      .finally(() => clearTimeout(slow));
+    enqueue(task).catch((error: unknown) => notify(messageOf(error)));
   }
+  function enqueue(task: () => Promise<void>): Promise<void> {
+    const slow = setTimeout(() => notify('Preparing the scene…'), QUIET_LOADING_MS);
+    const done = loading.then(task).finally(() => clearTimeout(slow));
+    loading = done.catch(() => {});
+    return done;
+  }
+
+  async function showObject(source: ObjectSource): Promise<void> {
+    object = await loadObject(source);
+    shown = source;
+    await simulation.loadObject(object);
+  }
+  async function showPicture(slot: ImageSlot, file: File): Promise<void> {
+    const picture = await readImage(file);
+    stage.setAsset(slot, picture);
+    pictures.get(slot)?.close();
+    pictures.set(slot, picture);
+  }
+  const showFile = (slot: AssetSlot, file: File) =>
+    enqueue(() => (slot === 'objectModel' ? showObject({ kind: 'upload', file }) : showPicture(slot, file)));
 
   store.subscribe((changed) => {
     if (changed.has('fabric.type')) {
       const type = settings['fabric.type'];
       load(async () => stage.setWeaveTile(await loadWeaveTile(type)));
     }
-    const kind = settings['object.kind'];
-    // An upload brings its own file, which part F6 passes on.
-    if (changed.has('object.kind') && kind !== 'upload') {
+    if (changed.has('object.kind')) {
       load(async () => {
-        object = await loadObject({ kind });
-        await simulation.loadObject(object);
+        // Read here and not above, so that of several quick changes only the last one is built.
+        const kind = settings['object.kind'];
+        const file = files.get('objectModel');
+        if (kind !== 'upload') {
+          if (kind !== shown.kind) await showObject({ kind });
+        } else if (file && !(shown.kind === 'upload' && shown.file === file)) await showObject({ kind, file });
+      });
+    }
+    // A picture from the last visit is opened when it is first needed.
+    for (const { key, needs, slot } of FILE_SETTINGS) {
+      if (slot === 'objectModel' || !changed.has(key)) continue;
+      load(async () => {
+        const file = files.get(slot);
+        if (settings[key] === needs && file && !pictures.has(slot)) await showPicture(slot, file);
       });
     }
     if (changed.has('quality.tier') && !stopped) {
@@ -165,7 +205,17 @@ async function start(): Promise<void> {
     adapter: () => ({ ...describeAdapter(context), backend: context.backend }),
     onCovered: (covered) => camera.uncover(covered),
   });
+  const library = createLibrary({
+    slot: ui.library, store, files, showFile, seed,
+    canvas: () => canvas,
+    draw() {
+      stage.setPointerHit(null, 0);
+      stage.render();
+    },
+    onCovered: (covered) => camera.uncover(covered),
+  });
   addShortcuts({
+    ...library.shortcuts,
     ...Object.fromEntries(TOOLS.map(({ id }, i) => [`${i + 1}`, () => state.update({ tool: id })])),
     ...Object.fromEntries(FLUID_IDS.map((fluid, i) => ['qwer'[i]!, () => store.patch({ 'pour.fluid': fluid })])),
     '[': () => ui.resizeTool(-1),
@@ -209,6 +259,10 @@ async function start(): Promise<void> {
     if (!stopped) stage.render();
   }
 
+  await files.restore();
+  library.showFiles();
+  await library.openLink();
+  await loading;
   hideLoading();
   if (isTest) {
     const shell: Shell = {

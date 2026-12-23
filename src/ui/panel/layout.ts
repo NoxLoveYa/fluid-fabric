@@ -119,7 +119,8 @@ const OPTION_LABELS: Readonly<Record<string, string>> = {
 export const optionLabel = (option: string) => OPTION_LABELS[option] ?? option[0]!.toUpperCase() + option.slice(1);
 
 /** Under a picture there is less room. */
-export const tileLabel = (option: string) => (option === 'balloonDog' ? 'Balloon' : optionLabel(option));
+const TILE_LABELS: Readonly<Record<string, string>> = { balloonDog: 'Balloon', upload: 'Yours' };
+export const tileLabel = (option: string) => TILE_LABELS[option] ?? optionLabel(option);
 
-/** These options need a file from the user. Part F6 brings the files, and until then the options are left out. */
-export const NEEDS_FILE: ReadonlySet<string> = new Set(['upload', 'image']);
+/** Options that are left out. Empty since the library asks for the file that an option needs. */
+export const NEEDS_FILE: ReadonlySet<string> = new Set();

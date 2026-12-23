@@ -70,9 +70,10 @@ interface Tone {
   readonly chroma: Range;
 }
 interface Idea {
-  /** The hue of the object and of the fluids, counted from the hue of the background. */
+  /** Hues that make a good wall in this light. Olive and mud are left out. */
+  readonly walls: readonly number[];
+  /** The hue of the object, counted from the hue of the wall. */
   readonly object: readonly number[];
-  readonly fluid: readonly number[];
   readonly back: Tone;
   /** How much darker the second background colour is, and how far its hue moves. */
   readonly fall: Range;
@@ -82,36 +83,40 @@ interface Idea {
   readonly key: Range;
 }
 
-const INK: Tone = { light: [0.13, 0.2], chroma: [0.01, 0.04] };
+/** Coral, apricot, butter, mint, aqua, sky, lilac, rose. */
+const BRIGHT_WALLS = [28, 58, 88, 165, 205, 245, 300, 355] as const;
+/** Oxblood, bottle green, petrol, navy, aubergine, wine. */
+const DARK_WALLS = [25, 165, 215, 260, 300, 345] as const;
+const THREAD: Tone = { light: [0.13, 0.2], chroma: [0.01, 0.04] };
 const IDEAS: readonly Idea[] = [
   // Pale paper, a pale object, dark threads, and one strong colour that is poured.
   {
-    object: [0, 40, -40], fluid: [180, 150, 210], fall: [0.1, 0.2],
-    back: { light: [0.86, 0.92], chroma: [0.03, 0.06] }, body: { light: [0.88, 0.95], chroma: [0.01, 0.04] }, fabric: INK,
+    walls: BRIGHT_WALLS, object: [0, 40, -40], fall: [0.1, 0.2],
+    back: { light: [0.86, 0.92], chroma: [0.03, 0.06] }, body: { light: [0.88, 0.95], chroma: [0.01, 0.04] }, fabric: THREAD,
     environments: ['studio', 'softbox', 'gallery'], key: [1.8, 2.8],
   },
   // A wall in full colour behind an off-white object.
   {
-    object: [60, 180], fluid: [180, 140, -120], fall: [0.1, 0.18],
-    back: { light: [0.68, 0.78], chroma: [0.12, 0.17] }, body: { light: [0.88, 0.94], chroma: [0.02, 0.05] }, fabric: INK,
+    walls: BRIGHT_WALLS, object: [60, 180], fall: [0.1, 0.18],
+    back: { light: [0.68, 0.78], chroma: [0.09, 0.13] }, body: { light: [0.88, 0.94], chroma: [0.02, 0.05] }, fabric: THREAD,
     environments: ['studio', 'softbox', 'sunset'], key: [1.8, 2.6],
   },
   // Tone on tone: wall and object share a hue, and the fluid breaks it.
   {
-    object: [0, 12, -12], fluid: [170, 120, -120], fall: [0.08, 0.14],
-    back: { light: [0.66, 0.74], chroma: [0.1, 0.16] }, body: { light: [0.7, 0.8], chroma: [0.12, 0.18] }, fabric: INK,
+    walls: BRIGHT_WALLS, object: [0, 12, -12], fall: [0.08, 0.14],
+    back: { light: [0.66, 0.74], chroma: [0.08, 0.12] }, body: { light: [0.72, 0.82], chroma: [0.1, 0.15] }, fabric: THREAD,
     environments: ['softbox', 'studio', 'gallery'], key: [1.6, 2.6],
   },
   // A dark room with light threads over a deep colour.
   {
-    object: [0, 150, -50], fluid: [180, 60, -90], fall: [0.05, 0.1],
+    walls: DARK_WALLS, object: [0, 0, -50], fall: [0.05, 0.1],
     back: { light: [0.24, 0.32], chroma: [0.03, 0.07] }, body: { light: [0.38, 0.5], chroma: [0.08, 0.15] },
     fabric: { light: [0.88, 0.95], chroma: [0.02, 0.06] },
     environments: ['studio', 'night', 'neon'], key: [2.2, 3.4],
   },
   // A dark room and threads in a bright colour over a nearly black object.
   {
-    object: [0, 30], fluid: [40, 150, 200], fall: [0.04, 0.08],
+    walls: DARK_WALLS, object: [0, 30], fall: [0.04, 0.08],
     back: { light: [0.2, 0.28], chroma: [0.02, 0.05] }, body: { light: [0.24, 0.34], chroma: [0.01, 0.05] },
     fabric: { light: [0.74, 0.84], chroma: [0.15, 0.21] },
     environments: ['night', 'studio', 'softbox'], key: [2.4, 3.6],
@@ -124,15 +129,27 @@ const FINISHES: readonly (readonly [Range, number, Range])[] = [
 ];
 const KINDS = ['knot', 'sphere', 'vase', 'balloonDog', 'statue'] as const satisfies readonly Settings['object.kind'][];
 const PATTERNS = ['stripes', 'dots', 'stars', 'swirl'] as const;
+interface Pigment {
+  readonly hue: number;
+  readonly light: number;
+  readonly chroma: number;
+}
+/** Red, orange, amber, teal, ultramarine, violet, magenta: each at the lightness where it is strongest. */
+const PIGMENTS: readonly Pigment[] = [
+  { hue: 27, light: 0.56, chroma: 0.22 }, { hue: 47, light: 0.68, chroma: 0.19 }, { hue: 76, light: 0.79, chroma: 0.17 },
+  { hue: 185, light: 0.6, chroma: 0.12 }, { hue: 264, light: 0.44, chroma: 0.27 }, { hue: 296, light: 0.44, chroma: 0.24 },
+  { hue: 357, light: 0.58, chroma: 0.23 },
+];
+/** The poured colour is the accent, so it keeps this distance from the wall, in degrees of hue. */
+const ACCENT_DISTANCE = 80;
+const distance = (a: number, b: number) => 180 - Math.abs((Math.abs(a - b) % 360) - 180);
 /** Glue is milky and water nearly clear, whatever their hue is. */
-const FLUID_TONES: Readonly<Record<FluidId, Tone & { readonly turn: number }>> = {
-  ink: { light: [0.38, 0.52], chroma: [0.18, 0.26], turn: 0 },
-  water: { light: [0.88, 0.94], chroma: [0.03, 0.06], turn: 20 },
-  glue: { light: [0.86, 0.94], chroma: [0.04, 0.12], turn: 60 },
-  jelly: { light: [0.62, 0.74], chroma: [0.17, 0.24], turn: -40 },
+const FLUID_COLOURS: Readonly<Record<FluidId, (pigment: Pigment) => HexColor>> = {
+  ink: ({ hue, light, chroma }) => oklch(light, chroma, hue),
+  water: ({ hue }) => oklch(0.92, 0.045, hue),
+  glue: ({ hue, chroma }) => oklch(0.88, chroma * 0.45, hue),
+  jelly: ({ hue, light, chroma }) => oklch(light + 0.08, chroma, hue),
 };
-/** A golden turn from one look to the next, so that no two in a row share their colours. */
-const NEXT_HUE = 137.5;
 
 /** Every call gives a new look for the groups that randomise may touch. Two in a row never share idea, object or fabric. */
 export function createRandomiser(random: Random): () => SettingsPatch {
@@ -141,24 +158,28 @@ export function createRandomiser(random: Random): () => SettingsPatch {
   const other = <T>(list: readonly T[], last: T | undefined) => pick(list.filter((item) => item !== last));
   const tone = ({ light, chroma }: Tone, hue: number) => oklch(between(light), between(chroma), hue);
   const near = (value: number, spread: number, low = 0, high = 1) => round(Math.min(high, Math.max(low, value + (random() * 2 - 1) * spread)));
-  let hue = random() * 360;
+  let hue: number | undefined;
   let idea: Idea | undefined;
   let kind: (typeof KINDS)[number] | undefined;
   let type: FabricType | undefined;
 
   return () => {
-    hue = (hue + NEXT_HUE + between([-20, 20])) % 360;
     idea = other(IDEAS, idea);
+    const last = hue;
+    hue = pick(idea.walls.filter((wall) => last === undefined || distance(wall, last) > 45));
     kind = other(KINDS, kind);
     type = other(FABRIC_TYPES, type);
 
-    const backLight = between(idea.back.light);
+    // Yellow is light by nature, and turns brown when it is not.
+    const backLight = between(idea.back.light) + (hue > 75 && hue < 110 ? 0.07 : 0);
     const backChroma = between(idea.back.chroma);
     const colorA = oklch(backLight, backChroma, hue);
     const colorB = oklch(backLight - between(idea.fall), backChroma * 1.15, hue + between([-18, 18]));
     const body = tone(idea.body, hue + pick(idea.object));
     const fabric = apart(idea.fabric, hue + pick([0, 0, 30]), [colorA, colorB, body]);
-    const fluidHue = hue + pick(idea.fluid);
+    const wall = hue;
+    const pigment = pick(PIGMENTS.filter((one) => distance(one.hue, wall) >= ACCENT_DISTANCE));
+    const fluidHue = pigment.hue;
     const [roughness, metalness, clearcoat] = pick(FINISHES);
     // At most one decal. Two patterns and a weave are too many.
     const decal = random() < 0.3 ? pick(['object', 'object', 'fabric'] as const) : null;
@@ -166,12 +187,11 @@ export function createRandomiser(random: Random): () => SettingsPatch {
 
     return {
       ...Object.fromEntries(FLUID_IDS.flatMap((id) => {
-        const { turn, ...own } = FLUID_TONES[id];
         const of = FLUID_DEFAULTS[id];
         return Object.entries({
           viscosity: near(of.viscosity, 0.08), stickiness: near(of.stickiness, 0.12), stringiness: near(of.stringiness, 0.08),
           elasticity: near(of.elasticity, 0.05), surfaceTension: near(of.surfaceTension, 0.08), density: near(of.density, 0.05, 0.5, 2),
-          color: tone(own, fluidHue + turn), gloss: near(of.gloss, 0.05), transparency: near(of.transparency, 0.1),
+          color: FLUID_COLOURS[id](pigment), gloss: near(of.gloss, 0.05), transparency: near(of.transparency, 0.1),
           stainStrength: near(of.stainStrength, 0.05), dryingSpeed: near(of.dryingSpeed, 0.05),
         }).map(([key, value]) => [`fluid.${id}.${key}`, value]);
       })),
@@ -189,7 +209,7 @@ export function createRandomiser(random: Random): () => SettingsPatch {
       'light.environment': pick(idea.environments),
       'light.intensity': step(between([0.85, 1.3]), 0.05), 'light.rotation': Math.round(random() * 360), 'light.key': round(between(idea.key), 1),
       'background.mode': pick(['gradient', 'gradient', 'gradient', 'solid', 'grid'] as const), 'background.colorA': colorA, 'background.colorB': colorB,
-      'post.exposure': step(between([-0.1, 0.2]), 0.05), 'post.toneMapping': pick(['agx', 'agx', 'neutral'] as const),
+      'post.exposure': step(between([-0.1, 0.2]), 0.05), 'post.toneMapping': 'neutral',
       'post.bloom': round(between([0.05, 0.35])), 'post.depthOfField': random() < 0.2 ? round(between([0.15, 0.35])) : 0,
       'post.grain': round(between([0, 0.1])), 'post.vignette': round(between([0.05, 0.35])),
     };

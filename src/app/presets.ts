@@ -25,7 +25,7 @@ export const PRESETS: readonly Preset[] = [
       'object.kind': 'knot', 'object.color': '#f4eee4', 'object.roughness': 0.24, 'object.metalness': 0, 'object.clearcoat': 0.8,
       ...background('gradient', '#f3a56b', '#dc6f34'),
       'light.environment': 'studio', 'light.intensity': 1.05, 'light.rotation': 0, 'light.key': 2.3,
-      'post.exposure': 0, 'post.toneMapping': 'agx', 'post.bloom': 0.12, 'post.grain': 0.05, 'post.vignette': 0.15,
+      'post.exposure': 0, 'post.toneMapping': 'neutral', 'post.bloom': 0.12, 'post.grain': 0.05, 'post.vignette': 0.15,
     },
   },
   {
@@ -39,7 +39,7 @@ export const PRESETS: readonly Preset[] = [
       'object.kind': 'sphere', 'object.color': '#0f6f68', 'object.roughness': 0.16, 'object.metalness': 0, 'object.clearcoat': 1,
       ...background('gradient', '#12454a', '#06252b'),
       'light.environment': 'softbox', 'light.intensity': 1.1, 'light.rotation': 20, 'light.key': 2.8,
-      'post.exposure': 0.1, 'post.toneMapping': 'agx', 'post.bloom': 0.3, 'post.grain': 0.04, 'post.vignette': 0.3,
+      'post.exposure': 0.1, 'post.toneMapping': 'neutral', 'post.bloom': 0.3, 'post.grain': 0.04, 'post.vignette': 0.3,
     },
   },
   {
@@ -62,7 +62,7 @@ export const PRESETS: readonly Preset[] = [
     patch: {
       ...FABRIC_TYPE_PATCH.latex,
       ...fluids('jelly', { ink: '#0a8f7a', water: '#e4fff4', glue: '#fff6c9', jelly: '#ffd21a' }),
-      'fluid.jelly.elasticity': 0.95, 'fluid.jelly.transparency': 0.5, 'pour.radius': 0.03,
+      'fluid.jelly.elasticity': 0.95, 'fluid.jelly.transparency': 0.22, 'pour.radius': 0.03,
       'fabric.type': 'latex', 'fabric.color': '#f52e83', 'fabric.sheen': 1,
       'object.kind': 'balloonDog', 'object.color': '#ffd0e2', 'object.roughness': 0.3, 'object.metalness': 0, 'object.clearcoat': 0.6,
       ...background('gradient', '#bdeed6', '#7fd3b4'),
@@ -71,18 +71,18 @@ export const PRESETS: readonly Preset[] = [
     },
   },
   {
-    // Bronze behind smoke-thin nylon, in the last sun, with honey that takes its time.
+    // Bronze behind nylon as thin as smoke, in the last sun, with honey that takes its time.
     id: 'slow-honey', name: 'Slow Honey',
     patch: {
       ...FABRIC_TYPE_PATCH.nylon,
       ...fluids('glue', { ink: '#7a2a06', water: '#ffe6bd', glue: '#e8930c', jelly: '#c9540a' }),
       'fluid.glue.viscosity': 0.88, 'fluid.glue.transparency': 0.72, 'fluid.glue.gloss': 1, 'fluid.glue.stringiness': 1,
       'pour.radius': 0.03, 'pour.speed': 0.7,
-      'fabric.type': 'nylon', 'fabric.color': '#f2d9b8', 'fabric.sheerness': 0.7, 'fabric.sheen': 0.7,
-      'object.kind': 'statue', 'object.color': '#8a4b22', 'object.roughness': 0.28, 'object.metalness': 1, 'object.clearcoat': 0.2,
-      ...background('gradient', '#4d2612', '#210e07'),
+      'fabric.type': 'nylon', 'fabric.color': '#26120a', 'fabric.sheerness': 0.72, 'fabric.sheen': 0.7,
+      'object.kind': 'statue', 'object.color': '#d98a45', 'object.roughness': 0.26, 'object.metalness': 1, 'object.clearcoat': 0.2,
+      ...background('gradient', '#6b3416', '#2e130a'),
       'light.environment': 'sunset', 'light.intensity': 1.3, 'light.rotation': 0, 'light.key': 3.2,
-      'post.exposure': 0.2, 'post.toneMapping': 'agx', 'post.bloom': 0.35, 'post.grain': 0.08, 'post.vignette': 0.3,
+      'post.exposure': 0.2, 'post.toneMapping': 'neutral', 'post.bloom': 0.35, 'post.grain': 0.08, 'post.vignette': 0.3,
     },
   },
   {
@@ -96,7 +96,7 @@ export const PRESETS: readonly Preset[] = [
       'object.kind': 'sphere', 'object.color': '#d9d9d6', 'object.roughness': 0.7, 'object.metalness': 0, 'object.clearcoat': 0,
       ...background('solid', '#b9bbbc', '#a2a4a6'),
       'light.environment': 'gallery', 'light.intensity': 1, 'light.rotation': 0, 'light.key': 3,
-      'post.exposure': 0, 'post.toneMapping': 'agx', 'post.bloom': 0.05, 'post.grain': 0.14, 'post.vignette': 0.15,
+      'post.exposure': 0, 'post.toneMapping': 'neutral', 'post.bloom': 0.05, 'post.grain': 0.14, 'post.vignette': 0.15,
     },
   },
   {
@@ -109,8 +109,8 @@ export const PRESETS: readonly Preset[] = [
       'fabric.type': 'fishnet', 'fabric.color': '#ff5a1c', 'fabric.netSize': 0.12, 'fabric.threadThickness': 0.09, 'fabric.sheen': 0.6,
       'object.kind': 'knot', 'object.color': '#aeb9c6', 'object.roughness': 0.09, 'object.metalness': 1, 'object.clearcoat': 0.3,
       ...background('grid', '#141a24', '#33415a'),
-      'light.environment': 'night', 'light.intensity': 1.5, 'light.rotation': 0, 'light.key': 3.2,
-      'post.exposure': 0.2, 'post.toneMapping': 'agx', 'post.bloom': 0.4, 'post.grain': 0.08, 'post.vignette': 0.35,
+      'light.environment': 'night', 'light.intensity': 1.8, 'light.rotation': 0, 'light.key': 3.2,
+      'post.exposure': 0.2, 'post.toneMapping': 'neutral', 'post.bloom': 0.4, 'post.grain': 0.08, 'post.vignette': 0.35,
     },
   },
   {
@@ -124,7 +124,7 @@ export const PRESETS: readonly Preset[] = [
       'object.kind': 'vase', 'object.color': '#ff9f98', 'object.roughness': 0.3, 'object.metalness': 0, 'object.clearcoat': 0.7,
       ...background('gradient', '#d4233a', '#a30f27'),
       'light.environment': 'softbox', 'light.intensity': 1.05, 'light.rotation': 0, 'light.key': 2.2,
-      'post.exposure': 0.05, 'post.toneMapping': 'agx', 'post.bloom': 0.2, 'post.grain': 0.05, 'post.vignette': 0.2,
+      'post.exposure': 0.05, 'post.toneMapping': 'neutral', 'post.bloom': 0.2, 'post.grain': 0.05, 'post.vignette': 0.2,
     },
   },
 ];
