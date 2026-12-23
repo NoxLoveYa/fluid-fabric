@@ -3,7 +3,7 @@
 
 import {
   BufferAttribute, BufferGeometry, Color, DirectionalLight, HemisphereLight, Mesh, MeshStandardNodeMaterial,
-  PerspectiveCamera, Scene, type Data3DTexture,
+  PerspectiveCamera, Raycaster, Scene, Vector3, type Data3DTexture,
 } from 'three/webgpu';
 import { gravityOf } from '../../../src/app/frameInput';
 import { createGpuContext } from '../../../src/app/gpuContext';
@@ -140,8 +140,19 @@ async function view(position: Vec3, target: Vec3): Promise<string> {
   return canvas.toDataURL('image/png');
 }
 
+/** The height of the upper surface of the object under each place (x, z), or null where there is none. */
+function tops(places: readonly (readonly [number, number])[]): ({ y: number; up: number } | null)[] {
+  bind();
+  const caster = new Raycaster();
+  return places.map(([x, z]) => {
+    caster.set(new Vector3(x, 3, z), new Vector3(0, -1, 0));
+    const hit = caster.intersectObject(drawn!.object)[0];
+    return hit ? { y: hit.point.y, up: hit.face!.normal.y } : null;
+  });
+}
+
 const api = {
-  errors, settings, load, set, step, frames, settle, hold, pour, particles, view,
+  errors, settings, load, set, step, frames, settle, hold, pour, particles, view, tops,
   stats: () => sim().stats,
   nozzle: () => sim().nozzle,
   counts: () => {

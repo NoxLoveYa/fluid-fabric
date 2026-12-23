@@ -80,9 +80,9 @@ fn addDelta(i: u32, value: vec3f) {
 @group(0) @binding(20) var<storage, read_write> stringB: array<vec4f>;          // other end, fluid
 @group(0) @binding(21) var<storage, read_write> counts: array<atomic<u32>, 4>;  // bad, live, strings tried, strings
 
-// A spring shows as a string when it is stretched out of the body of the fluid.
-const STRING_LENGTH = 1.3;
-const STRING_NEIGHBOURS = 14u;
+// A spring shows as a string when its ends are apart enough to leave a gap between their drawn particles, in a thin place.
+const STRING_LENGTH = 1.6;
+const STRING_NEIGHBOURS = 10u;
 
 // Once per frame: the stretched springs in thin places, as a compact list of capsules.
 @compute @workgroup_size(64)
@@ -99,7 +99,9 @@ fn findStrings(@builtin(global_invocation_id) id: vec3u) {
     let other = predicted[j];
     let r = distance(p.pos, other.pos);
     let thin = min(own, other.flags >> COUNT_SHIFT);
-    if (r < STRING_LENGTH * spacing || thin > STRING_NEIGHBOURS) { continue; }
+    // A spring that lies flat on a surface is no string.
+    let lying = (p.flags & other.flags & (ON_OBJECT | ON_FABRIC)) != 0u;
+    if (r < STRING_LENGTH * spacing || thin > STRING_NEIGHBOURS || lying) { continue; }
     if (atomicAdd(&counts[2], 1u) >= arrayLength(&stringA)) { return; }
     let at = atomicAdd(&counts[3], 1u);
     // Thinner the longer it is drawn out, and where little fluid is left at its ends.

@@ -11,7 +11,7 @@ const SPRING_FULL = 0.2;
 /** The same for the pull-only share of full stringiness, which holds a thread without making it bounce. */
 const STRING_FULL = 0.06;
 /** Chance that a particle of the thinnest fluid is thrown off as a speck when it hits hard. */
-const SPLASH_FULL = 0.25;
+const SPLASH_FULL = 0.12;
 
 export interface FluidNumbers {
   /** XSPH blend of one substep. */
@@ -43,15 +43,16 @@ export function fluidNumbers(settings: Readonly<Settings>, fluid: FluidId, dt: n
     [of('viscosity'), of('stickiness'), of('stringiness'), of('elasticity')];
   const flowTime = 0.03 * (60 / 0.03) ** elasticity;
   return {
-    xsph: 1 - Math.exp(-(0.5 + 600 * viscosity ** 3) * dt),
+    xsph: 1 - Math.exp(-(4 + 600 * viscosity ** 3) * dt),
     cohesion: 3.6 * of('surfaceTension'),
     adhesion: 60 * stickiness,
-    friction: 1 - (1 - 0.95 * stickiness) ** (dt * 30),
+    // An elastic lump has to hold on where it lands: its springs carry all of it, the surface drags only its underside.
+    friction: 1 - (1 - 0.95 * stickiness) ** (dt * 30) * (1 - elasticity ** 2),
     springs: stringiness >= 0.05 || elasticity >= 0.05,
     springStiffness: SPRING_FULL * Math.sqrt(elasticity),
     stringStiffness: STRING_FULL * stringiness ** 2,
     springFlow: 1 - Math.exp(-dt / flowTime),
-    springBreak: 1.1 + 2.9 * stringiness,
+    springBreak: 1.1 + 2.9 * stringiness + elasticity,
     density: of('density'),
     splash: SPLASH_FULL * Math.max(0, 1 - 5 * viscosity) * (1 - stringiness),
   };
