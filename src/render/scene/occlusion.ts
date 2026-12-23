@@ -6,72 +6,111 @@ import type { ObjectMeshData } from '../../contracts/geometry';
 
 /** The volume covers the cube from -VOLUME_EXTENT to +VOLUME_EXTENT, the floor map the square of FLOOR_EXTENT. */
 export const VOLUME_EXTENT = 1.15;
-export const FLOOR_EXTENT = 2.4;
-const VOLUME_SIZE = 26;
-const FLOOR_SIZE = 96;
-/** Triangles are merged into patches of about this size. The baking time grows with the number of patches. */
-const PATCH_SIZE = 0.12;
+export const FLOOR_EXTENT = 1.9;
+const VOLUME_SIZE = 24;
+const FLOOR_SIZE = 76;
+/** Triangles are merged into patches of about this size, and those into clusters that stand in for them from afar. */
+const PATCH_SIZE = 0.05;
+const CLUSTER_SIZE = 0.3;
+/** A point closer than this to the middle of a cluster looks at its patches. */
+const NEAR = 0.35;
 
-/** Seven numbers per patch: centre, unit normal, area. */
-export type Patches = Float32Array;
+/** Seven numbers per patch or cluster: centre, unit normal, area. */
 const STRIDE = 7;
 
-/** Merges triangles that lie in the same cell and face the same way, so that thin walls keep both of their sides. */
-export function mergeTriangles({ positions, indices }: ObjectMeshData, size = PATCH_SIZE): Patches {
-  const cells = new Map<number, number[]>();
+export interface Patches {
+  readonly clusters: Float32Array;
+  /** The patches of cluster i are those from starts[i] up to starts[i + 1]. */
+  readonly starts: Uint32Array;
+  readonly patches: Float32Array;
+}
+
+/** Things in the same cell that face the same way belong together, so that thin walls keep both of their sides. */
+function cellOf(size: number, x: number, y: number, z: number, nx: number, ny: number, nz: number): number {
+  const [sx, sy, sz] = [Math.abs(nx), Math.abs(ny), Math.abs(nz)];
+  const side = sx >= sy && sx >= sz ? (nx > 0 ? 0 : 1) : sy >= sz ? (ny > 0 ? 2 : 3) : nz > 0 ? 4 : 5;
+  const cell = (value: number) => Math.floor(value / size) + 512;
+  return ((cell(x) * 1024 + cell(y)) * 1024 + cell(z)) * 6 + side;
+}
+
+/** Sums of centre times area, of normal times area, and of area. */
+type Sum = [number, number, number, number, number, number, number];
+
+function add(sums: Map<number, Sum>, key: number, x: number, y: number, z: number, nx: number, ny: number, nz: number, area: number): void {
+  let sum = sums.get(key);
+  if (!sum) sums.set(key, (sum = [0, 0, 0, 0, 0, 0, 0]));
+  sum[0] += x * area;
+  sum[1] += y * area;
+  sum[2] += z * area;
+  sum[3] += nx * area;
+  sum[4] += ny * area;
+  sum[5] += nz * area;
+  sum[6] += area;
+}
+
+/** The area is the one that the patch shows from the front, which is smaller than the sum when it is bent. */
+function finish([x, y, z, nx, ny, nz, area]: Sum): Sum {
+  const shown = Math.hypot(nx, ny, nz) || 1e-9;
+  return [x / area, y / area, z / area, nx / shown, ny / shown, nz / shown, shown];
+}
+
+export function mergeTriangles({ positions, indices }: ObjectMeshData): Patches {
+  const cells = new Map<number, Sum>();
   const corner = (index: number, k: number) => positions[indices[index]! * 3 + k]!;
   for (let i = 0; i < indices.length; i += 3) {
     const [ax, ay, az] = [corner(i, 0), corner(i, 1), corner(i, 2)];
     const [ux, uy, uz] = [corner(i + 1, 0) - ax, corner(i + 1, 1) - ay, corner(i + 1, 2) - az];
     const [vx, vy, vz] = [corner(i + 2, 0) - ax, corner(i + 2, 1) - ay, corner(i + 2, 2) - az];
-    const [nx, ny, nz] = [(uy * vz - uz * vy) / 2, (uz * vx - ux * vz) / 2, (ux * vy - uy * vx) / 2];
-    const area = Math.hypot(nx, ny, nz);
-    if (area === 0) continue;
-    const [cx, cy, cz] = [ax + (ux + vx) / 3, ay + (uy + vy) / 3, az + (uz + vz) / 3];
-    const [sx, sy, sz] = [Math.abs(nx), Math.abs(ny), Math.abs(nz)];
-    const side = sx >= sy && sx >= sz ? (nx > 0 ? 0 : 1) : sy >= sz ? (ny > 0 ? 2 : 3) : nz > 0 ? 4 : 5;
-    const cell = (value: number) => Math.floor(value / size) + 512;
-    const key = ((cell(cx) * 1024 + cell(cy)) * 1024 + cell(cz)) * 6 + side;
-    let sum = cells.get(key);
-    if (!sum) cells.set(key, (sum = [0, 0, 0, 0, 0, 0, 0]));
-    sum[0]! += cx * area;
-    sum[1]! += cy * area;
-    sum[2]! += cz * area;
-    sum[3]! += nx;
-    sum[4]! += ny;
-    sum[5]! += nz;
-    sum[6]! += area;
+    const [nx, ny, nz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    const twice = Math.hypot(nx, ny, nz);
+    if (twice === 0) continue;
+    const [x, y, z] = [ax + (ux + vx) / 3, ay + (uy + vy) / 3, az + (uz + vz) / 3];
+    add(cells, cellOf(PATCH_SIZE, x, y, z, nx, ny, nz), x, y, z, nx / twice, ny / twice, nz / twice, twice / 2);
   }
-  const patches = new Float32Array(cells.size * STRIDE);
-  let at = 0;
-  for (const [x, y, z, nx, ny, nz, area] of cells.values() as Iterable<number[]> as Iterable<[number, number, number, number, number, number, number]>) {
-    const length = Math.hypot(nx, ny, nz) || 1;
-    patches.set([x / area, y / area, z / area, nx / length, ny / length, nz / length, length], at);
-    at += STRIDE;
+
+  const sums = new Map<number, Sum>();
+  const members = new Map<number, Sum[]>();
+  for (const sum of cells.values()) {
+    const patch = finish(sum);
+    const [x, y, z, nx, ny, nz] = patch;
+    const key = cellOf(CLUSTER_SIZE, x, y, z, nx, ny, nz);
+    add(sums, key, ...patch);
+    if (!members.get(key)?.push(patch)) members.set(key, [patch]);
   }
-  return patches;
+  const starts = [0];
+  for (const { length } of members.values()) starts.push(starts.at(-1)! + length);
+  return {
+    clusters: new Float32Array([...sums.values()].flatMap(finish)), starts: new Uint32Array(starts),
+    patches: new Float32Array([...members.values()].flat(2)),
+  };
 }
 
 /**
  * Hidden light at one point, as the first two bands of spherical harmonics: the hidden share of the whole sphere, and
  * the mean direction of what hides it. Only patches that face the point count, so a point inside the object sees none.
  */
-export function hiddenAt(patches: Patches, x: number, y: number, z: number, out: Float32Array): void {
+export function hiddenAt({ clusters, starts, patches }: Patches, x: number, y: number, z: number, out: Float32Array): void {
   let [share, sx, sy, sz] = [0, 0, 0, 0];
-  for (let i = 0; i < patches.length; i += STRIDE) {
-    const dx = patches[i]! - x;
-    const dy = patches[i + 1]! - y;
-    const dz = patches[i + 2]! - z;
-    const facing = -(dx * patches[i + 3]! + dy * patches[i + 4]! + dz * patches[i + 5]!);
-    if (facing <= 0) continue;
+  const look = (from: Float32Array, i: number) => {
+    const dx = from[i]! - x;
+    const dy = from[i + 1]! - y;
+    const dz = from[i + 2]! - z;
+    const facing = -(dx * from[i + 3]! + dy * from[i + 4]! + dz * from[i + 5]!);
+    if (facing <= 0) return;
     const square = dx * dx + dy * dy + dz * dz;
     const distance = Math.sqrt(square);
     // The solid angle of a disc, which stays finite for a point that touches the patch.
-    const solid = (1 - 1 / Math.sqrt(1 + patches[i + 6]! / (Math.PI * square))) * (facing / distance) * 0.5;
+    const solid = (1 - 1 / Math.sqrt(1 + from[i + 6]! / (Math.PI * square))) * (facing / distance) * 0.5;
     share += solid;
     sx += (solid * dx) / distance;
     sy += (solid * dy) / distance;
     sz += (solid * dz) / distance;
+  };
+  for (let c = 0; c < starts.length - 1; c++) {
+    const i = c * STRIDE;
+    const square = (clusters[i]! - x) ** 2 + (clusters[i + 1]! - y) ** 2 + (clusters[i + 2]! - z) ** 2;
+    if (square > NEAR ** 2) look(clusters, i);
+    else for (let p = starts[c]!; p < starts[c + 1]!; p++) look(patches, p * STRIDE);
   }
   // Patches behind each other are counted twice, so large sums bend toward 1.
   const bend = 1 / Math.cbrt(1 + share ** 3);
@@ -80,7 +119,6 @@ export function hiddenAt(patches: Patches, x: number, y: number, z: number, out:
   out[2] = sy * bend;
   out[3] = sz * bend;
 }
-
 /** Share of the light that a surface with this normal loses. `hidden` comes from `hiddenAt`. */
 export function lossFor(hidden: Float32Array, nx: number, ny: number, nz: number): number {
   return Math.min(1, Math.max(0, hidden[0]! + 2 * (hidden[1]! * nx + hidden[2]! * ny + hidden[3]! * nz)));
@@ -92,13 +130,15 @@ export interface Occlusion {
   /** R16F, x to the right and z down. The loss of an upward surface on the floor. */
   readonly floor: DataTexture;
   readonly floorY: number;
-  /** Lowest and highest point, and the largest distance from the vertical axis. */
+  /** Lowest and highest point of the object. */
   readonly bounds: { readonly bottom: number; readonly top: number };
   dispose(): void;
 }
 
 /** The floor lies this far below the object, which leaves room for the fabric. */
 const FLOOR_GAP = 0.012;
+/** Closer to a patch than about half its size, it no longer acts like a disc. The floor is measured this far down. */
+const FLOOR_DROP = PATCH_SIZE / 2;
 
 export function bakeOcclusion(object: ObjectMeshData): Occlusion {
   const { positions } = object;
@@ -132,7 +172,7 @@ export function bakeOcclusion(object: ObjectMeshData): Occlusion {
   const texels = new Uint16Array(FLOOR_SIZE ** 2);
   for (let j = 0, at = 0; j < FLOOR_SIZE; j++) {
     for (let i = 0; i < FLOOR_SIZE; i++) {
-      hiddenAt(patches, centre(i, FLOOR_SIZE, FLOOR_EXTENT), floorY, centre(j, FLOOR_SIZE, FLOOR_EXTENT), hidden);
+      hiddenAt(patches, centre(i, FLOOR_SIZE, FLOOR_EXTENT), floorY - FLOOR_DROP, centre(j, FLOOR_SIZE, FLOOR_EXTENT), hidden);
       texels[at++] = DataUtils.toHalfFloat(lossFor(hidden, 0, 1, 0));
     }
   }
