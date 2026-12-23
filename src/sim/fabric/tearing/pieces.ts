@@ -1,7 +1,7 @@
 // Which pieces of torn fabric nothing holds any more.
 
 /** Bits of the word of fabricState per vertex, as in shaders/params.wgsl. */
-export const STATE_BITS = { alongU: 1, alongV: 2, dead: 64, open: 128, free: 0x1000000 } as const;
+export const STATE_BITS = { alongU: 1, alongV: 2, dead: 64, open: 128, run: 0x800000, free: 0x1000000 } as const;
 
 /** A piece of a closed tube with fewer of the vertices than this is not held by its anchors. */
 const SMALL = 0.25;
@@ -46,6 +46,10 @@ export function freePieces(state: Uint32Array, { cells: [around], rows, closedV 
   for (let v = 0; v < count; v++) {
     const root = find(v);
     if (closedV ? size[root]! >= SMALL * count : hemmed[root]) continue;
+    // Between two dropped rows of a ladder a vertex has no thread of its own and nothing hangs on it. It is not drawn,
+    // and it stays: falling, it would stretch the gone cells beside the rungs, and the outputs would hide the rungs.
+    const bare = STATE_BITS.run | STATE_BITS.alongU | STATE_BITS.alongV;
+    if (size[root] === 1 && (state[v]! & bare) === bare) continue;
     free[v] = 1;
     news ||= !(state[v]! & STATE_BITS.free);
   }

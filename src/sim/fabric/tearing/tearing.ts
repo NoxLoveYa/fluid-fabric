@@ -1,9 +1,11 @@
-// Tearing and cutting of one fabric: the kernels that change fabricState, the undo snapshots, and what the CPU learns
-// of the damage. The solver and the outputs only read fabricState.
+// Tearing and cutting of one fabric: the kernels that change fabricState, the loose threads of its torn rims, the undo
+// snapshots, and what the CPU learns of the damage. The solver and the outputs only read fabricState.
 
-import { TICK_RATE } from '../../../contracts/quality';
+import type { WebGPURenderer } from 'three/webgpu';
+import { TICK_RATE, type TierSpec } from '../../../contracts/quality';
 import type { FabricType } from '../../../contracts/settings';
-import type { Vec3 } from '../../../contracts/simulation';
+import type { SegmentOutputs, Vec3 } from '../../../contracts/simulation';
+import { weaveCells } from '../../../contracts/weave';
 import type { FabricGrid } from '../../../geometry/fabricGrid';
 import { PRETENSION } from '../../../geometry/fabricGrid';
 import { compileModule, dispatch, type GpuPool, type Kernel, type KernelFactory } from '../../../gpu/kernel';
@@ -13,37 +15,48 @@ import paramsCode from '../shaders/params.wgsl?raw';
 import { TEAR_CHARACTERS, tearLimits, type TearCharacter } from './character';
 import { cutCells, type CutGrid, type CutPoint } from './cutPath';
 import { SNAPSHOT_SLOTS, TearHistory } from './history';
+import { createLooseThreads } from './looseThreads';
 import { freePieces } from './pieces';
 import editCode from './shaders/edit.wgsl?raw';
 import gridCode from './shaders/grid.wgsl?raw';
 import tearCode from './shaders/tear.wgsl?raw';
+import threadsCode from './shaders/threads.wgsl?raw';
+import threadSpawnCode from './shaders/threadSpawn.wgsl?raw';
 
 /** Cells that one frame can cut. */
 const CUT_CAPACITY = 1023;
 /** Reads of the counters under way. A frame that finds none free skips its read; the next one sees the same totals. */
 const IN_FLIGHT = 3;
-const COUNT_BYTES = 9 * 4;
+// The places in `tearCounts`, as in shaders/grid.wgsl.
+export const COUNT_BYTES = 16 * 4;
 const DEAD_NOW = 0;
 const BROKEN = 1;
 const KILLED = 2;
 const SUM = 3;
 const STROKE = 7;
+const STROKE_PLACES = 5;
+const LOSS = 12;
+const MATURED = 13;
+const THREADS = 14;
 const PLACE_SCALE = 256;
-/** Share of the guide of a pull that is left once this many threads of the stroke are broken. */
-const GUIDE_LEFT = 0.3;
-const GUIDE_BROKEN = 8;
+/** Bytes of the `Rule` struct of shaders/grid.wgsl. */
+const RULE_BYTES = 96;
+/** Rows that a ladder runs in a second, each way. */
+const RUN_SPEED = 80;
 
 export interface TearingModules {
   readonly tear: GPUShaderModule;
   readonly edit: GPUShaderModule;
+  readonly threads: GPUShaderModule;
 }
 
 export async function compileTearingModules(device: GPUDevice): Promise<TearingModules> {
-  const [tear, edit] = await Promise.all([
-    compileModule(device, 'fabricTear', paramsCode + gridCode + tearCode),
+  const [tear, edit, threads] = await Promise.all([
+    compileModule(device, 'fabricTear', paramsCode + gridCode + threadSpawnCode + tearCode),
     compileModule(device, 'fabricEdit', paramsCode + gridCode + editCode),
+    compileModule(device, 'fabricThreads', paramsCode + gridCode + threadsCode),
   ]);
-  return { tear, edit };
+  return { tear, edit, threads };
 }
 
 export interface TearListener {
@@ -56,17 +69,23 @@ export interface TornFabric {
   readonly vertices: number;
   readonly state: {
     readonly position: GPUBuffer; readonly previous: GPUBuffer; readonly anchor: GPUBuffer; readonly rest: GPUBuffer;
-    readonly torn: GPUBuffer; readonly params: GPUBuffer;
+    readonly torn: GPUBuffer; readonly params: GPUBuffer; readonly tearCounts: GPUBuffer;
   };
+  /** The distance field of the object. */
+  readonly sdf: { readonly view: GPUTextureView; readonly sampler: GPUSampler };
 }
 
 export interface Tearing {
   /** Dead cells. */
   readonly torn: number;
+  /** The loose threads at torn rims. */
+  readonly threads: SegmentOutputs;
+  /** The buffers behind `threads`, which tests read back. */
+  readonly threadBuffers: { readonly a: GPUBuffer; readonly b: GPUBuffer; readonly drawArgs: GPUBuffer };
   /** The settings of the frame. Before its encoder is submitted. */
-  plan(type: FabricType, tearStrength: number, timeScale: number, seconds: number): void;
+  plan(type: FabricType, tearStrength: number, netSize: number, timeScale: number, gravity: Vec3): void;
   /** What the solver does with torn fabric, for writeStep. */
-  solver(): { guide: number; curl: number; shrink: number };
+  solver(): { curl: number; shrink: number };
   /** A tool went down: what it tears from here on is one undo step. */
   beginStroke(): void;
   /** A place that the cut tool of one stroke has passed. */
@@ -85,9 +104,16 @@ export interface Tearing {
   destroy(): void;
 }
 
+export interface TearingContext {
+  readonly renderer: WebGPURenderer;
+  readonly factory: KernelFactory;
+  readonly pool: GpuPool;
+  readonly modules: TearingModules;
+  readonly tier: TierSpec;
+}
+
 export async function createTearing(
-  context: { readonly factory: KernelFactory; readonly pool: GpuPool; readonly modules: TearingModules },
-  fabric: TornFabric, seed: number, listener: TearListener,
+  context: TearingContext, fabric: TornFabric, seed: number, listener: TearListener,
 ): Promise<Tearing> {
   const { factory, modules } = context;
   const pool = context.pool.scope();
@@ -95,8 +121,9 @@ export async function createTearing(
   const { grid, vertices, state } = fabric;
   const size = vertices * 4;
 
-  const counts = pool.buffer('tearCounts', COUNT_BYTES);
-  const rule = pool.buffer('tearRule', 32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const counts = state.tearCounts;
+  const rule = pool.buffer('tearRule', RULE_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const maxThreads = context.tier.maxLooseThreads;
   const slots = pool.buffer('tearSnapshot', SNAPSHOT_SLOTS * size);
   const list = pool.buffer('tearCuts', (CUT_CAPACITY + 1) * 4);
   const freeMask = pool.buffer('tearFree', size);
@@ -107,10 +134,22 @@ export async function createTearing(
   const position = { buffer: state.position };
   const tear = (entry: string, bindings: Record<number, GPUBindingResource>) => factory.create(modules.tear, entry, bindings);
   const edit = (entry: string, bindings: Record<number, GPUBindingResource>) => factory.create(modules.edit, entry, bindings);
-  const begin = await tear('begin', { 5: common[5] });
-  const fatigue = await tear('fatigue', { ...common, 1: position, 2: { buffer: state.anchor }, 3: { buffer: state.rest }, 6: { buffer: rule } });
-  const cells = await tear('cells', { ...common, 1: position });
-  const derive = await tear('derive', { ...common, 3: { buffer: state.rest } });
+  const anchor = { buffer: state.anchor };
+  const rest = { buffer: state.rest };
+  const ruled = { buffer: rule };
+  const loose = await createLooseThreads({
+    renderer: context.renderer, factory, pool, module: modules.threads,
+    bindings: { ...common, 1: position, 6: ruled, 10: fabric.sdf.view, 11: fabric.sdf.sampler },
+  }, maxThreads);
+  const begin = await tear('begin', {
+    4: common[4], 5: common[5], 6: ruled, 8: { buffer: loose.drawArgs }, 9: { buffer: loose.workArgs },
+  });
+  const pace = await tear('pace', { 0: common[0], 2: anchor, 5: common[5], 6: ruled });
+  const fatigue = await tear('fatigue', { ...common, 1: position, 2: anchor, 3: rest, 6: ruled });
+  const cells = await tear('cells', { ...common, 1: position, 6: ruled });
+  const derive = await tear('derive', {
+    ...common, 1: position, 2: anchor, 3: rest, 6: ruled, 7: { buffer: loose.buffer },
+  });
   const cutKernel = await edit('cut', { 4: common[4], 5: common[5], 1: position, 7: { buffer: list } });
   const release = await edit('release', { 0: common[0], 4: common[4], 8: { buffer: freeMask } });
   const mend = await edit('mend', {
@@ -129,7 +168,7 @@ export async function createTearing(
   /** Dead cells when the snapshot in each slot was taken. */
   const tornAt = new Array<number>(SNAPSHOT_SLOTS).fill(0);
   const strokes = new Map<number, CutPoint>();
-  const seen = new Uint32Array(9);
+  const seen = new Uint32Array(COUNT_BYTES / 4);
   let character: TearCharacter = TEAR_CHARACTERS.fishnet;
   let torn = 0;
   let slot: number | null = null;
@@ -139,15 +178,16 @@ export async function createTearing(
   let stale = false;
   /** Grows on undo and reset; what was read before them is dropped. */
   let epoch = 0;
-  /** Broken in the stroke under way, and the share of the guide that this leaves. */
-  let broken = 0;
-  let guide = 1;
+  /** The time scale of the last frame that moved. */
+  let speed = 1;
   let disposed = false;
 
   const tickPasses = (pass: GPUComputePassEncoder) => {
+    dispatch(pass, pace, 1);
     over(pass, cells);
     over(pass, derive);
   };
+  const threadCount = { buffer: counts, offset: THREADS * 4 };
 
   // Which pieces are cut free is found on the CPU, a few frames after the tear that freed them.
   async function findPieces(): Promise<void> {
@@ -180,13 +220,13 @@ export async function createTearing(
     const delta = (k: number) => (values[k]! - seen[k]!) | 0;
     const [newBroken, killed] = [delta(BROKEN), delta(KILLED)];
     const place = [0, 1, 2].map((k) => delta(SUM + k) / (PLACE_SCALE * Math.max(1, killed))) as unknown as Vec3;
+    const matured = delta(MATURED);
     seen.set(values);
-    if (newBroken > 0) {
-      broken += newBroken;
-      if (history.commit(serial)) listener.depth(history.depth);
-    }
+    loose.outputs.count = maxThreads && Math.min(values[THREADS]!, maxThreads) * (loose.outputs.maxCount / maxThreads);
+    if (newBroken > 0 && history.commit(serial)) listener.depth(history.depth);
     if (killed > 0) listener.torn({ cells: killed, position: place });
-    if (newBroken > 0 || killed > 0) void findPieces();
+    // A cut separates only when the threads across it have given way.
+    if (newBroken > 0 || killed > 0 || matured > 0) void findPieces();
   }
 
   /** Forgets what is under way, and counts from zero again. */
@@ -198,31 +238,45 @@ export async function createTearing(
     cuts = [];
     releasing = false;
     stale = false;
-    broken = 0;
-    guide = 1;
     strokes.clear();
+    loose.outputs.count = 0;
+    loose.hide(encoder);
   }
 
   return {
     get torn() {
       return torn;
     },
-    plan(type, tearStrength, timeScale, seconds) {
+    get threads() {
+      return loose.outputs;
+    },
+    threadBuffers: loose.drawn,
+    plan(type, tearStrength, netSize, timeScale, gravity) {
       character = TEAR_CHARACTERS[type];
       const limits = tearLimits(tearStrength, character);
-      const data = new ArrayBuffer(32);
-      new Float32Array(data).set([limits.limit, limits.carry, (255 * character.rate * timeScale) / TICK_RATE, character.ragged]);
-      new Uint32Array(data).set([seed >>> 0, character.ladder ? 1 : 0], 4);
-      new Float32Array(data).set([limits.stop, character.reach], 6);
+      const { share, length: [shortest, longest], radius } = character.threads;
+      const data = new ArrayBuffer(RULE_BYTES);
+      const floats = new Float32Array(data);
+      const words = new Uint32Array(data);
+      floats.set([limits.limit, limits.carry, (255 * character.rate * timeScale) / TICK_RATE, character.ragged]);
+      words.set([seed >>> 0, character.ladder ? 1 : 0], 4);
+      floats.set([limits.stop, character.reach, timeScale], 6);
+      words[9] = Math.round((256 * RUN_SPEED * timeScale) / TICK_RATE);
+      floats.set([shortest, longest, share, radius], 10);
+      words[14] = maxThreads;
+      const step = timeScale / TICK_RATE;
+      floats.set([...gravity.map((g) => g * step * step), timeScale > 0 ? timeScale / speed : 1], 16);
+      if (timeScale > 0) speed = timeScale;
+      // The one fabric whose threads are far enough apart to see where each of them ends.
+      if (type === 'fishnet') {
+        const [u, v] = weaveCells(grid.uvWorldSize, netSize);
+        floats.set([u / around, v / along], 20);
+      }
       device.queue.writeBuffer(rule, 0, data);
-      const target = 1 - (1 - GUIDE_LEFT) * Math.min(1, broken / GUIDE_BROKEN);
-      guide += (target - guide) * Math.min(1, seconds * 8);
     },
-    solver: () => ({ guide, curl: character.curl, shrink: character.shrink }),
+    solver: () => ({ curl: character.curl, shrink: character.shrink }),
     beginStroke() {
       slot = history.begin();
-      broken = 0;
-      guide = 1;
     },
     cut(stroke, hit) {
       if (!hit) return;
@@ -233,7 +287,9 @@ export async function createTearing(
     prepare(encoder, pass) {
       if (slot !== null) {
         encoder.copyBufferToBuffer(state.torn, 0, slots, slot * size, size);
-        encoder.clearBuffer(counts, STROKE * 4, 8);
+        loose.keep(encoder, slot, threadCount);
+        encoder.clearBuffer(counts, STROKE * 4, STROKE_PLACES * 4);
+        encoder.clearBuffer(counts, LOSS * 4, 4);
         tornAt[slot] = torn;
         slot = null;
       }
@@ -255,6 +311,7 @@ export async function createTearing(
       dispatch(pass, begin, 1);
       over(pass, fatigue);
       tickPasses(pass);
+      loose.move(pass);
     },
     report(encoder) {
       const target = staging.pop();
@@ -282,6 +339,12 @@ export async function createTearing(
       pass.end();
       encoder.copyBufferToBuffer(slots, from * size, state.torn, 0, size);
       restart(encoder);
+      loose.restore(encoder, from, threadCount);
+      // Counts the threads of that step, and draws them where they belong, also while time stands still.
+      const redraw = encoder.beginComputePass({ label: 'threads' });
+      dispatch(redraw, begin, 1);
+      loose.move(redraw);
+      redraw.end();
       device.queue.submit([encoder.finish()]);
       torn = tornAt[from]!;
       listener.depth(history.depth);

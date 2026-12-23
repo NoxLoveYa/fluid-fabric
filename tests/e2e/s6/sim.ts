@@ -5,6 +5,7 @@ import { gravityOf } from '../../../src/app/frameInput';
 import type { PointerPhase, SimTool, Vec3 } from '../../../src/contracts/simulation';
 import { STATE_BITS } from '../../../src/sim/fabric/tearing/pieces';
 import { readBuffer } from '../../../src/gpu/readback';
+import type { Tearing } from '../../../src/sim/fabric/tearing/tearing';
 
 const base = window.s4!;
 const sim = () => base.simulation();
@@ -154,6 +155,20 @@ function components(dead: readonly number[], around: number, along: number): num
   return sizes.sort((a, b) => b - a);
 }
 
+/** The mean area of the dead cells: how wide the holes gape. */
+async function opening(): Promise<number> {
+  const [at, { dead, around, along }] = [await base.fabricPositions(), await damage()];
+  const rows = sim().outputs.fabric.closedV ? along : along + 1;
+  const point = (i: number, j: number) => 4 * ((j % rows) * (around + 1) + i);
+  const span = (a: number, b: number): Vec3 => [at[b]! - at[a]!, at[b + 1]! - at[a + 1]!, at[b + 2]! - at[a + 2]!];
+  let sum = 0;
+  for (const v of dead) {
+    const [i, j] = [v % around, Math.floor(v / around)];
+    sum += Math.hypot(...cross(span(point(i, j), point(i + 1, j + 1)), span(point(i + 1, j), point(i, j + 1)))) / 2;
+  }
+  return sum / Math.max(1, dead.length);
+}
+
 /** The least share of the normal of a dead cell along a direction: above 0, all of them face that way. */
 async function deadFacing(direction: Vec3): Promise<number> {
   const [normals, { dead, around }] = [await sim().readback('fabric.normal'), await damage()];
@@ -239,11 +254,11 @@ async function aim(distance: number, turn = 0): Promise<[Vec3, Vec3]> {
   const [at, normals, { dead, around }] = [await base.fabricPositions(), await sim().readback('fabric.normal'), await damage()];
   const middle = [0, 0, 0];
   const out = [0, 0, 0];
-  for (const v of dead) {
-    const r = 4 * (Math.floor(v / around) * (around + 1) + (v % around));
-    if (at[r + 1]! < -1.2) continue;
+  // Not what has fallen out of the scene with a free piece.
+  const rows = dead.map((v) => 4 * (Math.floor(v / around) * (around + 1) + (v % around))).filter((r) => at[r + 1]! >= -1.2);
+  for (const r of rows) {
     for (let k = 0; k < 3; k++) {
-      middle[k]! += at[r + k]! / dead.length;
+      middle[k]! += at[r + k]! / rows.length;
       out[k]! += normals[r + k]!;
     }
   }
@@ -252,9 +267,49 @@ async function aim(distance: number, turn = 0): Promise<[Vec3, Vec3]> {
   return [add(add(middle as unknown as Vec3, n, distance), side, distance * turn), middle as unknown as Vec3];
 }
 
+export interface Thread {
+  /** The eight points, from the rim vertex to the free end. */
+  readonly points: readonly Vec3[];
+  readonly radius: number;
+}
+
+/** The loose threads that are drawn now. A thread that hides has its points far below the scene. */
+async function threads(): Promise<Thread[]> {
+  const { threadBuffers } = (base.inner() as unknown as { tearing: Tearing }).tearing;
+  const floats = async (buffer: GPUBuffer) => new Float32Array(await readBuffer(base.device, buffer));
+  const [a, b, args] = [await floats(threadBuffers.a), await floats(threadBuffers.b), await floats(threadBuffers.drawArgs)];
+  const pieces = new Uint32Array(args.buffer)[1]!;
+  const found: Thread[] = [];
+  for (let first = 0; first < pieces; first += 7) {
+    if (a[4 * first + 1]! < -100) continue;
+    const points = Array.from({ length: 8 }, (_, k): Vec3 => {
+      const [from, at] = k < 7 ? [a, 4 * (first + k)] : [b, 4 * (first + 6)];
+      return [from[at]!, from[at + 1]!, from[at + 2]!];
+    });
+    found.push({ points, radius: a[4 * first + 3]! });
+  }
+  return found;
+}
+
+/** A camera position `distance` out from one rung of a ladder, `turn` of that to the side, and the rung. */
+async function aimAtRung(distance: number, turn = 0): Promise<[Vec3, Vec3]> {
+  const [at, normals, state] = [await base.fabricPositions(), await sim().readback('fabric.normal'), await words()];
+  const [around] = sim().outputs.fabric.cells;
+  const rungs: number[] = [];
+  for (let v = 0; v < state.length; v++) {
+    if (state[v]! & STATE_BITS.run && !(state[v]! & STATE_BITS.dead) && state[v - 1]! & STATE_BITS.run) rungs.push(v);
+  }
+  const v = rungs[Math.floor(rungs.length * 0.4)]!;
+  const r = 4 * (Math.floor(v / around) * (around + 1) + (v % around));
+  const point: Vec3 = [at[r]!, at[r + 1]!, at[r + 2]!];
+  const n = unit([normals[r]!, normals[r + 1]!, normals[r + 2]!]);
+  const side = unit(cross(n, [0, 1, 0]));
+  return [add(add(point, n, distance), side, distance * turn), point];
+}
+
 const api = {
   ...base,
-  aim, deadFacing, pourDown, cutDown, rampage, finite,
+  threads, aim, aimAtRung, opening, deadFacing, pourDown, cutDown, rampage, finite,
   load, grab, pullFrames, release, pull, cut, damage, words, outermost, events,
   cellMap: async () => Array.from(await sim().readback('fabric.cellMap')),
   undo: async () => {

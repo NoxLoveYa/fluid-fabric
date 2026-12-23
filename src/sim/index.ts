@@ -1,6 +1,5 @@
-// The WebGPU simulation. The loose threads are still to come: their output is empty.
+// The WebGPU simulation.
 
-import { StorageInstancedBufferAttribute } from 'three/webgpu';
 import type { ObjectMeshData } from '../contracts/geometry';
 import { TIER_SPECS, type TierSpec } from '../contracts/quality';
 import type { SettingKey, Settings, TierId } from '../contracts/settings';
@@ -40,7 +39,7 @@ export const createSimulation: SimulationFactory = async (options) => GpuSimulat
 class GpuSimulation implements Simulation {
   readonly kind = 'gpu';
   readonly capabilities: SimCapabilities = {
-    tools: new Set([...FABRIC_TOOLS, ...FLUID_TOOLS]), tearing: true, undoTear: true, strings: true, looseThreads: false,
+    tools: new Set([...FABRIC_TOOLS, ...FLUID_TOOLS]), tearing: true, undoTear: true, strings: true, looseThreads: true,
   };
   nozzle: Simulation['nozzle'] = null;
   outputs!: SimOutputs;
@@ -69,7 +68,6 @@ class GpuSimulation implements Simulation {
   private readonly pointers = new FluidPointers();
   private readonly aim = new PourAim();
   private readonly timer: PassTimer;
-  private readonly empty: ReturnType<typeof createEmptyOutputs>;
 
   static async create(options: SimulationOptions): Promise<Simulation> {
     const { renderer, device } = options.context;
@@ -112,7 +110,6 @@ class GpuSimulation implements Simulation {
     this.iterations = spec.fabricIterations;
     this.previousInner = innerStep(1, spec.substepsPerTick, spec.fabricIterations);
     this.timer = new PassTimer(device);
-    this.empty = createEmptyOutputs(context.pool);
     void device.lost.then(({ reason, message }) => {
       if (!this.disposed && reason !== 'destroyed') this.emit('error', { code: 'device-lost', message, fatal: true });
     });
@@ -174,7 +171,8 @@ class GpuSimulation implements Simulation {
     const rescale = inner !== this.previousInner;
 
     device.pushErrorScope('validation');
-    tearing.plan(this.settings['fabric.type'], this.settings['fabric.tearStrength'], input.timeScale, input.deltaSeconds);
+    const { 'fabric.type': type, 'fabric.tearStrength': strength, 'fabric.netSize': netSize } = this.settings;
+    tearing.plan(type, strength, netSize, input.timeScale, input.gravity);
     fabric.writeStep({
       inner, iterations: this.iterations, particleSpacing: this.spec.particleSpacing, gravity: input.gravity,
       stretch: this.settings['fabric.stretch'], velocityRatio: inner / this.previousInner,
@@ -389,7 +387,7 @@ class GpuSimulation implements Simulation {
       fabric: fabric.outputs,
       fluid: this.fluid.outputs.fluid,
       strings: this.fluid.outputs.strings,
-      threads: this.empty.threads,
+      threads: tearable.threads,
       objectFilm: { map: soaked.objectFilm.texture, halfExtent: HALF_EXTENT },
     };
     if (!old) return;
@@ -457,14 +455,4 @@ function perTick({ total, parts }: FrameTime, ticks: number): SimGpuMs {
     total: total / ticks, fabric: of('fabric'), fluid: of('fluid'), coupling: of('coupling'), maps: of('maps'),
     output: of('output'),
   };
-}
-
-/** No threads, until part S6. */
-function createEmptyOutputs(pool: GpuPool) {
-  const vectors = () => {
-    const attribute = new StorageInstancedBufferAttribute(1, 4);
-    pool.own(() => attribute.dispose());
-    return attribute;
-  };
-  return { threads: { maxCount: 0, count: 0, drawArgs: null, a: vectors(), b: vectors() } };
 }
