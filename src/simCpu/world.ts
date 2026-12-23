@@ -14,6 +14,7 @@ import { innerStep } from '../sim/frame';
 import { pickFabric } from './fabric/pick';
 import { FabricSolver } from './fabric/solver';
 import { SurfaceWriter, type SurfaceArrays } from './fabric/surface';
+import { FabricContact } from './coupling/fabric';
 import { CpuTearing, type TearNews } from './fabric/tearing';
 import type { FluidArrays } from './fluid/output';
 import { CpuFluid } from './fluid/solver';
@@ -55,6 +56,7 @@ export class CpuWorld {
   private readonly spec: TierSpec;
   private readonly surface: SurfaceWriter;
   private readonly tools = new FabricTools();
+  private readonly contact: FabricContact;
   private settings: Readonly<Settings>;
   private previousInner: number;
   private refresh = true;
@@ -70,6 +72,7 @@ export class CpuWorld {
     this.tearing = new CpuTearing(this.fabric, state.grid, seed >>> 0);
     this.surface = new SurfaceWriter(this.fabric);
     this.fluid = new CpuFluid(state.field, tier, seed >>> 0);
+    this.contact = new FabricContact(this.fabric, state.grid, this.spec);
     this.previousInner = innerStep(1, this.spec.substepsPerTick, this.spec.fabricIterations);
     this.settle();
   }
@@ -84,6 +87,7 @@ export class CpuWorld {
       this.depth = this.tearing.depth;
     } else {
       // Part S7d: the stain maps and the film of the object are cleared here ('all' and 'stains').
+      if (command.scope === 'all' || command.scope === 'stains') this.contact.clear();
       if (command.scope === 'stains') return;
       if (command.scope !== 'fabric') {
         this.fluid.clear();
@@ -99,7 +103,7 @@ export class CpuWorld {
   }
 
   frame(input: WorldFrame): WorldResult {
-    const { fabric, tearing, fluid, tools, settings } = this;
+    const { fabric, tearing, fluid, contact, tools, settings } = this;
     const { ticks, timeScale, iterations } = input;
     tools.handle(input.pointers, input.cameraForward);
     fluid.handle(input.pointers);
@@ -117,17 +121,17 @@ export class CpuWorld {
 
     const cut = tearing.prepare();
     fluid.setBudget(input.maxParticles ?? this.spec.maxParticles);
-    fluid.plan(
-      settings, input.gravity, substepSeconds(timeScale, substeps), ticks * substeps, input.seconds,
-    );
+    const dt = substepSeconds(timeScale, substeps);
+    fluid.plan(settings, input.gravity, dt, ticks * substeps, input.seconds);
+    contact.plan(settings, dt, inner, ticks * substeps * dt);
     const blow = uniforms.find((tool) => tool.kind === 'blow') ?? null;
     for (let tick = 0; tick < ticks; tick++) {
       for (let substep = 0; substep < substeps; substep++) {
         const wet = fluid.active;
         // The particles move around the fabric, and push it through fabric.push and fabric.weight.
-        if (wet) fluid.begin(blow, null);
+        if (wet) fluid.begin(blow, contact);
         for (let i = 0; i < iterations; i++) fabric.step(params, uniforms, iterations);
-        if (wet) fluid.solve(null);
+        if (wet) fluid.solve(contact);
       }
       tearing.step(uniforms, released, spacingV);
     }

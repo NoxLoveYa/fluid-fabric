@@ -19,6 +19,10 @@ const BACK = 0.001;
 const HOMING = 6;
 const SLACK = 0.94;
 const GONE = -4;
+/** How long after the last touch of the fluid a vertex counts as loaded, in seconds. */
+const LOADED = 0.25;
+/** A loaded vertex this far from its place is not merely sagging under the fluid. */
+const SAG = 0.25;
 // shortcut: one pass per tick over the 128 rows of a lite tube leaves its long threads so stiff that they bridge the
 // inner side of every bend (0.12 off the knot at rest, more in a pull). On a closed tube the solver therefore takes
 // some threads longer and corrects some only in part, per constraint family. Tune again if the lite grid or its
@@ -47,9 +51,11 @@ export class FabricSolver {
   readonly rest: Float32Array;
   /** fabricState (docs/DATA-LAYOUTS.md), written by tearing.ts. */
   readonly state: Uint32Array;
-  /** For the fluid (part S7b): displacement over one substep, taken by the next inner step, and added share of weight. */
+  /** For the fluid: displacement over one substep, taken by the next inner step, and added share of weight. */
   readonly push: Float64Array;
   readonly weight: Float32Array;
+  /** Inner steps for which a vertex still counts as loaded by the fluid. */
+  private readonly loaded: Uint16Array;
   /** Vertices that the guard against NaN has put back. */
   bad = 0;
 
@@ -83,6 +89,7 @@ export class FabricSolver {
     this.state = new Uint32Array(count);
     this.push = new Float64Array(count * 3);
     this.weight = new Float32Array(count);
+    this.loaded = new Uint16Array(count);
     for (let v = 0; v < count; v++) {
       const row = Math.floor(v / columns);
       const share = !closedV && (row === 0 || row === rows - 1) ? 0 : 1;
@@ -146,6 +153,7 @@ export class FabricSolver {
   restore(): void {
     for (let v = 0; v < this.count; v++) this.sendHome(v);
     this.push.fill(0);
+    this.loaded.fill(0);
   }
 
   /** Distance of a vertex from its rest place. */
@@ -176,6 +184,8 @@ export class FabricSolver {
     const homing = released > FREE_FROM && released < FREE_UNTIL
       ? HOMING * smoothstep(FREE_FROM, FREE_FROM + 0.5, released) * dt : 0;
 
+    const { loaded } = this;
+    const stays = Math.min(65535, Math.floor(LOADED / dt));
     for (let v = 0; v < count; v++) {
       const i = v * 4;
       const x = p[i]!, y = p[i + 1]!, z = p[i + 2]!;
@@ -186,6 +196,8 @@ export class FabricSolver {
       let sy = (y - q[i + 1]!) * damping + gy * heavy;
       let sz = (z - q[i + 2]!) * damping + gz * heavy;
       const o = v * 3;
+      if (push[o] !== 0 || push[o + 1] !== 0 || push[o + 2] !== 0) loaded[v] = stays;
+      else if (loaded[v]! > 0) loaded[v] = loaded[v]! - 1;
       sx += push[o]! / iterations;
       sy += push[o + 1]! / iterations;
       sz += push[o + 2]! / iterations;
@@ -268,7 +280,9 @@ export class FabricSolver {
           }
         }
         // A while after a release the whole fabric is taken home (solver.wgsl tells why).
-        if (homing > 0 && upright && loose === 0 && (word & 0xff00) === 0) {
+        // Fabric that carries fluid sags, and is left to find its own shape unless it is too far out for that.
+        if (homing > 0 && upright && loose === 0 && (word & 0xff00) === 0
+          && (loaded[v] === 0 || Math.hypot(x - hx, y - hy, z - hz) > SAG)) {
           nx = x + (hx - x) * homing;
           ny = y + (hy - y) * homing;
           nz = z + (hz - z) * homing;
@@ -422,14 +436,16 @@ export class FabricSolver {
       const long = Math.max(Math.sqrt(sample[0]! ** 2 + sample[1]! ** 2 + sample[2]! ** 2), 1e-6);
       const nx = sample[0]! / long, ny = sample[1]! / long, nz = sample[2]! / long;
       const hx = home[i]!, hy = home[i + 1]!, hz = home[i + 2]!;
-      let lost = strength < 0 && since > 0 && since < FREE_UNTIL && Math.hypot(x - hx, y - hy, z - hz) > BACK
+      // A loaded vertex that merely sags is kept out of the object like any other.
+      const sags = this.loaded[v]! > 0 && Math.hypot(x - hx, y - hy, z - hz) <= SAG;
+      let lost = !sags && strength < 0 && since > 0 && since < FREE_UNTIL && Math.hypot(x - hx, y - hy, z - hz) > BACK
         && (distance < 0 || (hx - x) * nx + (hy - y) * ny + (hz - z) * nz < 0);
       if (!lost && distance < offset) {
         let ex = x + nx * (offset - distance), ey = y + ny * (offset - distance), ez = z + nz * (offset - distance);
         // Judged from outside the object: the threads press a vertex into it on every step.
         const wx = hx - ex, wy = hy - ey, wz = hz - ez;
         const way = Math.sqrt(wx * wx + wy * wy + wz * wz);
-        lost = since > FREE_FROM && since < FREE_UNTIL && way > LOST && wx * nx + wy * ny + wz * nz < -0.5 * way;
+        lost = !sags && since > FREE_FROM && since < FREE_UNTIL && way > LOST && wx * nx + wy * ny + wz * nz < -0.5 * way;
         if (!lost) {
           // Near the middle of a thin wall the interpolated field reads too far out, so one push can fall short.
           this.read(ex, ey, ez);
