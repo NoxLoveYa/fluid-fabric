@@ -54,9 +54,11 @@ export function clothHullMaterial(look: ToonLook, type: FabricType, fabric: Fabr
   const away = varying(openness.distance(positionLocal));
   const slant = varying(dot(normalize(normal), normalize(cameraPosition.sub(positionLocal))));
   const alive = texture(fabric.cellMap, attribute('gridUv', 'vec2')).r;
+  // It ends before the cloth is cut (`cutAt` in cloth.ts), or black patches would hang in the gap of a tear.
+  const ends = isClosed(type) ? 0.99 : 0.6;
   // Seen through thin cloth that stands away, the inside of the far wall must not turn black. Elsewhere the front hides it.
   const deepest = type === 'latex' || type === 'knit' ? float(-1) : away.lessThan(0.03).select(-1, -0.4);
-  material.maskNode = away.greaterThan(isClosed(type) ? -1 : 0.03).and(slant.lessThan(0.02)).and(slant.greaterThanEqual(deepest)).and(alive.greaterThan(0.6)).and(look.line.greaterThan(0.05));
+  material.maskNode = away.greaterThan(isClosed(type) ? -1 : 0.03).and(slant.lessThan(0.02)).and(slant.greaterThanEqual(deepest)).and(alive.greaterThan(ends)).and(look.line.greaterThan(0.05));
   material.outputNode = vec4(look.ink, 1);
   return material;
 }
