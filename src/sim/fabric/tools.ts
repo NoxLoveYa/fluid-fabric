@@ -8,17 +8,17 @@ import type { FabricHit, PickRay } from './picking';
 export const FABRIC_TOOLS: ReadonlySet<SimTool> = new Set(['grab', 'poke', 'blow']);
 /** Farthest that a pinched point follows the pointer. */
 const MAX_PULL = 1.2;
-/** Vertices within this distance on the rest shape move with the pinched one, so that the tip stays round. */
-const PINCH_RADIUS = 0.045;
 /** Acceleration of the air at full strength, in units per second squared. */
 const AIR = 60;
+/** Seconds since a release for a fabric that nothing has held. */
+const NEVER_HELD = 1e6;
 
 interface Held {
   sample: PointerSample;
   /** `cameraForward` at the moment of the down, which the drag plane faces. */
   readonly facing: Vec3;
   /** The pinched vertex and where it was; 'pending' until the pick of the down has arrived. */
-  grab: { readonly vertex: number; readonly point: Vec3 } | 'pending' | null;
+  grab: { readonly vertex: number; readonly point: Vec3; readonly normal: Vec3 } | 'pending' | null;
   /** The place on the rest shape that a poke pushes into. */
   poke: Vec3 | null;
 }
@@ -36,6 +36,7 @@ export class FabricTools {
   private readonly held = new Map<number, Held>();
   /** Picks that wait for a frame with room. */
   private requests: PickRequest[] = [];
+  private idle = NEVER_HELD;
 
   /** Takes the samples of one frame. */
   handle(samples: readonly PointerSample[], cameraForward: Vec3): void {
@@ -84,7 +85,7 @@ export class FabricTools {
   /** The answer to a grab or poke request. It is dropped when the pointer was let go in the meantime. */
   answer({ pointerId, purpose, held }: PickRequest, hit: FabricHit | null): void {
     if (!held || this.held.get(pointerId) !== held) return;
-    if (purpose === 'grab') held.grab = hit && { vertex: hit.vertex, point: hit.vertexPosition };
+    if (purpose === 'grab') held.grab = hit && { vertex: hit.vertex, point: hit.vertexPosition, normal: hit.normal };
     if (purpose === 'poke') held.poke = hit && hit.rest;
   }
 
@@ -97,7 +98,11 @@ export class FabricTools {
       const radius = settings['tool.radius'];
       if (tool === 'grab' && grab && grab !== 'pending') {
         const target = dragTarget(sample, grab.point, facing);
-        tools.push({ kind: 'grab', centre: target, radius: PINCH_RADIUS, vector: [0, 0, 0], strength: 1, vertex: grab.vertex });
+        const { reach, tip, guide } = tent(grab, target, radius, settings['fabric.stretch']);
+        tools.push({
+          kind: 'grab', centre: target, radius: reach, vector: [0, 0, 0], strength: guide, vertex: grab.vertex,
+          normal: grab.normal, tip,
+        });
       } else if (tool === 'poke' && poke) {
         // The ball sits in front of the surface and reaches into it by up to three quarters of its radius.
         const back = radius * (1 - 0.75 * strength);
@@ -110,10 +115,36 @@ export class FabricTools {
     return tools.slice(0, MAX_TOOLS);
   }
 
+  /** Seconds of fabric time that no tool has held the fabric, up to the frame that adds `seconds`. */
+  freeFor(seconds: number): number {
+    const holding = [...this.held.values()].some(({ sample, grab, poke }) => grab || poke || sample.tool === 'blow');
+    const before = holding ? 0 : this.idle;
+    this.idle = holding ? 0 : before + seconds;
+    return before;
+  }
+
   clear(): void {
     this.held.clear();
     this.requests = [];
+    this.idle = NEVER_HELD;
   }
+}
+
+/**
+ * The shape that a pull from `point` to `target` is guided into. The longer the pull, the farther around it the fabric
+ * follows; a larger tool makes a wider and blunter tent, and stretchy fabric gives way in a smaller place. A drag into
+ * the object has no tent, because the guide would take a whole patch of fabric through it.
+ */
+export function tent({ point, normal }: { point: Vec3; normal: Vec3 }, target: Vec3, radius: number, stretch: number) {
+  const offset = target.map((t, k) => t - point[k]!);
+  const pull = Math.hypot(...offset);
+  const outward = pull > 1e-6 ? offset.reduce((sum, o, k) => sum + o * normal[k]!, 0) / pull : 1;
+  const share = Math.min(1, Math.max(0, (outward + 0.6) / 0.6));
+  return {
+    reach: (0.1 + 1.25 * radius + 0.9 * pull) * (1.3 - 0.5 * stretch),
+    tip: Math.min(0.16, Math.max(0.012, 0.6 * radius)),
+    guide: share * share * (3 - 2 * share),
+  };
 }
 
 /** Where the pointer ray meets the plane through `point` that faces `facing`, at most MAX_PULL from the point. */

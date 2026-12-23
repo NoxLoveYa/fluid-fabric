@@ -7,8 +7,14 @@ import { createGpuContext } from '../../../src/app/gpuContext';
 import { SettingsStore } from '../../../src/app/settingsStore';
 import { collectErrors } from '../../../src/app/testHook';
 import type { ObjectMeshData } from '../../../src/contracts/geometry';
+import { TIER_SPECS } from '../../../src/contracts/quality';
+import type { TierId } from '../../../src/contracts/settings';
 import type { PointerHit, PointerPhase, SimTool, Simulation, Vec3 } from '../../../src/contracts/simulation';
 import { buildObject } from '../../../src/geometry';
+import { CONSTRAINT_OFFSETS } from '../../../src/geometry/fabricGrid';
+import { voxelSize } from '../../../src/geometry/distanceField';
+import { inspect } from '../../../src/geometry/mesh/mesh';
+import { buildRestState } from '../../../src/geometry/restState';
 import { createSimulation } from '../../../src/sim';
 
 export type TestObject = 'knot' | 'sphere' | 'vase' | 'balloonDog' | 'statue' | { name: string; bytes: number[] };
@@ -19,10 +25,14 @@ const context = await createGpuContext(canvas, false);
 const device = context.device;
 if (!device) throw new Error('no WebGPU');
 const settings = new SettingsStore().values;
+const tier = (new URLSearchParams(location.search).get('tier') ?? 'high') as TierId;
 const gravity = gravityOf(settings);
 
 let simulation: Simulation | undefined;
 let surface: MeshBVH;
+let shell = 0;
+/** Half thickness of the shell of an open surface, in voxels, as `distanceField.ts` builds it. */
+const SHELL_VOXELS = 0.75;
 let mesh: ObjectMeshData;
 const hits: PointerHit[] = [];
 const events: string[] = [];
@@ -37,7 +47,7 @@ async function load(object: TestObject): Promise<void> {
     ? { kind: object }
     : { kind: 'upload', file: new File([new Uint8Array(object.bytes)], object.name) });
   if (!simulation) {
-    simulation = await createSimulation({ context, object: mesh, settings, tier: 'high', seed: 1 });
+    simulation = await createSimulation({ context, object: mesh, settings, tier, seed: 1 });
     simulation.on('pointerHit', (hit) => hits.push(hit));
     simulation.on('error', (error) => errors.push(`${error.code}: ${error.message}`));
     simulation.on('outputsChanged', (outputs) => events.push(`outputsChanged ${outputs.generation}`));
@@ -49,6 +59,7 @@ async function load(object: TestObject): Promise<void> {
   geometry.setAttribute('position', new BufferAttribute(mesh.positions.slice(), 3));
   geometry.setIndex(new BufferAttribute(mesh.indices.slice(), 1));
   surface = new MeshBVH(geometry);
+  shell = inspect(mesh).closed ? 0 : SHELL_VOXELS * voxelSize(TIER_SPECS[tier].sdfResolution);
 }
 
 interface Pointer {
@@ -71,6 +82,95 @@ async function frames(count: number): Promise<void> {
     step();
     if (i % 4 === 0 || i === count) await settle();
   }
+}
+
+/** The rest lengths of the present object, which the simulation builds the same way. */
+async function restLengths(): Promise<Float32Array> {
+  const { tubeGrid, sleeveGrid, sdfResolution: resolution } = TIER_SPECS[tier];
+  const cells = mesh.topology.kind === 'tube' ? tubeGrid : sleeveGrid;
+  return (await buildRestState({ object: mesh, cells, resolution })).grid.rest;
+}
+
+/** Length over rest length of the most stretched thread, the two bending constraints left out. */
+async function highestStretch(rest: Float32Array): Promise<number> {
+  const now = await read();
+  const around = sim().outputs.fabric.cells[0];
+  const rows = now.length / 4 / around;
+  let worst = 0;
+  for (let v = 0; v < now.length / 4; v++) {
+    for (let k = 0; k < 4; k++) {
+      const [di, dj] = CONSTRAINT_OFFSETS[k]!;
+      const row = (Math.floor(v / around) + dj + rows) % rows;
+      const other = row * around + ((v % around) + di + around) % around;
+      if (rest[v * 6 + k]! > 0) worst = Math.max(worst, distance(point(now, v), point(now, other)) / rest[v * 6 + k]!);
+    }
+  }
+  return worst;
+}
+
+/**
+ * The shape of a pull of `height` along `normal` from the snapshot, which was taken before the grab. `halfWidth` and
+ * `topWidth` are the narrower extent of the section through the tent at 50% and 90% of its height, `base` is the
+ * length along the cloth rows of the part that left the object by more than 5% of the height, and `areas` holds the
+ * highest area ratio in shells of 0.04 around the pinched vertex on the snapshot.
+ */
+async function tentShape(vertex: number, normal: Vec3, height: number) {
+  const now = await read();
+  const { cells, closedV } = sim().outputs.fabric;
+  const around = cells[0];
+  const rows = now.length / 4 / around;
+  const origin = point(snapshot, vertex);
+  const [i0, j0] = [vertex % around, Math.floor(vertex / around)];
+  const at = (i: number, j: number) => ((j + rows) % rows) * around + ((i + around) % around);
+  const n = new Vector3(...normal);
+  const t1 = new Vector3(...point(snapshot, at(i0, j0 + 1))).sub(new Vector3(...point(snapshot, at(i0, j0 - 1))));
+  t1.addScaledVector(n, -t1.dot(n)).normalize();
+  const t2 = new Vector3().crossVectors(n, t1);
+  const elevation = (v: number) => (now[v * 4]! - origin[0]) * n.x + (now[v * 4 + 1]! - origin[1]) * n.y
+    + (now[v * 4 + 2]! - origin[2]) * n.z;
+  // The section is where the structural threads cross the level, among the threads within 40 rows of the pinch.
+  const section = (share: number) => {
+    const level = share * height;
+    const low = [Infinity, Infinity];
+    const high = [-Infinity, -Infinity];
+    for (let dj = -40; dj <= 40; dj++) {
+      for (let i = 0; i < around; i++) {
+        const j = j0 + dj;
+        if (!closedV && (j < 0 || j >= rows - 1)) continue;
+        const a = at(i, j);
+        for (const b of [at(i + 1, j), at(i, j + 1)]) {
+          const [ea, eb] = [elevation(a), elevation(b)];
+          if ((ea - level) * (eb - level) > 0 || ea === eb) continue;
+          const s = (level - ea) / (eb - ea);
+          const p = new Vector3(...point(now, a)).lerp(new Vector3(...point(now, b)), s);
+          [p.dot(t1), p.dot(t2)].forEach((x, k) => {
+            low[k] = Math.min(low[k]!, x);
+            high[k] = Math.max(high[k]!, x);
+          });
+        }
+      }
+    }
+    return Math.max(0, Math.min(high[0]! - low[0]!, high[1]! - low[1]!));
+  };
+  const closest = { point: new Vector3(), distance: 0, faceIndex: 0 };
+  const lift = (p: Vec3) => surface.closestPointToPoint(new Vector3(...p), closest)!.distance;
+  let [first, last] = [0, 0];
+  const areas: number[] = [];
+  let area = 0;
+  for (let v = 0; v < now.length / 4; v++) {
+    let dj = Math.floor(v / around) - j0;
+    if (closedV && Math.abs(dj) > rows / 2) dj -= Math.sign(dj) * rows;
+    // Lifted off the object by the pull, which threads that only slid along it are not.
+    if (Math.abs(dj) <= 80 && lift(point(now, v)) - lift(point(snapshot, v)) > 0.05 * height) {
+      [first, last] = [Math.min(first, dj), Math.max(last, dj)];
+    }
+    const shell = Math.floor(distance(point(snapshot, v), origin) / 0.04);
+    if (shell < 10) areas[shell] = Math.max(areas[shell] ?? 0, now[v * 4 + 3]!);
+    area = Math.max(area, now[v * 4 + 3]!);
+  }
+  let base = 0;
+  for (let dj = first; dj < last; dj++) base += distance(point(snapshot, at(i0, j0 + dj)), point(snapshot, at(i0, j0 + dj + 1)));
+  return { halfWidth: section(0.5), topWidth: section(0.9), base, area, areas };
 }
 
 /** The simulation vertices, xyz and the area ratio, without the duplicated seam of the render vertices. */
@@ -109,11 +209,15 @@ async function farthestMove(): Promise<number> {
 
 const upward = new Vector3(0.5411, 0.6513, 0.5319).normalize();
 
-/** The distance of a point to the triangles of the object when it is inside, else 0. */
+/**
+ * The distance of a point to the triangles of the object when it is inside, else 0. An open object has no inside: it is
+ * the thin shell that the distance field makes of it, and the depth is how far the point is within that.
+ */
 function depthAt(at: Vec3, atLeast = 0): number {
   const ray = new Ray(new Vector3(...at), upward);
   const target = { point: new Vector3(), distance: 0, faceIndex: 0 };
   surface.closestPointToPoint(ray.origin, target);
+  if (shell > 0) return Math.max(0, shell - target.distance);
   if (target.distance <= atLeast) return 0;
   const index = surface.geometry.index!;
   const corners = surface.geometry.getAttribute('position');
@@ -222,7 +326,7 @@ async function vertexDistance(vertex: number, target: Vec3): Promise<number> {
 
 const api = {
   errors, events, hits, load, step, frames, settle, takeSnapshot, farthestMove, deepest, depthAt, press, drag, release,
-  areaBeside, vertexDistance, liveBuffers,
+  areaBeside, vertexDistance, liveBuffers, restLengths, highestStretch, tentShape,
   stats: () => sim().stats,
   outputs: () => {
     const { generation, fabric } = sim().outputs;

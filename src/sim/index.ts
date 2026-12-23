@@ -129,6 +129,7 @@ class GpuSimulation implements Simulation {
     fabric.writeStep({
       inner, iterations: this.iterations, particleSpacing: this.spec.particleSpacing, gravity: input.gravity,
       stretch: this.settings['fabric.stretch'], velocityRatio: inner / this.previousInner,
+      released: this.tools.freeFor(ticks * substeps * this.iterations * inner),
     }, this.tools.uniforms(this.settings));
     this.previousInner = inner;
 

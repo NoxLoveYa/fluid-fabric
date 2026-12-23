@@ -1,9 +1,10 @@
 // Shared by the fabric kernels. Filled by src/sim/fabric/params.ts.
 
 struct Tool {
-  centre: vec4f,  // grab: target of the grabbed vertex; poke: centre of the ball; blow: origin. w: radius
-  vector: vec4f,  // blow: direction and strength
+  centre: vec4f,  // grab: target of the grabbed vertex; poke: centre of the ball; blow: origin. w: radius (grab: reach)
+  vector: vec4f,  // blow: direction. w: strength
   info: vec4u,    // kind, grabbed vertex
+  surface: vec4f, // grab: outward normal where the fabric was picked. w: radius of the tip
 }
 
 struct Params {
@@ -13,6 +14,7 @@ struct Params {
   compliance: vec4f,  // structural, diagonal, bending, inner step in seconds
   sdf: vec4f,         // corner and size of the object distance field
   counts: vec4u,      // tools in use
+  cloth: vec4f,       // length of one cell along, seconds since a tool held the fabric, share of the guide of a pull
   tools: array<Tool, 4>,
 }
 

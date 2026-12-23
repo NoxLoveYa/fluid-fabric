@@ -12,11 +12,13 @@ import type { TestObject } from './s2/sim';
 const SHOTS = fileURLToPath(new URL('../../artifacts/shots/s2/', import.meta.url));
 const BUILT_IN = ['knot', 'sphere', 'vase', 'balloonDog', 'statue'] as const;
 
-const OBJECTS: readonly { name: string; object: TestObject; closed: boolean }[] = [
-  ...BUILT_IN.map((kind) => ({ name: kind as string, object: kind as TestObject, closed: true })),
-  { name: 'uploaded GLB', object: { name: 'column.glb', bytes: [...new Uint8Array(watertightGlb())] }, closed: true },
-  { name: 'open OBJ', object: { name: 'bowl.obj', bytes: [...new TextEncoder().encode(openObj())] }, closed: false },
+const OBJECTS: readonly { name: string; object: TestObject }[] = [
+  ...BUILT_IN.map((kind) => ({ name: kind as string, object: kind as TestObject })),
+  { name: 'uploaded GLB', object: { name: 'column.glb', bytes: [...new Uint8Array(watertightGlb())] } },
+  { name: 'open OBJ', object: { name: 'bowl.obj', bytes: [...new TextEncoder().encode(openObj())] } },
 ];
+/** Length over rest length above which part S6 breaks a thread at the default tear strength. */
+const TEAR_STRETCH = 1.15 + 2.2 * 0.45;
 
 test.describe('simulation', () => {
   let server: AppServer;
@@ -57,15 +59,14 @@ test.describe('simulation', () => {
     return async () => expect([...errors, ...(await page.evaluate(() => window.s2!.errors))]).toEqual([]);
   }
 
-  for (const { name, object, closed } of OBJECTS) {
+  for (const { name, object } of OBJECTS) {
     test(`fabric on the ${name} rests, stretches under a grab and returns`, async ({ page }) => {
       test.setTimeout(120_000);
       const noErrors = await openFabric(page, object);
-      const measured = await page.evaluate(async (isClosed) => {
+      const measured = await page.evaluate(async () => {
         const s2 = window.s2!;
-        const depth = async () => (isClosed ? s2.deepest() : 0);
         const alive = await s2.cellMap();
-        const restingDepth = await depth();
+        const restingDepth = await s2.deepest();
         await s2.takeSnapshot();
         await s2.frames(120);
         const restDrift = await s2.farthestMove();
@@ -77,7 +78,7 @@ test.describe('simulation', () => {
         await s2.frames(60);
         const offTarget = await s2.vertexDistance(grabbed.vertex, out);
         const area = await s2.areaBeside(grabbed.vertex, 1);
-        const pulledDepth = await depth();
+        const pulledDepth = await s2.deepest();
         s2.release('grab');
         await s2.frames(120);
         const afterPull = await s2.farthestMove();
@@ -93,7 +94,7 @@ test.describe('simulation', () => {
           for (let part = 1; part <= 4; part++) {
             const at = (share: number) => from.map((f, k) => f + (to[k]! - f) * share) as [number, number, number];
             await s2.drag(at((part - 1) / 4), at(part / 4), pushed.facing, 8);
-            dragDepth = Math.max(dragDepth, await depth());
+            dragDepth = Math.max(dragDepth, await s2.deepest());
           }
           from = to;
         }
@@ -105,7 +106,7 @@ test.describe('simulation', () => {
           alive, restingDepth, restDrift, offTarget, area, pulledDepth, afterPull, dragDepth, afterDrag,
           hitTarget: hit.target, hitOff: Math.hypot(...hit.position.map((p, k) => p - grabbed.position[k]!)),
         };
-      }, closed);
+      });
 
       const limits = JSON.stringify(measured, (_, value) => (typeof value === 'number' ? +value.toFixed(5) : value));
       console.log(`${name}: ${limits}`);
@@ -116,12 +117,52 @@ test.describe('simulation', () => {
       expect(measured.offTarget, 'grabbed vertex from its target').toBeLessThan(0.05);
       expect(measured.area, 'area ratio beside the grabbed vertex').toBeGreaterThan(1.5);
       expect(measured.afterPull, 'from rest 2 s after a pull').toBeLessThan(0.005);
-      // No return limit after the drag into the object (`afterDrag` in the log): it can hook the fabric behind a part,
-      // such as a leg of the dog, where it stays until a reset.
+      expect(measured.afterDrag, 'from rest 2 s after a drag into the object').toBeLessThan(0.005);
       for (const key of ['restingDepth', 'pulledDepth', 'dragDepth'] as const) {
         expect(measured[key], key).toBeLessThanOrEqual(0.005);
       }
       await noErrors();
+    });
+  }
+
+  for (const tier of ['high', 'medium'] as const) {
+    test(`a pull makes a broad tent on the knot, tier ${tier}`, async ({ page }) => {
+      test.setTimeout(120_000);
+      const errors = await open(page, `sim.html?tier=${tier}`);
+      await page.waitForFunction(() => window.s2 !== undefined);
+      const measured = [];
+      for (const height of [0.1, 0.2, 0.4]) {
+        measured.push(await page.evaluate(async (h) => {
+          const s2 = window.s2!;
+          await s2.load('knot');
+          const rest = await s2.restLengths();
+          await s2.takeSnapshot();
+          const grabbed = await s2.press('grab');
+          const out = grabbed.position.map((p, k) => p + h * grabbed.normal[k]!) as [number, number, number];
+          await s2.drag(grabbed.position, out, grabbed.facing, 30);
+          await s2.frames(60);
+          const shape = await s2.tentShape(grabbed.vertex, grabbed.normal, h);
+          const stretch = await s2.highestStretch(rest);
+          s2.release('grab');
+          await s2.frames(1);
+          return { ...shape, stretch };
+        }, height));
+      }
+      console.log(`tent ${tier}: ${JSON.stringify(measured, (_, v) => (typeof v === 'number' ? +v.toFixed(3) : v))}`);
+      const [short, middle, long] = measured as [typeof measured[0], typeof measured[0], typeof measured[0]];
+      expect(long.halfWidth, 'width at half height').toBeGreaterThan(0.12);
+      expect(long.topWidth, 'width at 90% of the height').toBeGreaterThan(0.03);
+      expect(long.base, 'base along the tube').toBeGreaterThan(0.45);
+      expect(long.area, 'highest area ratio').toBeLessThan(8);
+      expect(long.areas[0], 'area ratio at the tip').toBeGreaterThan(0.95 * long.area);
+      long.areas.slice(1).forEach((a, i) => expect(a - long.areas[i]!, 'area ratio falls from the tip').toBeLessThan(0.1));
+      expect(long.areas.at(-1)!, 'area ratio away from the tip').toBeLessThan(long.areas[0]! - 0.2);
+      // Threads pass the tear limit as the pull grows, not at the first touch.
+      expect(short.stretch).toBeLessThan(TEAR_STRETCH);
+      expect(middle.stretch).toBeGreaterThan(short.stretch);
+      expect(long.stretch).toBeGreaterThan(middle.stretch);
+      expect(long.stretch).toBeLessThan(3.5);
+      expect([...errors, ...(await page.evaluate(() => window.s2!.errors))]).toEqual([]);
     });
   }
 
