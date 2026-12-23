@@ -61,12 +61,14 @@ describe('CPU fluid on the fabric', () => {
     expect(scene.world.fabric.weight.every((w) => w === 0)).toBe(true);
   }, LONG);
 
-  it('lets ink through fishnet to the object', async () => {
+  it('lets some ink through fishnet to the object, and keeps most outside', async () => {
     const scene = await Scene.of('knot');
     pourDown(scene, 180);
     const after = shares(scene);
-    expect(after.reached / after.live).toBeGreaterThan(0.5);
-    expect(after.crossed / after.live).toBeGreaterThan(0.5);
+    expect(after.reached / after.live).toBeGreaterThan(0.25);
+    expect(after.crossed / after.live).toBeGreaterThan(0.15);
+    // As on the GPU, where the film in the openings holds most of it.
+    expect(after.behind / after.live).toBeLessThan(0.4);
   }, LONG);
 
   it('lets ink into a hole cut in latex', async () => {

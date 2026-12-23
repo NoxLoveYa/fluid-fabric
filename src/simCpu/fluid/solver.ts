@@ -8,7 +8,7 @@ import type { PointerSample, Vec3 } from '../../contracts/simulation';
 import { contactRadius } from '../../sim/coupling/params';
 import { HALF_EXTENT, type DistanceField } from '../../geometry/distanceField';
 import type { Stream } from '../../sim/fluid/emission';
-import type { Wipe } from '../../sim/fluid/params';
+import { type Wipe, wipeDistance } from '../../sim/fluid/params';
 import { fluidNumbers, type FluidNumbers } from '../../sim/fluid/fluidParams';
 import { ObjectContact } from '../coupling/object';
 import { Density } from './density';
@@ -118,21 +118,17 @@ export class CpuFluid {
     this.pointer.handle(samples);
   }
 
-  /** The brush of a held wipe pointer. */
-  brush(radius: number): Wipe | null {
-    return this.pointer.brush(this.field, radius);
+  /** The brush of a held wipe pointer, for a frame of `ticks` ticks. */
+  brush(radius: number, ticks: number): Wipe | null {
+    return this.pointer.brush(this.field, radius, ticks);
   }
 
   /** Removes the particles under the brush. */
-  erase({ origin, direction, radius, reach }: Wipe): void {
+  erase(brush: Wipe): void {
     const { position, mass, flags } = this.particles;
-    const [dx, dy, dz] = direction;
     for (let s = 0; s < this.emitter.ring.used; s++) {
       if (!(mass[s]! > 0)) continue;
-      const x = position[s * 3]! - origin[0], y = position[s * 3 + 1]! - origin[1], z = position[s * 3 + 2]! - origin[2];
-      const along = Math.min(reach, Math.max(0, x * dx + y * dy + z * dz));
-      const a = x - dx * along, b = y - dy * along, c = z - dz * along;
-      if (a * a + b * b + c * c >= radius * radius) continue;
+      if (wipeDistance(brush, position[s * 3]!, position[s * 3 + 1]!, position[s * 3 + 2]!) >= brush.radius) continue;
       mass[s] = 0;
       flags[s] = flags[s]! & ~ALIVE;
     }
@@ -142,8 +138,23 @@ export class CpuFluid {
   setBudget(particles: number): void {
     const size = Math.max(0, Math.min(this.particles.capacity, Math.floor(particles)));
     if (size === this.emitter.ring.budget) return;
-    const emptied = this.emitter.ring.resize(size);
+    const emptied = this.emitter.resize(size);
     if (emptied) this.particles.mass.fill(0, ...emptied);
+  }
+
+  /** Removes live particles beyond this many, the oldest first: those that new ones would replace next. */
+  keep(most: number): void {
+    const { mass, flags } = this.particles;
+    const { used } = this.emitter.ring;
+    let extra = -most;
+    for (let s = 0; s < used; s++) if (mass[s]! > 0) extra++;
+    for (let k = 0; k < used && extra > 0; k++) {
+      const s = (this.emitter.oldest + k) % used;
+      if (!(mass[s]! > 0)) continue;
+      mass[s] = 0;
+      flags[s] = flags[s]! & ~ALIVE;
+      extra--;
+    }
   }
 
   clear(): void {

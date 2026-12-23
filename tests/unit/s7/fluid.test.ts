@@ -2,7 +2,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { FLUID_IDS } from '../../../src/contracts/settings';
-import { Scene } from './scene';
+import type { PointerPhase, Vec3 } from '../../../src/contracts/simulation';
+import { wipeDistance } from '../../../src/sim/fluid/params';
+import { FluidPointers } from '../../../src/sim/fluid/pointers';
+import { restStateOf, Scene } from './scene';
 
 /** The highest density of all but the densest hundredth of the particles, as a share of the rest density. */
 function densest(scene: Scene): number {
@@ -88,4 +91,22 @@ describe('CPU fluid', () => {
     expect(scene.last.liveParticles).toBe(0);
     expect(scene.finite()).toBe(true);
   }, 60_000);
+
+  it('wipes all along a fast stroke, not only where a tick saw the pointer', async () => {
+    const { field } = await restStateOf('knot');
+    const pointers = new FluidPointers();
+    // Above the object, so that no ray hits it: a pointer that jumps from left to right of the place in the middle.
+    const eye: Vec3 = [0, 1.55, 3];
+    const to = (phase: PointerPhase, x: number) => pointers.handle([
+      { pointerId: 1, tool: 'wipe', phase, pressure: 1, origin: eye, direction: [x / Math.hypot(x, 3), 0, -3 / Math.hypot(x, 3)] },
+    ]);
+    const missed = (ticks: number) => wipeDistance(pointers.brush(field, 0.1, ticks)!, 0, 1.55, 0);
+    to('down', -1);
+    expect(missed(2)).toBeGreaterThan(0.5);
+    to('move', 1);
+    // A frame without a tick keeps the start of the stroke.
+    expect(missed(0)).toBeCloseTo(0, 6);
+    expect(missed(2)).toBeCloseTo(0, 6);
+    expect(missed(2)).toBeGreaterThan(0.5);
+  });
 });

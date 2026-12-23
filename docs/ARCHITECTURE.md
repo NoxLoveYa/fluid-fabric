@@ -152,6 +152,8 @@ A net under tension slides off thin ends on this grid. `src/simCpu/fabric/thinEn
 
 The `reach` and `ring` of a rip are scaled for the coarse grid (`WIDER` in `src/simCpu/fabric/tearing.ts`). Holes are about as large as on WebGPU for latex and nylon, larger for fishnet, knit and lace, and have smoother edges. A torn net is taken home for as long as no tool is at work, not only until 2.5 s after a release: with one solver pass the anchors do not hold the rest of it.
 
+The worker keeps its own work inside real time (`src/simCpu/particleCap.ts`): when its ticks take over 80% of the time they stand for, it lowers its cap on live particles (oldest first, not below 1,200), and raises it slowly once they take under 65%. Off when the quality tier is fixed in the settings. The worker does not see `tier=` or `test=1` in the address.
+
 | Kept | Dropped |
 |---|---|
 | Pour, grab, poke, cut, blow, wipe, tilt, tearing, undo | High particle counts: 4,096 particles and 4,096 fabric vertices |

@@ -20,6 +20,7 @@ struct Params {
   wipeOrigin: vec4f,     // w: radius, 0 without a wipe
   wipeDirection: vec4f,  // w: farthest distance along the ray
   fluids: array<Fluid, 4>,
+  wipeFrom: vec4f,       // the ray of the brush at the last tick
 }
 
 struct Particle {
@@ -28,6 +29,16 @@ struct Particle {
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
+
+// Distance of a place from the wipe brush, `away` from its origin: from the ray next to it, on the way from where it
+// pointed at the last tick to where it points now (wipeDistance in src/sim/fluid/params.ts).
+fn wipeDistance(away: vec3f) -> f32 {
+  let last = params.wipeFrom.xyz;
+  let swept = params.wipeDirection.xyz - last;
+  let toward = away / max(length(away), 1e-6) - last;
+  let ray = normalize(last + swept * clamp(dot(toward, swept) / max(dot(swept, swept), 1e-12), 0.0, 1.0));
+  return length(away - ray * clamp(dot(away, ray), 0.0, params.wipeDirection.w));
+}
 
 // Bits of the flags word. Bits 2 and 3 are the side of the fabric: 0 unknown, 1 outer, 2 inner (part S4).
 const FLUID_MASK = 3u;

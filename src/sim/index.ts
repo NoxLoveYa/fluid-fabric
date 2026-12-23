@@ -17,12 +17,12 @@ import { compileMaps, createMaps, type Maps, type MapsModules } from './coupling
 import { compileFabricModules, createFabric, type Fabric, type FabricContext } from './fabric/fabric';
 import { MAX_RAYS } from './fabric/picking';
 import { compileTearingModules, createTearing, type Tearing, type TearingModules } from './fabric/tearing/tearing';
-import { pointerHit, raycastField } from './fabric/pointerHit';
+import { pointerHit } from './fabric/pointerHit';
 import { FABRIC_TOOLS, FabricTools } from './fabric/tools';
 import type { Stream } from './fluid/emission';
 import { compileFluidModules, createFluid, kindOf, type Fluid, type FluidModules } from './fluid/fluid';
 import { PourAim } from './fluid/nozzle';
-import { substepSeconds, type Blow, type Wipe } from './fluid/params';
+import { substepSeconds, type Blow } from './fluid/params';
 import { FLUID_TOOLS, FluidPointers } from './fluid/pointers';
 import { innerStep, recordFrame, TickClock } from './frame';
 
@@ -181,14 +181,15 @@ class GpuSimulation implements Simulation {
     this.previousInner = inner;
     const pour = this.pourStream(input.gravity, input.deltaSeconds);
     this.nozzle = pour && { position: pour.position, fluid: pour.fluid };
+    const wipe = this.pointers.brush(fabric.field, this.settings['tool.radius'], ticks);
     fluid.plan({
       substeps: ticks * substeps, dt: substepSeconds(input.timeScale, substeps), gravity: input.gravity,
-      settings: this.settings, pour, blow: this.blow(), wipe: this.wipe(),
+      settings: this.settings, pour, blow: this.blow(), wipe,
     });
 
     coupling.plan(this.settings, substepSeconds(input.timeScale, substeps), inner);
     this.maps.plan({
-      ticks, timeScale: input.timeScale, gravity: input.gravity, settings: this.settings, wipe: this.wipe(),
+      ticks, timeScale: input.timeScale, gravity: input.gravity, settings: this.settings, wipe,
     });
 
     const encoder = device.createCommandEncoder();
@@ -301,16 +302,6 @@ class GpuSimulation implements Simulation {
   private blow(): Blow | null {
     const tool = this.tools.uniforms(this.settings).find((each) => each.kind === 'blow');
     return tool ? { origin: tool.centre, direction: tool.vector, radius: tool.radius, strength: tool.strength } : null;
-  }
-
-  /** Under the brush: along the pointer ray up to just behind the object, or through the whole scene beside it. */
-  private wipe(): Wipe | null {
-    const sample = this.pointers.of('wipe');
-    if (!sample) return null;
-    const { origin, direction } = sample;
-    const radius = this.settings['tool.radius'];
-    const hit = raycastField(this.fabric.field, origin, direction);
-    return { origin, direction, radius, reach: (hit ?? Math.hypot(...origin) + HALF_EXTENT) + radius };
   }
 
   /** Builds the fabric and the fluid of an object, and replaces the present ones with them. */

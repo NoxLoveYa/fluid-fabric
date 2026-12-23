@@ -52,6 +52,24 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
   }
 }
 
+// Under the brush, over the whole volume, as fast as the film of the fabric goes (spread.wgsl).
+@compute @workgroup_size(64)
+fn wipe(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(film).x;
+  if (id.x >= size * size * size) { return; }
+  let word = atomicLoad(&voxels[id.x]);
+  if (word == 0u) { return; }
+  let voxel = vec3u(id.x % size, (id.x / size) % size, id.x / (size * size));
+  let distance_ = wipeDistance((vec3f(voxel) + 0.5) * (2.0 * HALF / f32(size)) - HALF - maps.wipeOrigin.xyz);
+  let under = 1.0 - smoothstep(0.6, 1.0, distance_ / max(maps.wipeOrigin.w, 1e-6));
+  if (under <= 0.0) { return; }
+  let fluid = word & 3u;
+  // Rounded down, so that a trace wiped long enough is gone.
+  let left = u32(f32(word >> 2u) * (1.0 - 0.25 * under));
+  atomicStore(&voxels[id.x], select((left << 2u) | fluid, 0u, left == 0u));
+  store(voxel, left, fluid);
+}
+
 // Runs over the voxels of one slice.
 @compute @workgroup_size(64)
 fn dry(@builtin(global_invocation_id) id: vec3u) {

@@ -35,8 +35,9 @@ Updated 2026-12-23. Work is in progress.
 - S7d: stain, moisture and film maps, wet weight, the film on the object and Wipe on the CPU. Known: a tick with a full pour takes 6.95 to 9.45 ms on a machine at 91 to 94% load (limit 6; the version before the maps took 7.5 to 8.35).
 - F10: smooth loose threads, cone-shaped glue strands, solid specks, clean ink at a flat angle, soft near blur, clean edges of film and latex, steady toon lines, and a focus frame for the keyboard only. It adds about 0.04 ms; the fluid takes 1.36 to 1.44 ms on High (limit 1.5). Known: drawing on Medium took 2.12 to 2.66 ms on a busy GPU (limit 1.5; the version before took 1.49 to 2.32).
 - S7e: the net stays over the ears and feet of the balloon dog on the CPU. Known: a small point of thread sticks out beside one ear, and after a poke one spot stays 0.04 from home.
-- S7g: the CPU tick went from 8.3 to 7.6 ms (10th percentile, machine at 96% load), so the limit of 6 is still missed under load; an earlier state of this part took 5.0 (median 5.7) at 57%. A wipe on the CPU also clears the film on the object; on the GPU it does not. A very fast wipe can leave gaps between pointer samples on both.
+- S7g: the CPU tick went from 8.3 to 7.6 ms (10th percentile, machine at 96% load), so the limit of 6 is still missed under load; an earlier state of this part took 5.0 (median 5.7) at 57%.
 - S7f: the rules of S8a on the CPU: a rip leaves a clear hole that faces the camera, and ink holds on a flung net. Known: the size of a hole varies with the exact place of the grab; at some places a flick takes a quarter of the ink off; holes in net, knit and lace are wider than on the GPU, where the same pull hardly tears knit.
+- S7h: the CPU worker lowers its own number of particles when it falls behind, its net holds ink and water about as long as on the GPU (10 s after the start of a pour 49% of the ink is under the net, GPU 47%), and a wipe leaves no gaps and clears the film on the object on both backends. Known: a quick flick thins a trace but does not remove it; the budget is tested with a simulated clock only; the time of the wipe pass on the GPU is not measured.
 
 ## Running
 
@@ -44,9 +45,8 @@ Updated 2026-12-23. Work is in progress.
 |---|---|---|
 | S8b: jelly lumps, budgets, tiers, soak, on the GPU | `C:\bs\bs-projects\wt\ff-ui` | `s8b-tiers` |
 | F7a: water, presets, thumbnails, drawing time on Medium | `C:\bs\bs-projects\wt\ff-render` | `f7a-finish` |
-| S7h: particle budget by worker time, ink through the net, jelly patches, on the CPU | `C:\bs\bs-projects\wt\ff-sim` | `s7h-cpu-budget` |
 
-After these: F7b (both backends checked together), then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
+After these: F7b (both backends checked together), then one audit and one round of fixes. The full end-to-end set last passed on `main` before S6b and S7a were merged (222 passed, 2 skipped); F7b runs it again.
 
 ## Notes for later parts
 
@@ -54,9 +54,9 @@ For S8: the fluid keeps its own copy of the object distance field (16.8 MB on Hi
 
 For the final audit: a setting that changes while a new simulation is being built reaches only the old one (`changeTier` in `src/main.ts`). Binding the stage twice to the same outputs destroys the buffers of the simulation.
 
-For S7: copy the rules for joining springs (0.9 and 0.5 units/s) and the phase, age and nozzle motion of the emission.
+For F7b: jelly shows small rectangular patches where two of its surfaces meet at different depths. The cause is the `range` threshold of `smoothing` in `src/render/fluid/filter.ts`, applied in a horizontal and then a vertical pass.
 
-For S7: the CPU version needs the cone guide, the way home, the pass-through mark and the two collision pushes, and for the fluid: side memory, openings, grip on a moving surface and the push on the fabric.
+For F7b: browser tests on automatic quality may get fewer CPU particles on a loaded machine, because the worker does not see `tier=` or `test=1`.
 
 For F7: faint dots show on the object near drips at 2x zoom. An export draws one extra frame, so set `post.grain` to 0 when comparing pictures. The CSS cursor ring stays for tilt and orbit, which have no hit.
 

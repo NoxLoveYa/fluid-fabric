@@ -7,8 +7,8 @@ import { FABRIC_OFFSET } from '../../geometry/fabric/clearance';
 import { HALF_EXTENT } from '../../geometry/distanceField';
 import { FLUID_STRIDE, writeFluids } from './fluidParams';
 
-/** Nine vectors and the four fluids. */
-export const PARAMS_FLOATS = 9 * 4 + 4 * FLUID_STRIDE;
+/** Ten vectors and the four fluids. */
+export const PARAMS_FLOATS = 10 * 4 + 4 * FLUID_STRIDE;
 export const PARAMS_BYTES = PARAMS_FLOATS * 4;
 /** Speed in units/s that the corrections of one substep may add to a particle at a surface. */
 const ADDED_SPEED = 0.02;
@@ -21,10 +21,12 @@ export interface Blow {
   readonly strength: number;
 }
 
-/** A capsule along the pointer ray that removes what is inside it. */
+/** A capsule along the pointer ray that removes what is inside it, sweeping from the ray of the last tick. */
 export interface Wipe {
   readonly origin: Vec3;
   readonly direction: Vec3;
+  /** The ray when the last tick ran; without it the brush stands. */
+  readonly from?: Vec3;
   readonly radius: number;
   /** Farthest distance along the ray. */
   readonly reach: number;
@@ -41,6 +43,23 @@ export interface SubstepParams {
   readonly seed: number;
   readonly blow: Blow | null;
   readonly wipe: Wipe | null;
+}
+
+/** Distance of a place from the brush: from the ray next to it, on the way from `from` to `direction`. */
+export function wipeDistance({ origin, direction, from = direction, reach }: Wipe, x: number, y: number, z: number): number {
+  const ax = x - origin[0], ay = y - origin[1], az = z - origin[2];
+  const mx = direction[0] - from[0], my = direction[1] - from[1], mz = direction[2] - from[2];
+  const far = Math.sqrt(ax * ax + ay * ay + az * az) || 1;
+  const s = Math.min(1, Math.max(0,
+    ((ax / far - from[0]) * mx + (ay / far - from[1]) * my + (az / far - from[2]) * mz) / (mx * mx + my * my + mz * mz || 1)));
+  let dx = from[0] + mx * s, dy = from[1] + my * s, dz = from[2] + mz * s;
+  const unit = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+  dx /= unit;
+  dy /= unit;
+  dz /= unit;
+  const along = Math.min(reach, Math.max(0, ax * dx + ay * dy + az * dz));
+  const bx = ax - dx * along, by = ay - dy * along, bz = az - dz * along;
+  return Math.sqrt(bx * bx + by * by + bz * bz);
 }
 
 /** Poly6 sum and squared spiky gradients of a particle in a cubic lattice at rest spacing, kernel radius 2.2. */
@@ -82,4 +101,5 @@ export function writeParams(
   floats.set(blow ? [...blow.origin, blow.radius, ...blow.direction, blow.strength] : [0, 0, 0, 0, 0, 1, 0, 0], 20);
   floats.set(wipe ? [...wipe.origin, wipe.radius, ...wipe.direction, wipe.reach] : [0, 0, 0, 0, 0, 1, 0, 0], 28);
   writeFluids(floats, 36, settings, dt, spacing);
+  floats.set(wipe?.from ?? wipe?.direction ?? [0, 0, 1], PARAMS_FLOATS - 4);
 }
