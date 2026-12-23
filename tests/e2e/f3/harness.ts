@@ -88,7 +88,7 @@ const { sin, cos } = Math;
 const arrange: Record<SceneName, () => void> = {
   none() {},
   pour: () => pour(liquid, skin, fluid),
-  hero: () => pour(liquid, skin, fluid, { at: skin.highest((p) => p.x > 0.1 && p.z > 0.15), rope: 0.024, runs: 9, thick: 1.25 }),
+  hero: () => pour(liquid, skin, fluid, { at: skin.highest((p) => p.x > 0.1 && p.z > 0.15), rope: 0.028, runs: 12, thick: 1.5, long: 1.2 }),
   two() {
     pour(liquid, skin, 0, { shift: -0.1, runs: 5 });
     pour(liquid, skin, 2, { shift: 0.1, runs: 5 });

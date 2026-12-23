@@ -52,11 +52,11 @@ export function shadeFluid(look: FluidLook, environment: Texture, openness: Open
   const luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
   const deep = exp(total.div(-0.05)).oneMinus();
   const wrapped = max(dot(normal, look.toLight).add(0.35).div(1.35), 0);
-  const inside = color.mul(luminance.max(0.02).pow(deep.mul(0.42)));
+  const inside = color.mul(luminance.max(0.02).pow(deep.mul(0.62)));
   // Dense fluid is lit by the key light more than by its surroundings, which models its round shape.
   const dense = exp(scattered.mul(-0.12)).oneMinus().mul(luminance.oneMinus().pow(3)).toVar();
   const body = inside.mul(soft(normal, 1).mul(open).mul(dense.mul(-0.5).add(1)).add(look.keyColor.mul(wrapped.pow(dense.add(1)).mul(lit).mul(dense.mul(0.35).add(1))).div(Math.PI))).toVar();
-  const rim = color.mul(facing.oneMinus().pow(3)).mul(soft(normal, 0.8)).mul(open).mul(0.9);
+  const rim = color.mul(facing.oneMinus().pow(3)).mul(soft(normal, 0.8)).mul(open).mul(1.5);
   // Thin parts glow when the light stands behind them.
   const thin = exp(scattered.mul(-0.16));
   const behind = max(dot(ray, look.toLight), 0).pow(3).mul(0.9).add(facing.oneMinus().pow(2).mul(0.3)).add(0.12);

@@ -154,8 +154,8 @@ export class Skin {
 }
 
 /** A pour over the top of the fabric: rope, pool, runs of different length, and drops that hang below. */
-export function pour(liquid: Liquid, skin: Skin, fluid: number, options: { readonly rope?: number; readonly shift?: number; readonly runs?: number; readonly thick?: number; readonly at?: readonly [number, number] } = {}): void {
-  const { rope = 0.02, shift = 0, runs = 7, thick = 1, at = skin.top } = options;
+export function pour(liquid: Liquid, skin: Skin, fluid: number, options: { readonly rope?: number; readonly shift?: number; readonly runs?: number; readonly thick?: number; readonly long?: number; readonly at?: readonly [number, number] } = {}): void {
+  const { rope = 0.02, shift = 0, runs = 7, thick = 1, long = 1, at = skin.top } = options;
   const [u0, v0] = [at[0], at[1] + shift / skin.size[1]];
   const [wu, wv] = skin.size;
   if (rope > 0) {
@@ -167,7 +167,7 @@ export function pour(liquid: Liquid, skin: Skin, fluid: number, options: { reado
   const list = Array.from({ length: runs }, (_, k) => {
     const side = k % 2 ? 1 : -1;
     return {
-      side, v: v0 + ((k - (runs - 1) / 2) * 0.047 + (hash(k, 1) - 0.5) * 0.02) / wv, length: 0.16 + 0.3 * hash(k, 2) ** 0.7,
+      side, v: v0 + ((k - (runs - 1) / 2) * 0.047 + (hash(k, 1) - 0.5) * 0.02) / wv, length: Math.min(0.47, (0.16 + 0.3 * hash(k, 2) ** 0.7) * long),
       width: (0.013 + 0.008 * hash(k, 3)) * (0.8 + 0.2 * thick), wave: hash(k, 4) * 6,
     };
   });
@@ -195,7 +195,7 @@ export function pour(liquid: Liquid, skin: Skin, fluid: number, options: { reado
     const under = skin.at(u0 + 0.5, v0 + k / wv);
     liquid.sheet(skin, [u0 + 0.5 - 0.05 / wu, v0 + (k - 0.05) / wv], [u0 + 0.5 + 0.05 / wu, v0 + (k + 0.05) / wv],
       (u, v) => 0.03 * Math.max(0, 1 - Math.hypot((u - u0 - 0.5) * wu, (v - v0) * wv - k) / 0.045), fluid);
-    liquid.drop(under.at.clone().add(new Vector3(0, -lift - 0.03, 0)), 0.024, fluid, lift * 0.9);
+    liquid.drop(under.at.clone().add(new Vector3(0, -lift - 0.03, 0)), 0.03, fluid, lift * 0.9);
   }
-  liquid.drop(skin.at(u0 + 0.5, v0 - 0.09 / wv).at.add(new Vector3(0, -0.24 - ((liquid.time * 0.7) % 0.6), 0)), 0.019, fluid, 0.02);
+  liquid.drop(skin.at(u0 + 0.5, v0 - 0.09 / wv).at.add(new Vector3(0, -0.24 - ((liquid.time * 0.7) % 0.6), 0)), 0.024, fluid, 0.03);
 }

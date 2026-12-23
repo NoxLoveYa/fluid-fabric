@@ -99,7 +99,11 @@ function withFluid({ base, cloth, fluid, environment, openness }: CompositeInput
     const onScreen = screenUV.mul(2).sub(1).mul(vec2(1, -1)).mul(look.tangent).toVar();
     const placeAt = (distance: Node<'float'>) => look.cameraWorld.mul(vec4(onScreen.mul(distance), distance.negate(), 1)).xyz;
     const objectAt = distanceAt(base.depthTexture!, pixel, look.planes).toVar();
-    const contact = contactShadow(fluid, placeAt(objectAt)).toVar();
+    const contact = float(0).toVar();
+    // Three levels up, a pixel covers more than the longest shadow.
+    If(texture(fluid.coarse, screenUV).level(look.level.add(3)).w.greaterThan(1e-4), () => {
+      contact.assign(contactShadow(fluid, placeAt(objectAt)));
+    });
     const behind = texture(base.texture, screenUV).level(float(0)).rgb.mul(contact.oneMinus()).toVar();
     const result = over(fabric, behind).toVar();
 
@@ -145,10 +149,11 @@ function withFluid({ base, cloth, fluid, environment, openness }: CompositeInput
           const there = texture(fluid.surface).load(within(ivec2(at.mul(look.size)), last)).toVar();
           const step = there.w.sub(surface.w).div(min(look.spacing.mul(2.5), SAME_STRAND)).toVar();
           const alike = exp(step.mul(step).negate()).mul(there.z.greaterThan(0.05).select(1, 0)).add(1e-3).toVar();
-          around.addAssign(texture(fluid.thickness, at).level(look.level.mul(0.4)).mul(alike));
+          around.addAssign(texture(fluid.thickness, at).level(look.level.mul(0.15)).mul(alike));
           counted.addAssign(alike);
         }
-        around.divAssign(counted);        const raw = max(around.x.add(around.y).add(around.z).add(around.w), 1e-6).toVar();
+        around.divAssign(counted);
+        const raw = max(around.x.add(around.y).add(around.z).add(around.w), 1e-6).toVar();
         const whole = max(raw.div(max(outline, 0.45)), look.spacing.mul(0.9)).toVar();
         const way = around.mul(whole.div(raw)).toVar();
 

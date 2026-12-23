@@ -6,7 +6,7 @@
 // sharp when the picture is enlarged. Outside of the raw shapes R continues the surface.
 
 import { type Node, type Texture } from 'three/webgpu';
-import { abs, exp, float, Fn, If, int, ivec2, Loop, max, min, screenCoordinate, screenUV, select, smoothstep, texture, vec2, vec4 } from 'three/tsl';
+import { abs, exp, float, Fn, If, int, ivec2, Loop, max, min, mix, screenCoordinate, screenUV, select, smoothstep, texture, vec2, vec4 } from 'three/tsl';
 import type { FluidLook } from './look';
 import { within } from './shapes';
 
@@ -21,19 +21,24 @@ const REACH = 2.2;
 const RANGE = 4;
 /** And at this distance in the scene they always are. */
 const APART = 0.08;
-/** Width of the blur over the thickness of the body, and its limits over the radius of a particle. */
-const SPREAD = { body: 0.52, least: 0.7, most: 2 } as const;
+/**
+ * Width of the blur over the thickness of the body, and its limits over the radius of a particle. A sheet has no outline
+ * that a wide blur could thin, so even a single layer of particles gets `sheet` as its least width.
+ */
+const SPREAD = { body: 0.52, least: 0.7, sheet: 1.8, most: 2.2 } as const;
+/** Share of the surroundings, about four particles wide, that is fluid, from a strand to a sheet. */
+const FILLED = [0.8, 0.99] as const;
 
 /** Mean distance, radius of the particles and thickness of the body around a place. W is 0 far from any fluid. */
 export function surroundings(coarse: Texture, look: FluidLook) {
   const sum = texture(coarse, screenUV).level(look.level).toVar();
   const weight = max(sum.w, 1e-9);
-  return { any: sum.w.greaterThan(1e-7), distance: sum.x.div(weight), radius: sum.y.div(weight), body: sum.z.div(weight) };
+  return { any: sum.w.greaterThan(1e-7), distance: sum.x.div(weight), radius: sum.y.div(weight), body: sum.z.div(weight), filled: texture(coarse, screenUV).level(look.level.add(2)).w };
 }
 
 /** Width of the blur in pixels of the fluid passes. */
 export function blurOf(look: FluidLook, around: ReturnType<typeof surroundings>): Float {
-  const world = around.body.mul(SPREAD.body).clamp(around.radius.mul(SPREAD.least), around.radius.mul(SPREAD.most));
+  const world = around.body.mul(SPREAD.body).clamp(around.radius.mul(mix(SPREAD.least, SPREAD.sheet, smoothstep(...FILLED, around.filled))), around.radius.mul(SPREAD.most));
   return world.mul(look.size.y).div(look.tangent.y.mul(2).mul(max(around.distance, 0.05))).clamp(0.6, 40);
 }
 
@@ -71,24 +76,35 @@ export function smoothing(source: Texture, coarse: Texture, look: FluidLook, alo
       const same = vec2(here.x, 1).mul(here.y).toVar();
       const near = vec2(0).toVar();
       const far = vec2(0).toVar();
+      const own = here.y.toVar();
       const cover = here.y.toVar();
       const weight = fluid.toVar();
-      Loop({ start: int(1), end: int(fine ? FINE : WIDE), type: 'int', condition: '<=' }, ({ i }) => {
+      const count = fine ? FINE : WIDE;
+      const bell = (offset: Float) => exp(offset.mul(offset).div(sigma.mul(sigma).mul(-2)));
+      // The weights end at zero. Otherwise another strand would leave a mark where it enters the reach of the blur.
+      const tail = bell(float(stride.mul(count + 1))).toVar();
+      /** The vote on whose pixel this is looks less far, or a strand would grow over the one behind it. */
+      const vote = (w: Float) => (fine ? w.mul(w) : w.mul(w).mul(w).mul(w));
+      Loop({ start: int(1), end: int(count), type: 'int', condition: '<=' }, ({ i }) => {
         const offset = i.mul(stride).toVar();
         const a = load(offset).toVar();
         const b = load(offset.negate()).toVar();
-        const w = exp(float(offset.mul(offset)).div(sigma.mul(sigma).mul(-2))).toVar();
+        const w = bell(float(offset)).sub(tail).div(tail.oneMinus()).toVar();
         If(layer.equal(0), () => {
           layer.assign(select(a.y.greaterThan(b.y), a.x, select(b.y.greaterThan(0), b.x, 0)));
         });
         const counts = (s: Node<'vec2'>) => s.y.greaterThan(0).or(s.x.greaterThan(layer.sub(range))).select(w, 0);
-        cover.addAssign(a.y.add(b.y).mul(w));
+        // Another strand looks like more of the same to this one, and like nothing to a place beside both. Otherwise the
+        // corners where two strands cross would fill up.
+        const covers = (s: Node<'vec2'>) => select(layer.greaterThan(0).and(abs(s.x.sub(layer)).greaterThan(range)), min(s.y, here.y), s.y);
+        cover.addAssign(covers(a).add(covers(b)).mul(w));
         weight.addAssign(counts(a).add(counts(b)));
         // A nearer strand is left out together with the sample on the other side, so that it never bends this surface.
         const fits = (s: Node<'vec2'>) => select(s.y.greaterThan(0), smoothstep(range.negate(), range.mul(-0.6), s.x.sub(layer)), 1);
         const pair = w.mul(fits(a)).mul(fits(b)).toVar();
         for (const s of [a, b]) {
-          const share = w.mul(s.y).toVar();
+          const share = vote(w).mul(s.y).toVar();
+          own.addAssign(abs(s.x.sub(layer)).lessThanEqual(range).select(share, 0));
           near.addAssign(vec2(s.x, 1).mul(s.x.lessThan(layer.sub(range)).select(share, 0)));
           far.addAssign(vec2(s.x, 1).mul(s.x.greaterThan(layer.add(range)).select(share, 0)));
           // What lies far behind counts as just behind, which rounds the edge.
@@ -97,7 +113,7 @@ export function smoothing(source: Texture, coarse: Texture, look: FluidLook, alo
       });
       // Where two strands cross, the one that fills more of the surroundings wins. That smooths the line between them
       // and keeps it sharp. A pixel outside of the shapes votes for nobody.
-      const half = near.y.add(far.y).add(same.y).mul(0.5).toVar();
+      const half = near.y.add(far.y).add(own).mul(0.5).toVar();
       const mean = (sum: Node<'vec2'>) => sum.x.div(max(sum.y, 1e-6));
       const distance = select(near.y.greaterThan(half), mean(near), select(far.y.greaterThan(half), mean(far), select(same.y.greaterThan(1e-5), mean(same), layer)));
       const covered = cover.div(max(weight, 1e-5)).toVar();
