@@ -3,7 +3,7 @@
 
 import type { Vec3 } from '../../contracts/simulation';
 import {
-  between, EMISSION_BYTES, MAX_DISC, Nozzle, SlotRing, type Stream,
+  between, EMISSION_BYTES, layerStep, MAX_DISC, Nozzle, SlotRing, type Stream,
 } from '../../sim/fluid/emission';
 import { ALIVE, GENERATION_MASK, GENERATION_ONE, type Particles, random } from './particles';
 import type { Springs } from './springs';
@@ -59,6 +59,7 @@ export class Emitter {
     this.oldest = (first + count) % ring.budget;
     const speed = floats[7]!;
     const travelled = floats[11]!;
+    const step = layerStep(stream.radius, spacing);
     const drift = 12 + MAX_DISC * 4;
     const { position, velocity, mass, flags } = particles;
     for (let k = 0; k < count; k++) {
@@ -66,7 +67,7 @@ export class Emitter {
       // Every particle of the cross-section runs ahead of its layer by its own share of the step, so that the
       // falling stream stretches into an even thread instead of rings.
       const offset = 12 + (k % layer) * 4;
-      const along = travelled + (Math.floor(k / layer) + floats[offset + 3]!) * floats[drift + 3]!;
+      const along = travelled + (Math.floor(k / layer) + floats[offset + 3]!) * step;
       // A particle born this far down the stream has been falling since it passed the nozzle.
       const age = along / Math.max(speed, 0.1);
       for (let axis = 0; axis < 3; axis++) {
