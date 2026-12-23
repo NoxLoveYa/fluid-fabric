@@ -4,7 +4,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
-import type { Block } from '../../proto/block';
 import { TIERS, type SceneConfig, type TierId } from '../../proto/config';
 import { gridTriangles, tubeGrid } from '../../proto/geometry/fabricGrid';
 import type { Block } from '../../proto/block';
@@ -91,7 +90,7 @@ for (const tier of ['high', 'medium'] as const satisfies readonly TierId[]) {
     const columns = [Math.floor(1.16 / particleSpacing), Math.floor(0.56 / particleSpacing)] as const;
     await page.evaluate((block) => window.__proto!.spawn(block), {
       min: [-0.58, -1.0, -0.28], columns, count: maxParticles, aroundKnot: true,
-    } satisfies Block as Block);
+    } satisfies Block);
     await play(page, 'drag');
     await advance(page, 120);
     const times = await page.evaluate(() => window.__proto!.timedFrames(300));
@@ -157,7 +156,7 @@ test('G4 ink moves a stretched span and lets it return', async ({ page }) => {
   await advance(page, 120);
   const rest = await fabric(page);
   const count = 5000;
-  await page.evaluate((block) => window.__proto!.spawn(block), { min: [-0.12, 0.012, -0.12], columns: [20, 20], count } satisfies Block as Block);
+  await page.evaluate((block) => window.__proto!.spawn(block), { min: [-0.12, 0.012, -0.12], columns: [20, 20], count } satisfies Block);
   await advance(page, 240);
   const loaded = await fabric(page);
   let sag = 0;
