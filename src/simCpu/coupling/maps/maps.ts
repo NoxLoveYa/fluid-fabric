@@ -10,6 +10,7 @@ import { MAPS_BYTES, writeMaps } from '../../../sim/coupling/maps/params';
 import { type Wipe, wipeDistance } from '../../../sim/fluid/params';
 import { DEAD, smoothstep, type FabricSolver } from '../../fabric/solver';
 import { random } from '../../fluid/particles';
+import { uneven } from './uneven';
 
 /** Film of this thickness, soaked in by a fluid of full stain strength, leaves a full stain. */
 export const STAIN_FULL = 0.005;
@@ -112,8 +113,12 @@ export class CpuMaps {
     // At least two texels, so that no disc is a square.
     const rx = Math.min(WIDEST, Math.max(radius / du, 2));
     const ry = Math.min(WIDEST, Math.max(radius / dv, 2));
-    const cx = (cell % columns + u) * texels;
-    const cy = (Math.floor(cell / columns) + v) * texels;
+    const [atU, atV] = uneven(
+      (cell % columns + u) * texels / width, (Math.floor(cell / columns) + v) * texels / height,
+      du * width, dv * height, this.closedV,
+    );
+    const cx = atU * width;
+    const cy = atV * height;
     let count = 0;
     let sum = 0;
     for (let y = Math.ceil(cy - ry - 0.5), lastY = Math.floor(cy + ry - 0.5); y <= lastY; y++) {

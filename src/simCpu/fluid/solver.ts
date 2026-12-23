@@ -8,12 +8,13 @@ import type { PointerSample, Vec3 } from '../../contracts/simulation';
 import { contactRadius } from '../../sim/coupling/params';
 import { HALF_EXTENT, type DistanceField } from '../../geometry/distanceField';
 import type { Stream } from '../../sim/fluid/emission';
-import { type Wipe, wipeDistance } from '../../sim/fluid/params';
+import { type Poke, type Wipe, wipeDistance } from '../../sim/fluid/params';
 import { fluidNumbers, type FluidNumbers } from '../../sim/fluid/fluidParams';
 import { ObjectContact } from '../coupling/object';
 import { Density } from './density';
 import { Emitter } from './emit';
 import { Finalize } from './finalize';
+import { Jiggle } from './jiggle';
 import { Neighbours } from './neighbours';
 import { FluidOutput } from './output';
 import { ALIVE, FLUID_MASK, KERNEL, Particles } from './particles';
@@ -74,7 +75,10 @@ export class CpuFluid {
   private readonly finalize: Finalize;
   private readonly emitter: Emitter;
   private readonly object: ObjectContact;
+  private readonly jiggle: Jiggle;
   private readonly pointer = new PourPointer();
+  /** The held poke of this frame, which dents a firm fluid. */
+  private poke: Poke | null = null;
   /** Predicted positions by slot, for the sort. */
   private readonly guess: Float64Array;
   private readonly lattice: { density: number; gradients: number };
@@ -94,6 +98,7 @@ export class CpuFluid {
     this.spacing = spacing;
     this.particles = new Particles(capacity);
     this.output = new FluidOutput(capacity, spacing);
+    this.jiggle = new Jiggle(capacity, field, spacing, contactRadius(spacing));
     this.neighbours = new Neighbours(capacity);
     this.density = new Density(capacity, this.neighbours.other.length);
     this.springs = new Springs(capacity);
@@ -160,6 +165,7 @@ export class CpuFluid {
   clear(): void {
     this.particles.clear();
     this.springs.clear();
+    this.jiggle.clear();
     this.emitter.clear();
     this.pointer.clear();
     this.output.clear();
@@ -176,6 +182,7 @@ export class CpuFluid {
       this.finalize.plan(this.fluids);
     }
     this.gravity = gravity;
+    this.poke = this.pointer.poke(this.field, settings['tool.radius'], settings['tool.strength']);
     this.substeps = substeps;
     this.substep = 0;
     this.pour = this.pointer.stream(this.field, settings, gravity, seconds);
@@ -253,17 +260,20 @@ export class CpuFluid {
     const rest = this.lattice.density;
     const relaxation = (0.2 * this.lattice.gradients) / rest ** 2;
     // One density iteration, one fewer than on the GPU: the budget of a tick does not hold two.
-    density.solve(particles, neighbours, spacing, rest, relaxation);
+    density.solve(particles, neighbours, spacing, rest, relaxation, fluids);
     // Springs are made every other substep; both ends stay near each other for longer than that.
     springs.step(particles, neighbours, fluids, spacing, (this.done & 1) === 0);
-    object.apply(particles);
+    object.apply(particles, fluids);
     contact?.apply(particles);
     object.velocity(particles, fluids, dt, (1.2 * spacing) / dt, Math.imul(this.seed + 1, 0x9e3779b1) + this.done);
     contact?.velocity(particles, fluids, dt);
+    this.jiggle.step(particles, springs.joined, fluids, dt, this.poke);
     const last = this.substep === this.substeps;
     // The drawn shapes take the flags of the contacts, which finalize removes from the slots but not from here.
     this.finalize.run(particles, neighbours, fluids, spacing, dt, ADDED_SPEED, last);
-    if (last) this.output.update(particles, neighbours, this.finalize.spread, this.nozzle?.position ?? null);
+    if (last) {
+      this.output.update(particles, neighbours, this.finalize.spread, this.nozzle?.position ?? null, this.jiggle, fluids);
+    }
   }
 
   /** How full each particle's surroundings are, as a share of the rest density. For the tests. */

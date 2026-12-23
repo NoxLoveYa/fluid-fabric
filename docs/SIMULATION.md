@@ -65,7 +65,7 @@ A particle that rests on the fabric transfers mass into maps in the uv space of 
 | `filmMap` | `rgba16float` | Wet layer on top: colour and thickness |
 | `moistureMap` | `rg16float` | Moisture and gloss |
 
-Each tick, what particles give up is drawn as soft discs, added into all three maps at once. Then a pass over a quarter of the uv rows, in turn, spreads moisture and pigment along the threads (wicking), lets the film creep downhill, and dries it. Pigment moves only while the fibres are moist, which feathers edges. Splatter specks come from the impact: a fast hit throws a tiny particle whose whole mass becomes stain where it lands.
+Each tick, what particles give up is drawn as soft discs, added into all three maps at once. Then a pass over a quarter of the uv rows, in turn, spreads moisture and pigment along the threads (wicking), lets the film creep downhill, and dries it. Pigment moves only while the fibres are moist, which feathers edges. The fabric takes fluid up unevenly: each deposit lands a little off its particle, by smooth noise fixed on the fabric (`uneven.wgsl`, CPU port `uneven.ts`; two patch sizes in world units, no seam, nothing over an open end). Without it a stain ends on a grid column, because fluid runs straight down those. Splatter specks come from the impact: a fast hit throws a tiny particle whose whole mass becomes stain where it lands.
 
 The object has no usable uv for an arbitrary upload. Its wetness lives in `objectFilm`, an RGBA8 volume of the SDF's resolution. Particles that touch write the voxels there, and a 32nd of it dries each tick.
 

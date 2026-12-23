@@ -3,6 +3,8 @@
 // flat on a surface.
 
 import type { Vec3 } from '../../contracts/simulation';
+import type { FluidNumbers } from '../../sim/fluid/fluidParams';
+import type { Jiggle } from './jiggle';
 import { FLUID_MASK, ON_FABRIC, ON_OBJECT, SIDE_MASK, SIDE_SHIFT, SPLATTER, type Particles } from './particles';
 import type { Neighbours } from './neighbours';
 
@@ -44,8 +46,14 @@ export class FluidOutput {
     this.count = 0;
   }
 
-  /** After the last substep of a frame, before the flags of the contacts are gone from `particles.bits`. */
-  update(particles: Particles, neighbours: Neighbours, spread: Float64Array, nozzle: Vec3 | null): void {
+  /**
+   * After the last substep of a frame, before the flags of the contacts are gone from `particles.bits`. What wobbles
+   * is drawn where `jiggle` puts it, not where the solver has it.
+   */
+  update(
+    particles: Particles, neighbours: Neighbours, spread: Float64Array, nozzle: Vec3 | null, jiggle: Jiggle,
+    fluids: readonly FluidNumbers[],
+  ): void {
     const { x, bits, share, slot, velocity, live } = particles;
     const { particlePosition: position, particleAxis: axis, particleVelocity: out, particleContact: contact } = this.arrays;
     for (let i = 0; i < live; i++) {
@@ -61,9 +69,13 @@ export class FluidOutput {
         const way = a * a + b * b + c * c;
         if (way < SPOUT_LENGTH * SPOUT_LENGTH) radius *= SPOUT_SHARE + (1 - SPOUT_SHARE) * Math.sqrt(way) / SPOUT_LENGTH;
       }
-      position[at] = x[i * 3]!;
-      position[at + 1] = x[i * 3 + 1]!;
-      position[at + 2] = x[i * 3 + 2]!;
+      const px = x[i * 3]!, py = x[i * 3 + 1]!, pz = x[i * 3 + 2]!;
+      const fluid = fluids[flags & FLUID_MASK]!;
+      if (!(fluid.firm > 0 && jiggle.draw(slot[i]!, fluid, px, py, pz, position, at))) {
+        position[at] = px;
+        position[at + 1] = py;
+        position[at + 2] = pz;
+      }
       position[at + 3] = radius;
       this.axisOf(spread, i, axis, at);
       out[at] = velocity[s]!;
