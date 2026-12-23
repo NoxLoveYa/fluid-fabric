@@ -33,11 +33,12 @@ export function checkFile(slot: AssetSlot, file: Pick<File, 'name' | 'type' | 's
 }
 
 const MODEL_PROBLEMS: Readonly<Record<ObjectLoadErrorCode, string>> = {
-  'unsupported-format': 'This is not a model the app can read. Use a GLB or OBJ file.',
+  // Another type of file never gets as far as the loader, so this is about what is inside.
+  'unsupported-format': 'This model is compressed, and the app cannot unpack it. Export it again without Draco or Meshopt.',
   'too-large': `This model is too large. The limit is ${UPLOAD_MAX_BYTES / 2 ** 20} MB.`,
   'too-many-triangles': 'This model has too many triangles. The limit is 500,000, so simplify it first.',
   empty: 'This file holds no surface that the fabric could cover.',
-  'parse-failed': 'This model is damaged, or it uses compression. Export it again without Draco or Meshopt.',
+  'parse-failed': 'This model could not be read. Export it again as one GLB file with everything inside, because files that it points to are not loaded.',
 };
 export function describeFileProblem(error: unknown): string {
   if (error instanceof ObjectLoadError) return MODEL_PROBLEMS[error.code];

@@ -28,6 +28,9 @@ const PROBLEMS = {
 
 export function createLooks({ store, saves, hasFile, onToggle }: Parts) {
   let open = false;
+  /** Pictures that still have to be painted. One for each frame, so that the scene goes on moving. */
+  const waiting: (() => void)[] = [];
+  let painting = false;
   const presets = PRESETS.map(({ id, name, patch }) => createTile(id, name, patch));
   let own: Tile[] = [];
 
@@ -47,9 +50,6 @@ export function createLooks({ store, saves, hasFile, onToggle }: Parts) {
 
   // ---------- pictures ----------
 
-  /** Painted one at a time, so that the scene goes on moving. */
-  const waiting: (() => void)[] = [];
-  let painting = false;
   function paintNext(): void {
     painting = waiting.length > 0 && open;
     element.toggleAttribute('data-painting', painting);
