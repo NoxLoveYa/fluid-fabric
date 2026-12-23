@@ -1,17 +1,18 @@
 // Which snapshot of fabricState holds which state: a ring of undo steps, one per stroke that tore something.
 
 export const UNDO_STEPS = 8;
-/** One more than the undo steps, so that the snapshot of a stroke under way never overwrites one of them. */
-export const SNAPSHOT_SLOTS = UNDO_STEPS + 1;
+/** Besides the undo steps, room for the strokes whose tears are not reported yet. */
+export const SNAPSHOT_SLOTS = UNDO_STEPS + 4;
 
 export class TearHistory {
-  private head = 0;
-  private count = 0;
+  /** Slots of the undo steps, the oldest first. */
+  private steps: number[] = [];
+  /** Strokes of which no tear is reported yet, the oldest first. */
+  private waiting: { serial: number; slot: number }[] = [];
   private stroke = 0;
-  private kept = 0;
 
   get depth(): number {
-    return this.count;
+    return this.steps.length;
   }
 
   /** The number of the stroke under way, for `commit`. */
@@ -22,32 +23,36 @@ export class TearHistory {
   /** A new stroke begins: the slot to copy the present state into. */
   begin(): number {
     this.stroke++;
-    return this.head;
+    const used = new Set([...this.steps, ...this.waiting.map((each) => each.slot)]);
+    // With no slot free, the oldest waiting stroke gives up its own: it has torn nothing in all that time.
+    if (used.size === SNAPSHOT_SLOTS) used.delete(this.waiting.shift()!.slot);
+    let slot = 0;
+    while (used.has(slot)) slot++;
+    this.waiting.push({ serial: this.stroke, slot });
+    return slot;
   }
 
   /** The stroke of this number tore something. True when that adds an undo step. */
   commit(serial: number): boolean {
-    if (serial !== this.stroke || serial === 0 || serial === this.kept) return false;
-    this.kept = serial;
-    this.head = (this.head + 1) % SNAPSHOT_SLOTS;
-    this.count = Math.min(UNDO_STEPS, this.count + 1);
+    const at = this.waiting.findIndex((each) => each.serial === serial);
+    if (at < 0) return false;
+    // Reports come in order, so the strokes before this one tore nothing.
+    this.steps.push(this.waiting.splice(0, at + 1)[at]!.slot);
+    if (this.steps.length > UNDO_STEPS) this.steps.shift();
     return true;
   }
 
   /** Takes back the last step: the slot to restore, or null when there is none. */
   undo(): number | null {
-    if (this.count === 0) return null;
-    this.count--;
-    this.head = (this.head + SNAPSHOT_SLOTS - 1) % SNAPSHOT_SLOTS;
-    // What the stroke under way still tears belongs to no step.
-    this.stroke++;
-    this.kept = this.stroke;
-    return this.head;
+    const slot = this.steps.pop();
+    if (slot === undefined) return null;
+    // What a stroke under way still tears belongs to no step.
+    this.waiting = [];
+    return slot;
   }
 
   clear(): void {
-    this.count = 0;
-    this.stroke++;
-    this.kept = this.stroke;
+    this.steps = [];
+    this.waiting = [];
   }
 }
