@@ -30,7 +30,9 @@ const GUIDE_LOSS = 0.7;
 const GUIDE_BROKEN = 8;
 const RUN_LENGTH = [0.1, 0.35] as const;
 const RUN_MOST = 0.3;
-const RUNG_EVERY = 3;
+// Cells of the lite grid are about four times as long along v as on High. So a rung every other row, not every third,
+// and the hole where a ladder began is one row long, not five: else the hole is all that a short run shows.
+const RUNG_EVERY = 2;
 /** Rows that a ladder runs in a second, each way (tearing/tearing.ts). */
 const RUN_SPEED = 80;
 /** After an undo, fabric farther than this from its place is put back. */
@@ -381,7 +383,7 @@ export class CpuTearing {
     }
   }
 
-  /** A run of fine knit drops its stitches: a strip three cells wide along v, in which every third row keeps a rung. */
+  /** A run of fine knit drops its stitches: a strip three cells wide along v, in which every other row keeps a rung. */
   private ladder(v: number, start: number): void {
     const { columns, state } = this.fabric;
     const [du, dv] = this.away(start, v % columns, Math.floor(v / columns));
@@ -391,13 +393,13 @@ export class CpuTearing {
     const far = Math.abs(dv);
     if (reach <= 0 || far > reach) return;
     // A small round hole where it began, and a point at each end.
-    let wide = far <= 2 ? 2 : 1;
+    let wide = far === 0 ? 2 : 1;
     if (far > reach - 2) wide = 0;
     if (Math.abs(du) > wide) return;
     const row = dv + 3000;
     const jitter = this.hash(start, Math.floor(row / RUNG_EVERY)) < 0.3 ? 1 : 0;
     state[v] = state[v]! | RUN;
-    if (far > 2 && row % RUNG_EVERY === jitter) return;
+    if (far > 0 && row % RUNG_EVERY === jitter) return;
     if ((state[v]! & DEAD) !== 0) return;
     state[v] = state[v]! | DEAD;
     this.news.broken++;
