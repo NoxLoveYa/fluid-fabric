@@ -54,6 +54,7 @@ const settle = (page: Page) => page.evaluate(async () => {
   await Promise.allSettled(running.map(({ finished }) => finished));
 });
 async function shoot(page: Page, name: string): Promise<void> {
+  await expect(page.locator('#notice:visible', { hasText: 'Preparing' })).toHaveCount(0);
   await settle(page);
   await page.screenshot({ path: `${SHOTS}${name}.png` });
   await copyFile(`${SHOTS}${name}.png`, join(COPIES, `${name}.png`));
@@ -315,6 +316,7 @@ test('a dropped picture goes where it is dropped, and a dropped model becomes th
     transfer.items.add(new File([Uint8Array.from(atob(data!), (char) => char.charCodeAt(0))], title!, { type: mime! }));
     document.querySelector(at!)!.dispatchEvent(new DragEvent(event!, { bubbles: true, cancelable: true, dataTransfer: transfer }));
   }, [type, target, name, mimeType, buffer.toString('base64')]);
+  await pour(page);
   const rings = await picture(page, 'rings.png', '#ff5a1c', '#ffe9dc');
   await drag('dragenter', '#scene', rings);
   await drag('dragover', '[data-slot="objectDecal"]', rings);
@@ -389,6 +391,33 @@ test('V records a WebM that plays and knows its length', async ({ page }) => {
   expect([video.videoWidth, video.videoHeight]).toEqual([1920, 1080]);
   await expect(page.getByRole('button', { name: 'Record video' })).toBeVisible();
   await noErrors();
+});
+
+// ---------- quality ----------
+
+test('a tier change keeps the settings, and the library goes on working', async ({ page }) => {
+  const { noErrors } = await open(page);
+  await page.keyboard.press('d');
+  const before = await settingsOf(page);
+  await page.evaluate(() => window.__fluidFabric!.patchSettings({ 'quality.tier': 'high' }));
+  await advance(page, 3);
+  expect(await settingsOf(page)).toEqual({ ...before, 'quality.tier': 'high' });
+  await pour(page);
+  expect(await page.evaluate(() => window.__fluidFabric!.simulation.stats.liveParticles)).toBeGreaterThan(0);
+  await noErrors();
+});
+
+test('under load the picture gets smaller by itself', async ({ page }) => {
+  // The normal frame loop, with a simulation that says it takes 30 ms for each tick.
+  const errors = collectErrors(page);
+  const canvasWidth = () => page.evaluate(() => document.querySelector('canvas')!.width);
+  await page.setViewportSize({ width: 1000, height: 600 });
+  await page.goto(`${server.url}?sim=stub&simMs=30`);
+  await expect.poll(canvasWidth, { timeout: 20_000 }).toBe(700);
+  await page.goto(`${server.url}?sim=stub&simMs=0.2`);
+  await expect(page.locator('.library-bar')).toBeVisible();
+  await expect.poll(canvasWidth).toBe(1000);
+  expect(errors).toEqual([]);
 });
 
 // ---------- pictures for the eye ----------

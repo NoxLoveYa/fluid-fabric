@@ -93,7 +93,8 @@ export function createFiles({ store, files, panel, show }: Parts) {
   // ---------- dropping ----------
 
   const zones = [...IMAGE_SLOTS, 'objectModel' as const].map((slot) => el('div', { class: 'drop-zone', 'data-slot': slot },
-    libraryIcon(slot === 'objectModel' ? 'file' : 'picture'), el('strong', {}, PLACES[slot].title), el('span', {}, PLACES[slot].text)));
+    el('div', { class: 'drop-card' }, libraryIcon(slot === 'objectModel' ? 'file' : 'picture'), el('strong', {}, PLACES[slot].title),
+      el('span', {}, PLACES[slot].text))));
   const overlay = el('div', { class: 'drop-zones', hidden: true }, ...zones);
   const zoneAt = (event: DragEvent) => (event.target as Element).closest<HTMLElement>('.drop-zone');
   const mark = (zone: HTMLElement | null) => zones.forEach((one) => one.classList.toggle('over', one === zone));

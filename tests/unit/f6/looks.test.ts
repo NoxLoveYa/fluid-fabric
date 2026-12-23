@@ -169,3 +169,14 @@ it('gives the same looks for the same seed', () => {
   expect(a).not.toEqual(c);
   expect(differences({ ...defaultSettings(), ...a })).not.toEqual({});
 });
+
+it('keeps objects away from the colours of skin', () => {
+  const next = createRandomiser(createRandom(21));
+  const looks = [...PRESETS.map(({ patch }) => patch), ...Array.from({ length: 1000 }, next)];
+  for (const { 'object.color': colour } of looks) {
+    const [r, g, b] = [1, 3, 5].map((at) => parseInt(colour!.slice(at, at + 2), 16)) as [number, number, number];
+    const hue = r > g && g >= b ? (60 * (g - b)) / (r - b) : null;
+    const saturation = (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(r, g, b);
+    expect(hue !== null && hue > 8 && hue < 38 && saturation > 0.22 && saturation < 0.75 && r > 70, colour).toBe(false);
+  }
+});

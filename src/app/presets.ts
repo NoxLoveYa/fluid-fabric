@@ -43,14 +43,14 @@ export const PRESETS: readonly Preset[] = [
     },
   },
   {
-    // Breakfast: oat wool on an eggshell vase, yolk that hangs in strings, a pale blue morning.
+    // Breakfast: oat wool on a blue glazed vase, yolk that hangs in strings, a pale blue morning.
     id: 'soft-boiled', name: 'Soft Boiled',
     patch: {
       ...FABRIC_TYPE_PATCH.knit,
       ...fluids('glue', { ink: '#e2571c', water: '#e6f3fb', glue: '#ffae0d', jelly: '#ff8a3c' }),
       'fluid.glue.viscosity': 0.68, 'fluid.glue.gloss': 0.95, 'fluid.glue.transparency': 0.3, 'pour.radius': 0.034, 'pour.speed': 0.9,
-      'fabric.type': 'knit', 'fabric.color': '#efe4cf', 'fabric.netSize': 0.06,
-      'object.kind': 'vase', 'object.color': '#c98f66', 'object.roughness': 0.6, 'object.metalness': 0, 'object.clearcoat': 0.1,
+      'fabric.type': 'knit', 'fabric.color': '#ebe8df', 'fabric.netSize': 0.06,
+      'object.kind': 'vase', 'object.color': '#3f7fa3', 'object.roughness': 0.3, 'object.metalness': 0, 'object.clearcoat': 0.7,
       ...background('gradient', '#c3dcea', '#92bbd3'),
       'light.environment': 'softbox', 'light.intensity': 1.1, 'light.rotation': 330, 'light.key': 2,
       'post.exposure': 0.05, 'post.toneMapping': 'neutral', 'post.bloom': 0.1, 'post.grain': 0.03, 'post.vignette': 0.1,
@@ -71,16 +71,16 @@ export const PRESETS: readonly Preset[] = [
     },
   },
   {
-    // Bronze behind nylon as thin as smoke, in the last sun, with honey that takes its time.
+    // A bottle-green glaze behind nylon as thin as smoke, an ochre wall in the last sun, and honey that takes its time.
     id: 'slow-honey', name: 'Slow Honey',
     patch: {
       ...FABRIC_TYPE_PATCH.nylon,
-      ...fluids('glue', { ink: '#7a2a06', water: '#ffe6bd', glue: '#e8930c', jelly: '#c9540a' }),
-      'fluid.glue.viscosity': 0.88, 'fluid.glue.transparency': 0.72, 'fluid.glue.gloss': 1, 'fluid.glue.stringiness': 1,
+      ...fluids('glue', { ink: '#7a2a06', water: '#ffe6bd', glue: '#ffae1a', jelly: '#c9540a' }),
+      'fluid.glue.viscosity': 0.88, 'fluid.glue.transparency': 0.5, 'fluid.glue.gloss': 1, 'fluid.glue.stringiness': 1,
       'pour.radius': 0.03, 'pour.speed': 0.7,
-      'fabric.type': 'nylon', 'fabric.color': '#26120a', 'fabric.sheerness': 0.72, 'fabric.sheen': 0.7,
-      'object.kind': 'statue', 'object.color': '#d98a45', 'object.roughness': 0.26, 'object.metalness': 1, 'object.clearcoat': 0.2,
-      ...background('gradient', '#6b3416', '#2e130a'),
+      'fabric.type': 'nylon', 'fabric.color': '#0c1a12', 'fabric.sheerness': 0.72, 'fabric.sheen': 0.7,
+      'object.kind': 'statue', 'object.color': '#1b5a3c', 'object.roughness': 0.2, 'object.metalness': 0, 'object.clearcoat': 1,
+      ...background('gradient', '#c79a2c', '#6e5012'),
       'light.environment': 'sunset', 'light.intensity': 1.3, 'light.rotation': 0, 'light.key': 3.2,
       'post.exposure': 0.2, 'post.toneMapping': 'neutral', 'post.bloom': 0.35, 'post.grain': 0.08, 'post.vignette': 0.3,
     },
@@ -108,7 +108,7 @@ export const PRESETS: readonly Preset[] = [
       'pour.radius': 0.016, 'pour.speed': 2.2, 'pour.height': 0.9,
       'fabric.type': 'fishnet', 'fabric.color': '#ff5a1c', 'fabric.netSize': 0.12, 'fabric.threadThickness': 0.09, 'fabric.sheen': 0.6,
       'object.kind': 'knot', 'object.color': '#aeb9c6', 'object.roughness': 0.09, 'object.metalness': 1, 'object.clearcoat': 0.3,
-      ...background('grid', '#141a24', '#33415a'),
+      ...background('grid', '#1f2a3c', '#4d6388'),
       'light.environment': 'night', 'light.intensity': 1.8, 'light.rotation': 0, 'light.key': 3.2,
       'post.exposure': 0.2, 'post.toneMapping': 'neutral', 'post.bloom': 0.4, 'post.grain': 0.08, 'post.vignette': 0.35,
     },
@@ -121,8 +121,8 @@ export const PRESETS: readonly Preset[] = [
       ...fluids('jelly', { ink: '#5c0014', water: '#ffd9dc', glue: '#ffe3d6', jelly: '#e3082f' }),
       'fluid.jelly.transparency': 0.62, 'fluid.jelly.gloss': 1, 'fluid.jelly.elasticity': 0.7, 'pour.radius': 0.032,
       'fabric.type': 'lace', 'fabric.color': '#16070a', 'fabric.netSize': 0.14, 'fabric.sheerness': 0.1,
-      'object.kind': 'vase', 'object.color': '#ff9f98', 'object.roughness': 0.3, 'object.metalness': 0, 'object.clearcoat': 0.7,
-      ...background('gradient', '#d4233a', '#a30f27'),
+      'object.kind': 'vase', 'object.color': '#f01c38', 'object.roughness': 0.3, 'object.metalness': 0, 'object.clearcoat': 0.7,
+      ...background('gradient', '#c01a33', '#7d0b20'),
       'light.environment': 'softbox', 'light.intensity': 1.05, 'light.rotation': 0, 'light.key': 2.2,
       'post.exposure': 0.05, 'post.toneMapping': 'neutral', 'post.bloom': 0.2, 'post.grain': 0.05, 'post.vignette': 0.2,
     },

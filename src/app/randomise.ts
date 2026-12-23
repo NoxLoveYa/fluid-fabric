@@ -143,6 +143,8 @@ const PIGMENTS: readonly Pigment[] = [
 /** The poured colour is the accent, so it keeps this distance from the wall, in degrees of hue. */
 const ACCENT_DISTANCE = 80;
 const distance = (a: number, b: number) => 180 - Math.abs((Math.abs(a - b) % 360) - 180);
+/** Peach, tan and brown look like skin under a sheer fabric, so an object turns to pink or yellow there. */
+const offSkin = (hue: number) => (hue % 360 < 15 || hue % 360 > 90 ? hue : hue % 360 < 50 ? 350 : 98);
 /** Glue is milky and water nearly clear, whatever their hue is. */
 const FLUID_COLOURS: Readonly<Record<FluidId, (pigment: Pigment) => HexColor>> = {
   ink: ({ hue, light, chroma }) => oklch(light, chroma, hue),
@@ -175,7 +177,7 @@ export function createRandomiser(random: Random): () => SettingsPatch {
     const backChroma = between(idea.back.chroma);
     const colorA = oklch(backLight, backChroma, hue);
     const colorB = oklch(backLight - between(idea.fall), backChroma * 1.15, hue + between([-18, 18]));
-    const body = tone(idea.body, hue + pick(idea.object));
+    const body = tone(idea.body, offSkin(hue + pick(idea.object)));
     const fabric = apart(idea.fabric, hue + pick([0, 0, 30]), [colorA, colorB, body]);
     const wall = hue;
     const pigment = pick(PIGMENTS.filter((one) => distance(one.hue, wall) >= ACCENT_DISTANCE));

@@ -7,13 +7,14 @@ import { createGpuContext, describeAdapter, NoGraphicsError } from './app/gpuCon
 import { loadObject, loadWeaveTile } from './app/loadObject';
 import { OrbitCamera } from './app/orbitCamera';
 import { FILE_SETTINGS } from './app/persistence';
+import { levelsOf, QualityController, TierProbe, type FittingTier } from './app/qualityController';
 import { SceneInput } from './app/sceneInput';
 import { SettingsStore } from './app/settingsStore';
 import { addShortcuts } from './app/shortcuts';
 import { collectErrors, installTestHook, type Shell } from './app/testHook';
 import type { ObjectSource } from './contracts/geometry';
 import type { AssetSlot } from './contracts/persistence';
-import { TIER_SPECS } from './contracts/quality';
+import { TICK_RATE, TIER_SPECS } from './contracts/quality';
 import { FLUID_IDS, SETTINGS_SCHEMA, type SettingKey } from './contracts/settings';
 import type { SimError, Simulation } from './contracts/simulation';
 import { createStage } from './render';
@@ -27,6 +28,7 @@ const errors = isTest ? collectErrors() : [];
 const useStub = parameters.get('sim') === 'stub';
 /** Loading that is shorter than this is not worth a message. */
 const QUIET_LOADING_MS = 300;
+const LOADING_MESSAGE = 'Preparing the scene…';
 
 start().catch((error: unknown) => {
   hideLoading();
@@ -52,12 +54,20 @@ async function start(): Promise<void> {
   let object = await loadObject(shown);
   let canvas = document.querySelector('canvas')!;
   let context = await createGpuContext(canvas, parameters.get('backend') === 'webgl2');
-  let tier = chooseTier(context, settings['quality.tier'], parameters.get('tier'));
+  /** The tier that fits this machine. Null until it has been measured. */
+  let fitting: FittingTier | null = null;
+  let tier = wantedTier();
+  let quality = new QualityController(levelsOf(tier));
   /** True from a fatal error until the restart is complete. No frame runs in that time. */
   let stopped = false;
   let simulation = await build();
   let stage = await openStage();
   watchDevice();
+
+  function wantedTier() {
+    const setting = settings['quality.tier'];
+    return chooseTier(context, setting === 'auto' && fitting ? fitting : setting, parameters.get('tier'));
+  }
 
   async function build(): Promise<Simulation> {
     const built = await createSimulation({ context, object, settings: { ...settings }, tier, seed }, useStub);
@@ -117,8 +127,10 @@ async function start(): Promise<void> {
     canvas.replaceWith(fresh);
     canvas = fresh;
     context = await createGpuContext(canvas, context.backend === 'webgl2');
-    tier = chooseTier(context, settings['quality.tier'], parameters.get('tier'));
+    tier = wantedTier();
+    quality = new QualityController(levelsOf(tier));
     simulation = await build();
+    touched = false;
     stage = await openStage();
     watchDevice();
     camera.replaceCamera(stage.camera);
@@ -126,7 +138,10 @@ async function start(): Promise<void> {
     stopped = false;
   }
 
+  /** True when the user has done something in the scene that a new simulation would clear. */
+  let touched = false;
   function reset(): void {
+    touched = false;
     simulation.dispatch({ type: 'reset', scope: 'all' });
   }
 
@@ -135,12 +150,19 @@ async function start(): Promise<void> {
 
   // Loading runs one at a time and in order. The frame loop goes on with the old object until the new one is there.
   let loading: Promise<void> = Promise.resolve();
+  let tasks = 0;
   function load(task: () => Promise<void>): void {
     enqueue(task).catch((error: unknown) => notify(messageOf(error)));
   }
   function enqueue(task: () => Promise<void>): Promise<void> {
-    const slow = setTimeout(() => notify('Preparing the scene…'), QUIET_LOADING_MS);
-    const done = loading.then(task).finally(() => clearTimeout(slow));
+    const slow = setTimeout(() => notify(LOADING_MESSAGE), QUIET_LOADING_MS);
+    tasks++;
+    const done = loading.then(task).finally(() => {
+      tasks--;
+      clearTimeout(slow);
+      // The message has done its job, unless another one has taken its place.
+      if (document.querySelector('#notice')?.textContent === LOADING_MESSAGE) notify(LOADING_MESSAGE, { seconds: 0.2 });
+    });
     loading = done.catch(() => {});
     return done;
   }
@@ -182,17 +204,18 @@ async function start(): Promise<void> {
         if (settings[key] === needs && file && !pictures.has(slot)) await showPicture(slot, file);
       });
     }
-    if (changed.has('quality.tier') && !stopped) {
-      load(async () => {
-        tier = chooseTier(context, settings['quality.tier'], parameters.get('tier'));
-        const old = simulation;
-        simulation = await build();
-        stage.bind(simulation, object);
-        old.dispose();
-        resize();
-      });
-    }
+    if (changed.has('quality.tier') && !stopped) load(changeTier);
   });
+  async function changeTier(): Promise<void> {
+    tier = wantedTier();
+    quality = new QualityController(levelsOf(tier));
+    const old = simulation;
+    simulation = await build();
+    touched = false;
+    stage.bind(simulation, object);
+    old.dispose();
+    resize();
+  }
 
   const actions = {
     togglePause: () => state.update({ paused: !state.values.paused }),
@@ -228,12 +251,39 @@ async function start(): Promise<void> {
   });
 
   function resize(): void {
-    const { maxPixelRatio, fluidScale } = TIER_SPECS[tier];
-    stage.setResolution(innerWidth, innerHeight, Math.min(devicePixelRatio, maxPixelRatio), fluidScale);
+    const { sharpness, fluidScale, budget } = quality.level;
+    stage.setResolution(innerWidth, innerHeight, Math.min(devicePixelRatio, TIER_SPECS[tier].maxPixelRatio) * sharpness, fluidScale);
+    simulation.setBudget(budget);
     camera.resize(innerWidth / innerHeight);
   }
   addEventListener('resize', resize);
   resize();
+
+  // ---------- automatic quality ----------
+
+  const probe = new TierProbe();
+  /** GPU time of a frame at 60 Hz, or null when the browser does not tell it. */
+  let gpuMs: number | null = null;
+  let measured = 0;
+  function measureGpu(now: number): void {
+    if (now - measured < 250) return;
+    measured = now;
+    void stage.measure().then((render) => {
+      const tick = simulation.stats.gpuMsPerTick;
+      gpuMs = render === null || tick === null ? null : render + (tick.total * TICK_RATE) / 60;
+    });
+  }
+  function scaleQuality(seconds: number): void {
+    if (stopped || tasks > 0 || library.recording) return;
+    if (settings['quality.tier'] !== 'auto' || parameters.has('tier')) return;
+    if (context.backend === 'webgpu') {
+      fitting ??= probe.frame(seconds, gpuMs);
+      if (!fitting) return;
+      // A new tier clears the scene, so it waits until there is nothing to lose. Until then the levels help.
+      if (fitting !== tier && !touched) return load(changeTier);
+    }
+    if (quality.frame(seconds, gpuMs)) resize();
+  }
 
   const cameraForward = new Vector3();
   const down = new Vector3();
@@ -248,6 +298,7 @@ async function start(): Promise<void> {
     stage.camera.getWorldDirection(cameraForward);
     const gravity = gravityOf(settings);
     down.set(...gravity).transformDirection(stage.camera.matrixWorldInverse);
+    touched ||= pointers.heldTool() !== null;
     ui.frame(deltaSeconds, pointers.heldTool(), down.toArray());
     simulation.step({
       deltaSeconds,
@@ -287,8 +338,11 @@ async function start(): Promise<void> {
   }
   let last = performance.now();
   requestAnimationFrame(function loop(now) {
-    frame(Math.max(0, now - last) / 1000);
+    const seconds = Math.max(0, now - last) / 1000;
     last = now;
+    measureGpu(now);
+    scaleQuality(seconds);
+    frame(seconds);
     requestAnimationFrame(loop);
   });
 }
