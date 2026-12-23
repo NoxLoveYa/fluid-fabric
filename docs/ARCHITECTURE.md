@@ -62,7 +62,7 @@ One tick is 1/120 s. High and Medium use two substeps per tick, and Low uses one
 2. Hash the particles into cells of one kernel radius (2.2 spacings) with a counting sort, and copy the data in sorted order.
 3. Update the springs.
 4. Run two iterations of density constraint, spring correction and contact correction.
-5. Derive the velocity, then apply viscosity (XSPH), cohesion, adhesion and friction.
+5. Derive the velocity, with adhesion and friction against surfaces. Near a surface, the corrections of a substep may raise the speed by at most 0.02 units/s, so that drags fling little fluid. Then apply viscosity (XSPH) and cohesion.
 
 Slots are a ring: a new particle overwrites the oldest slot, so no free list is needed. An 8-bit generation number in each slot lets springs notice that their partner was replaced.
 
@@ -77,7 +77,7 @@ Every fluid runs the same kernels. Only these numbers differ, and `src/sim/fluid
 | Setting (0 to 1) | Physical value |
 |---|---|
 | `viscosity` v | XSPH rate `0.5 + 600 v³` per second, applied as `1 - exp(-rate * dt)` |
-| `stickiness` | Adhesion acceleration 0 to 60 units/s² within the contact band; tangential friction 0 to 0.95 |
+| `stickiness` | Adhesion acceleration 0 to 60 units/s² within two particle spacings of a surface (a narrower band let a hanging drop of glue fall off whole); tangential friction 0 to 0.95 |
 | `stringiness` | A spring breaks at a stretch of 1.1 to 4 |
 | `elasticity` | Spring stiffness 0 to full; the plastic flow time runs exponentially from 0.03 s to 60 s |
 | `surfaceTension` | Strength 0 to 1.2 of the [Akinci cohesion kernel](https://cg.informatik.uni-freiburg.de/publications/2013_SIGGRAPHASIA_surfaceTensionAdhesion.pdf) |
@@ -272,14 +272,16 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | Buffer | Element | Count | Content |
 |---|---|---|---|
 | `particlePosition` | `vec4f` | N | position, mass share (0 is dead) |
-| `particlePredicted` | `vec4f` | N | predicted position, bits: fluid index 2, side 2, on fabric 1, on object 1, generation 8 |
+| `particlePredicted` | `vec4f` | N | predicted position, bits: side 2 (2-3), contact and alive flags (4-11), generation 8 (16-23) |
 | `particleVelocity` | `vec4f` | N | velocity, density multiplier |
 | `particleContact` | `vec4f` | N | cell index (bits), position in the cell, signed distance |
-| `particleSpring` | `vec2u` | 8 N | partner slot and generation, rest length (bits) |
+| `particleSpring` | `vec2u` | 8 N, by slot | partner slot (bits 0-15), its generation (16-23), used (31); rest length (bits). The lower slot of a pair owns the spring |
 | `sortedPosition`, `sortedVelocity` | `vec4f` | N each | copies in cell order |
-| `sortedSlot` | `u32` | N | slot of each sorted entry |
+| `sortedSlot`, `slotSorted` | `u32` | N each | slot of each sorted entry, and sorted entry of each slot |
+| `particleNeighbours` | `u32` | 65 N | count and up to 64 indices, row by row (all first entries, then all second). A fluid at rest density has about 44 |
+| `particleAxis` | `vec4f` | N, by slot | ellipsoid axis and stretch for drawing |
 | `particleCellStart` | `u32` | 131,073 | counting sort table |
-| `particleDelta` | `vec4f` | N | position correction |
+| `particleDelta` | `atomic<i32>` | 4 N | fixed-point position correction; springs add to both ends |
 | `fabricPosition`, `fabricPrevious` | `vec4f` | V each | position, inverse mass; previous position, wet mass |
 | `fabricAnchor` | `vec4f` | V | place on the object, anchor stiffness |
 | `fabricRest` | `f32` | 6 V | rest lengths of the six constraints |
@@ -289,7 +291,7 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `tearSnapshot` | `u32` | 8 V | undo ring |
 | `looseThread` | `vec4f` | 2 × 8 per thread | position and previous position |
 
-On High, the particle buffers take about 12 MB, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB. Rules for all kernels:
+On High, the particle buffers take about 30 MB, more than half of it the neighbour lists, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB. Rules for all kernels:
 
 - At most eight storage buffers per shader stage, which is the default device limit.
 - No `shader-f16` and no subgroups, so that there is one code path.

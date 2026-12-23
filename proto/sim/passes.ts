@@ -6,6 +6,8 @@ import common from '../wgsl/common.wgsl?raw';
 import contactCode from '../wgsl/contact.wgsl?raw';
 import fabricCode from '../wgsl/fabric.wgsl?raw';
 import fluidCode from '../wgsl/fluid.wgsl?raw';
+import outputCode from '../wgsl/output.wgsl?raw';
+import springCode from '../wgsl/springs.wgsl?raw';
 import scanCode from '../wgsl/scan.wgsl?raw';
 import { FABRIC_CELLS, PARTICLE_CELLS, type SimBuffers } from './buffers';
 import type { SimParams } from './params';
@@ -21,11 +23,13 @@ export interface StepWork {
 }
 
 export async function createPasses(device: GPUDevice, buffers: SimBuffers, textures: Textures, params: SimParams, vertices: number) {
-  const [fabricModule, fluidModule, contactModule, scanModule] = await Promise.all([
+  const [fabricModule, fluidModule, contactModule, scanModule, springModule, outputModule] = await Promise.all([
     compileModule(device, 'fabric', common + fabricCode),
     compileModule(device, 'fluid', common + fluidCode),
     compileModule(device, 'contact', common + contactCode),
     compileModule(device, 'scan', scanCode),
+    compileModule(device, 'springs', common + springCode),
+    compileModule(device, 'output', common + outputCode),
   ]);
   const factory = new KernelFactory(device);
   const b = buffers;
@@ -95,6 +99,8 @@ export async function createPasses(device: GPUDevice, buffers: SimBuffers, textu
   const sortedVelocity = { buffer: b.sortedVelocity };
   const contact = { buffer: b.contact };
   const stats = { buffer: b.stats };
+  const springs = { buffer: b.springs };
+  const slotSorted = { buffer: b.slotSorted };
   const fabricEnd = { buffer: b.fabricCells };
   const fabricSorted = { buffer: b.fabricSorted };
 
@@ -109,11 +115,11 @@ export async function createPasses(device: GPUDevice, buffers: SimBuffers, textu
     return {
       integrateFirst: await inner(1),
       integrate: await inner(0),
-      emit: await fluid('emit', { 0: sim, 1: step, 2: slotPosition, 3: slotVelocity, 4: slotNearest }),
+      emit: await fluid('emit', { 0: sim, 1: step, 2: slotPosition, 3: slotVelocity, 4: slotNearest, 15: springs }),
       predict: await fluid('predict', { 0: sim, 1: step, 2: slotPosition, 3: slotVelocity, 14: stats }),
       count: await fluid('countParticles', { 0: sim, 1: step, 2: slotPosition, 3: slotVelocity, 5: cells }),
       scatter: await fluid('scatter', {
-        0: sim, 1: step, 2: slotPosition, 3: slotVelocity, 4: slotNearest, 5: cells, 7: predicted, 8: start, 9: sortedSlot,
+        0: sim, 1: step, 2: slotPosition, 3: slotVelocity, 4: slotNearest, 5: cells, 7: predicted, 8: start, 9: sortedSlot, 16: slotSorted,
       }),
     };
   }));
@@ -128,6 +134,16 @@ export async function createPasses(device: GPUDevice, buffers: SimBuffers, textu
   const finalize = await factory.create(fluidModule, 'finalize', {
     0: sim, 2: slotPosition, 3: slotVelocity, 4: slotNearest, 6: cells, 7: predicted, 9: sortedSlot,
     10: neighbours, 13: sortedVelocity,
+  });
+
+  const updateSprings = await factory.create(springModule, 'updateSprings', {
+    0: sim, 2: springs, 3: predicted, 4: sortedSlot, 5: slotSorted, 6: neighbours, 7: cells,
+  });
+  const solveSprings = await factory.create(springModule, 'solveSprings', {
+    0: sim, 2: springs, 3: predicted, 4: sortedSlot, 5: slotSorted, 7: cells, 8: delta,
+  });
+  const computeAxes = await factory.create(outputModule, 'computeAxes', {
+    0: sim, 2: predicted, 3: sortedSlot, 4: neighbours, 5: cells, 6: { buffer: b.axes },
   });
 
   const assignSide = await factory.create(contactModule, 'assignSide', {
@@ -151,6 +167,14 @@ export async function createPasses(device: GPUDevice, buffers: SimBuffers, textu
     normalsOnce(encoder: GPUCommandEncoder): void {
       const pass = encoder.beginComputePass();
       dispatch(pass, computeNormals, vertexGroups);
+      pass.end();
+    },
+
+    /** Ellipsoid axes for drawing, from the neighbour lists of the last substep. */
+    outputs(encoder: GPUCommandEncoder, timer: PassTimer, slots: number): void {
+      if (slots === 0) return;
+      const pass = timer.begin(encoder, 'output');
+      dispatch(pass, computeAxes, Math.ceil(slots / 64));
       pass.end();
     },
 
@@ -180,6 +204,7 @@ export async function createPasses(device: GPUDevice, buffers: SimBuffers, textu
         });
         run('coupling', (pass) => dispatch(pass, assignSide, slotGroups));
         run('fluid', (pass) => dispatch(pass, findNeighbours, slotGroups));
+        if (params.springs) run('springs', (pass) => dispatch(pass, updateSprings, slotGroups));
       }
       run('fabric', (pass) => {
         for (let inner = 0; inner < params.iterations; inner++) {
@@ -196,6 +221,7 @@ export async function createPasses(device: GPUDevice, buffers: SimBuffers, textu
           dispatch(pass, computeLambda, slotGroups);
           dispatch(pass, computeDelta, slotGroups);
         });
+        if (params.springSolve) run('springs', (pass) => dispatch(pass, solveSprings, slotGroups));
         run('coupling', (pass) => dispatch(pass, applyContact, slotGroups));
       }
       run('coupling', (pass) => dispatch(pass, computeVelocity, slotGroups));

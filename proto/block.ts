@@ -12,6 +12,53 @@ export interface Block {
   readonly aroundKnot?: boolean;
 }
 
+/** A ball of particles at rest spacing. */
+export interface Ball {
+  readonly centre: Vec3;
+  readonly radius: number;
+}
+
+export function ballPoints({ centre, radius }: Ball, spacing: number): Vec3[] {
+  const points: Vec3[] = [];
+  const n = Math.ceil(radius / spacing);
+  for (let y = -n; y <= n; y++) {
+    for (let z = -n; z <= n; z++) {
+      for (let x = -n; x <= n; x++) {
+        const d: Vec3 = [x * spacing, y * spacing, z * spacing];
+        if (Math.hypot(...d) <= radius) points.push([centre[0] + d[0], centre[1] + d[1], centre[2] + d[2]]);
+      }
+    }
+  }
+  return points;
+}
+
+/** A flat round pool: layers one spacing apart, from the top one downwards. */
+export interface Disc {
+  readonly top: Vec3;
+  readonly radius: number;
+  readonly layers: number;
+}
+
+export function discPoints({ top, radius, layers }: Disc, spacing: number): Vec3[] {
+  const points: Vec3[] = [];
+  const n = Math.ceil(radius / spacing);
+  for (let y = 0; y < layers; y++) {
+    for (let z = -n; z <= n; z++) {
+      for (let x = -n; x <= n; x++) {
+        if (Math.hypot(x, z) * spacing <= radius) points.push([top[0] + x * spacing, top[1] - y * spacing, top[2] + z * spacing]);
+      }
+    }
+  }
+  return points;
+}
+
+export type Shape = Block | Ball | Disc;
+
+export function shapePoints(shape: Shape, spacing: number): Vec3[] {
+  if ('layers' in shape) return discPoints(shape, spacing);
+  return 'radius' in shape ? ballPoints(shape, spacing) : blockPoints(shape, spacing);
+}
+
 export function blockPoints(block: Block, spacing: number): Vec3[] {
   const centre = block.aroundKnot ? knotCentreLine(512).points : [];
   const reach = TUBE_RADIUS + 0.03;
