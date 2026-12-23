@@ -1,7 +1,7 @@
 # Prototype results (P1 and P2)
 
 One PBF solver with springs runs ink, water, glue and jelly on a moving porous fabric. Gates are those of
-[ARCHITECTURE.md section 6](../docs/ARCHITECTURE.md#6-risks-and-prototype-gates). Raw values:
+[ARCHITECTURE.md section 6](../docs/ARCHITECTURE.md#6-riskiest-part-and-prototype). Raw values:
 `results.p2.json`. Run with `npm run perf -- p2`.
 
 Adapter: NVIDIA RTX 5080 (`nvidia blackwell`), headless Chromium with `channel: 'chromium'`.
@@ -113,7 +113,7 @@ stayed on it. Glue kept only 40-83% over two runs.
 - The glue thread is a thick neck, and it is drawn translucent where only spring capsules carry it.
 - A close view of a rope (`rope-ink-close`) shows a wavy outline and a translucent rim.
 - Glue follows a fast drag much worse than ink.
-- A prototype scene holds one fluid. ARCHITECTURE.md section 1 keeps a fluid index per particle.
+- A prototype scene holds one fluid. SIMULATION.md section 1 keeps a fluid index per particle.
 - The vertex shader draws capsules for every slot times eight; the app should compact them first.
 - G1 times the simulation only. Drawing cost is not measured. Medium has 0.21 ms left with glue.
 - G2 ran with ink and glue, G3 and G4 with ink only.

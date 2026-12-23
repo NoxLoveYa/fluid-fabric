@@ -2,7 +2,7 @@
 
 Part of [ARCHITECTURE.md](ARCHITECTURE.md). Buffers and bits that the simulation parts share.
 
-N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cells[1]` for a tube and `cells[0] * (cells[1] + 1)` for a sleeve. Outputs for the renderer are listed in [CONTRACTS.md](CONTRACTS.md#simulation).
+N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cells[1]` for a tube and `cells[0] * (cells[1] + 1)` for a sleeve. Outputs for the renderer are listed in [CONTRACTS-SIMULATION.md](CONTRACTS-SIMULATION.md#simulation).
 
 | Buffer | Element | Count | Content |
 |---|---|---|---|

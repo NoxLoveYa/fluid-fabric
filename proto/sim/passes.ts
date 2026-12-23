@@ -1,4 +1,4 @@
-// Builds every kernel and records the passes of one substep in the order of ARCHITECTURE.md section 1.
+// Builds every kernel and records the passes of one substep in the order of SIMULATION.md section 1.
 
 import { compileModule, dispatch, KernelFactory, type Kernel } from '../gpu/kernel';
 import type { PassTimer } from '../gpu/timing';

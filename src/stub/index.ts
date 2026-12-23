@@ -1,4 +1,4 @@
-// A stand-in for the simulation, described in docs/CONTRACTS.md, "Stub simulation". No physics accuracy.
+// A stand-in for the simulation, described in docs/CONTRACTS-SIMULATION.md, "Stub simulation". No physics accuracy.
 
 import { Vector3 } from 'three/webgpu';
 import type { ObjectMeshData } from '../contracts/geometry';
