@@ -60,7 +60,7 @@ One tick is 1/120 s. High and Medium use two substeps per tick, and Low uses one
 
 1. Apply gravity, tools and air; clamp the speed to 1.2 particle spacings per substep; predict positions.
 2. Hash the particles into cells of one kernel radius (2.2 spacings) with a counting sort, and copy the data in sorted order.
-3. Update the springs.
+3. Update the springs and tethers.
 4. Run two iterations of density constraint, spring correction and contact correction. The density correction also pushes apart two particles closer than 0.85 spacings, or cohesion squeezes a falling rope of ink to a hair.
 5. Derive the velocity, with adhesion and friction against surfaces. Near a surface, the corrections of a substep may raise the speed by at most 0.02 units/s, so that drags fling little fluid. Then apply viscosity (XSPH) and cohesion.
 
@@ -68,7 +68,9 @@ Slots are a ring: a new particle overwrites the oldest slot, so no free list is 
 
 ### Springs
 
-Each particle owns up to eight springs, stored as partner slot, generation and rest length. A spring forms when two particles of the same fluid come close and move against each other by less than 0.5 units/s, unless both are in flight (faster than 0.9 units/s, and neither has touched the object or the fabric). Springs made in a falling stream gather it into beads; springs made in the middle of an impact hold a lump compressed. Its rest length drifts toward the current length (plastic flow), and it breaks when it is stretched too far. A rest length is never shorter than the spacing, or springs made in an impact hold a lump of jelly compressed (G7 then read 4.8 to 5.0 % against its 5 %). A spring pushes and pulls with the stiffness from `elasticity`; a stretched one also pulls with a stiffness from `stringiness`, so `stringiness` alone gives longer strings. The method follows [Clavet et al. 2005](https://diglib.eg.org/items/7cad7994-b781-40ce-ad04-0bf61dc94279/full). It gives glue its strings and jelly its bounce.
+Each particle owns up to eight springs. A spring forms when two particles of the same fluid come close and move against each other by less than 0.5 units/s, unless both are in flight (faster than 0.9 units/s, and neither has touched the object or the fabric). Springs made in a falling stream gather it into beads; springs made in the middle of an impact hold a lump compressed. Its rest length drifts toward the current length (plastic flow), and it breaks when it is stretched too far. A rest length is never shorter than the spacing, for the same reason. The method follows [Clavet et al. 2005](https://diglib.eg.org/items/7cad7994-b781-40ce-ad04-0bf61dc94279/full).
+
+A chain of springs cannot carry a drop, so glue also has tethers (`shaders/threads.wgsl`). A drop sags from an overhang on one for `1.7 √k` s, at most `1.5 k` units deep (cap 1.55), with k = `max(0, s − 0.25) / 0.65 · (1 − e²)³`: ink and jelly get none. Each drop, and a stopped pour, draws one tapering strand of capsules. Tethers hang from fixed points, not from moving fabric.
 
 ### One solver, four fluids
 
@@ -77,14 +79,14 @@ Every fluid runs the same kernels. Only these numbers differ, and `src/sim/fluid
 | Setting (0 to 1) | Physical value |
 |---|---|
 | `viscosity` v | XSPH rate `4 + 600 v³` per second, applied as `1 - exp(-rate * dt)` |
-| `stickiness` | Adhesion acceleration 0 to 60 units/s² within two particle spacings of a surface (a narrower band let a hanging drop of glue fall off whole); tangential friction 0 to 0.95 per 1/30 s; elasticity raises it, so that a lump holds on where it lands |
+| `stickiness` | Adhesion acceleration 0 to 60 units/s² within two particle spacings of a surface (a narrower band let hanging glue fall off whole); tangential friction 0 to 0.95 per 1/30 s; elasticity raises it, so that a lump holds on where it lands |
 | `stringiness` s | A stretched spring pulls with at least stiffness `0.06 s²`; a spring breaks at a stretch of `1.1 + 2.9 s + elasticity` |
 | `elasticity` e | Spring stiffness `0.35 e^0.75` per iteration; the plastic flow time runs exponentially from 0.03 s to 60 s |
 | `surfaceTension` | Strength 0 to 1.2 of the [Akinci cohesion kernel](https://cg.informatik.uni-freiburg.de/publications/2013_SIGGRAPHASIA_surfaceTensionAdhesion.pdf) |
 | `density` | Particle mass relative to the fabric mass |
 | `dryingSpeed` | Film and moisture half-life, exponentially from 120 s to 4 s |
 
-Springs are skipped when both `stringiness` and `elasticity` are below 0.05, so water does not pay for them. A particle keeps its fluid index, so several fluids can be in the scene at once and a changed setting affects fluid that is already there. All fluids share the density solve. Between two fluids, viscosity takes the harmonic mean and cohesion half of the smaller one, and springs join only particles of one fluid.
+Springs are skipped when both `stringiness` and `elasticity` are below 0.05, so water does not pay for them. A particle keeps its fluid index, so fluids share a scene and a changed setting affects fluid already there. All fluids share the density solve. Between two fluids, viscosity takes the harmonic mean and cohesion half of the smaller one, and springs join only particles of one fluid.
 
 A thin fluid that hits hard throws off specks. A string is drawn for a spring of at least 1.6 spacings in a thin place (one end has 10 neighbours or fewer) whose ends are not both on a surface.
 

@@ -11,7 +11,7 @@ import { readBuffer } from '../../gpu/readback';
 import { between, EMISSION_BYTES, Nozzle, SlotRing, type Stream } from './emission';
 import { fluidNumbers } from './fluidParams';
 import { PARAMS_BYTES, writeParams, type Blow, type Wipe } from './params';
-import { createFluidResources, PARTICLE_CELLS, type FluidResources } from './resources';
+import { createFluidResources, PARTICLE_CELLS, TETHER_BYTES, type FluidResources } from './resources';
 import common from './shaders/common.wgsl?raw';
 import contactCode from './shaders/contact.wgsl?raw';
 import densityCode from './shaders/density.wgsl?raw';
@@ -21,11 +21,12 @@ import outputCode from './shaders/output.wgsl?raw';
 import scanCode from './shaders/scan.wgsl?raw';
 import sortCode from './shaders/sort.wgsl?raw';
 import springCode from './shaders/springs.wgsl?raw';
+import threadCode from './shaders/threads.wgsl?raw';
 
 const MODULES = {
   contact: common + contactCode, density: common + densityCode, emit: common + emitCode,
   finalize: common + finalizeCode, output: common + outputCode, scan: scanCode, sort: common + sortCode,
-  springs: common + springCode,
+  springs: common + springCode, threads: common + threadCode,
 };
 export type FluidModules = Record<keyof typeof MODULES, GPUShaderModule>;
 
@@ -93,6 +94,8 @@ export interface Fluid extends FluidResources {
 const IN_FLIGHT = 3;
 /** Strings that may appear before the CPU learns of them. */
 const STRING_MARGIN = 512;
+/** The tag of such a tether for shaders/threads.wgsl: the state TAIL, of whichever generation the slot holds. */
+const TAIL_TAG = 0x80000002;
 
 export async function createFluid(context: FluidContext, field: DistanceField, seed: number): Promise<Fluid> {
   const { renderer, factory, modules, tier } = context;
@@ -140,6 +143,8 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
   const delta = { buffer: b.delta };
   const springs = { buffer: b.springs };
   const counts = { buffer: b.counts };
+  const tether = { buffer: b.tether };
+  const nextTether = { buffer: b.nextTether };
   const kernel = (module: keyof FluidModules, entry: string, bindings: Record<number, GPUBindingResource>) =>
     factory.create(modules[module], entry, bindings);
 
@@ -185,6 +190,22 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
     19: { buffer: b.stringA }, 20: { buffer: b.stringB }, 21: counts,
   });
 
+  const findThreads = await kernel('threads', 'findThreads', {
+    0: p, 2: velocity, 5: predicted, 7: sortedSlot, 9: cells, 10: neighbourList, 15: sdfView, 16: sampler, 25: tether,
+    26: nextTether,
+  });
+  const keepThreads = await kernel('threads', 'keepThreads', {
+    0: p, 5: predicted, 7: sortedSlot, 9: cells, 15: sdfView, 16: sampler, 25: tether, 26: nextTether,
+  });
+  const holdThreads = await kernel('threads', 'holdThreads', { 0: p, 5: predicted, 7: sortedSlot, 9: cells, 25: tether });
+  const claimThreads = await kernel('threads', 'claimThreads', {
+    0: p, 5: predicted, 7: sortedSlot, 9: cells, 25: tether, 27: nextTether,
+  });
+  const drawThreads = await kernel('threads', 'drawThreads', {
+    0: p, 5: predicted, 7: sortedSlot, 9: cells, 19: { buffer: b.stringA }, 20: { buffer: b.stringB }, 21: counts, 25: tether,
+    27: nextTether,
+  });
+
   const ring = new SlotRing(capacity);
   const nozzle = new Nozzle();
   /** The pour of the last frame with a substep. */
@@ -193,6 +214,9 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
   const poured = new Set<FluidId>();
   let springsExist = false;
   let springsPull = false;
+  let threadsExist = false;
+  /** The newest layer of the stream: its first slots are the middle of it. */
+  let newest: { first: number; count: number; at: Vec3 } | null = null;
   let substepsDone = 0;
   const planned: { slots: number; groups: number }[] = [];
   let current = { slots: 0, groups: 0 };
@@ -213,6 +237,20 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
     device.queue.submit([encoder.finish()]);
   };
 
+  /** The pour stopped: the end of the stream stays tied to where the nozzle was, until that thread breaks. */
+  function cutOff(settings: Readonly<Settings>, dt: number): void {
+    if (!from || !newest || fluidNumbers(settings, from.fluid, dt).threadLife === 0) return;
+    const record = new ArrayBuffer(TETHER_BYTES);
+    new Float32Array(record).set(newest.at);
+    const words = new Uint32Array(record);
+    // The first particle of a layer is in the middle of the stream. One strand: several would hide each other.
+    const slot = newest.first % ring.budget;
+    words[5] = slot;
+    words[6] = TAIL_TAG;
+    device.queue.writeBuffer(b.tether, slot * TETHER_BYTES, record);
+    newest = null;
+  }
+
   return {
     ...resources,
     get live() {
@@ -228,6 +266,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
     plan({ substeps, dt, gravity, settings, pour, blow, wipe }) {
       planned.length = 0;
       if (!pour) {
+        cutOff(settings, dt);
         nozzle.stop();
         from = null;
       }
@@ -238,7 +277,11 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
           // A moving nozzle leaves its particles along the whole path since the last frame.
           const stream = between(from ?? pour, pour, (i + 1) / substeps);
           emitGroups = nozzle.emit(data, (at + PARAMS_BYTES) / 4, stream, ring, tier.particleSpacing, dt);
-          if (emitGroups > 0) poured.add(pour.fluid);
+          if (emitGroups > 0) {
+            poured.add(pour.fluid);
+            const [first, count] = new Uint32Array(data, at + PARAMS_BYTES, 2);
+            newest = { first: first!, count: count!, at: stream.position };
+          }
         }
         writeParams(data, at / 4, tier, settings, {
           dt, gravity, slots: ring.used, ring: ring.budget, blow, wipe,
@@ -250,6 +293,8 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
       const active = [...poured].map((id) => fluidNumbers(settings, id, dt)).filter((n) => n.springs);
       springsExist = active.length > 0;
       springsPull = active.some((n) => n.springStiffness > 0 || n.stringStiffness > 0);
+      // Stays on: only these kernels take the SAGS flag off again, also when no fluid pulls threads any more.
+      threadsExist ||= active.some((n) => n.threadLife > 0);
       if (substeps > 0) device.queue.writeBuffer(steps, 0, data, 0, substeps * stride);
     },
 
@@ -276,6 +321,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
     neighbours(pass) {
       overSlots(pass, findNeighbours);
       if (springsExist) overSlots(pass, updateSprings);
+      if (threadsExist) overSlots(pass, findThreads, keepThreads);
     },
 
     correct(pass) {
@@ -285,6 +331,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
 
     contact(pass) {
       overSlots(pass, applyContact);
+      if (threadsExist) overSlots(pass, holdThreads);
     },
 
     velocity(pass) {
@@ -303,9 +350,14 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
       encoder.clearBuffer(b.stringA);
       encoder.clearBuffer(b.stringB);
       encoder.clearBuffer(b.counts, 8, 8);
+      if (threadsExist) encoder.clearBuffer(b.nextTether, 0, capacity * 8);
       const compute = pass();
       dispatch(compute, writeParticles, Math.ceil(ring.used / 64));
       if (springsExist) dispatch(compute, findStrings, Math.ceil(ring.used / 64));
+      if (threadsExist) {
+        dispatch(compute, claimThreads, Math.ceil(ring.used / 64));
+        dispatch(compute, drawThreads, Math.ceil(ring.used / 64));
+      }
       compute.end();
       const last = (PARTICLE_CELLS - 1) * 4;
       encoder.copyBufferToBuffer(b.cells, last, b.particleArgs, 4, 4);
@@ -345,13 +397,14 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
       nozzle.stop();
       from = null;
       poured.clear();
-      springsExist = springsPull = false;
+      springsExist = springsPull = threadsExist = false;
+      newest = null;
       planned.length = 0;
       live = 0;
       epoch++;
       outputs.fluid.count = outputs.strings.count = 0;
       submit((encoder) => {
-        for (const buffer of [b.position, b.springs, b.cells, b.stringA, b.stringB]) encoder.clearBuffer(buffer);
+        for (const buffer of [b.position, b.springs, b.tether, b.cells, b.stringA, b.stringB]) encoder.clearBuffer(buffer);
         encoder.clearBuffer(b.counts, 4, 12);
         encoder.clearBuffer(b.particleArgs, 4, 4);
         encoder.clearBuffer(b.stringArgs, 4, 4);

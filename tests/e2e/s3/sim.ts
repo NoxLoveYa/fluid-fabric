@@ -282,8 +282,33 @@ async function rowsCovered(...[eye, at, fov, corners]: Look): Promise<number[]> 
   });
 }
 
+/**
+ * What the renderer gets: centre and radius of each live particle, and the strings. `drop` gives particles by slot,
+ * and comes back as their places in `particles`.
+ */
+async function drawn(drop: readonly number[]) {
+  const { buffers } = fluid();
+  const [particles, a, b, counts, sorted] = await Promise.all([
+    sim().readback('fluid.position'), floats(buffers.stringA), floats(buffers.stringB), words(buffers.counts),
+    words(buffers.slotSorted),
+  ]);
+  const strings = Math.min(counts[3]!, a.length / 4) * 4;
+  return { particles: particles!, a: a.slice(0, strings), b: b.slice(0, strings), drop: drop.map((slot) => sorted[slot]!) };
+}
+
+/** Particles that are tied to a thread. */
+async function threads(): Promise<number> {
+  const records = await words(fluid().buffers.tether);
+  let tied = 0;
+  for (let slot = 0; slot < fluid().outputs.fluid.count; slot++) {
+    const state = records[slot * 8 + 6]! & 3;
+    if (state === 1 || state === 2) tied++;
+  }
+  return tied;
+}
+
 const api = {
-  errors, settings, load, set, step, frames, settle, hold, pour, particles, view, surface, place, slots, sortOnly, remember, rowsCovered,
+  drawn, threads,  errors, settings, load, set, step, frames, settle, hold, pour, particles, view, surface, place, slots, sortOnly, remember, rowsCovered,
   stats: () => sim().stats,
   nozzle: () => sim().nozzle,
   counts: () => {

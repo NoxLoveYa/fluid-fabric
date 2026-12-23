@@ -15,6 +15,8 @@ const NEIGHBOUR_ROWS = 65;
 const SPRINGS_PER_PARTICLE = 8;
 /** Strings are thin places only, far fewer than the particles. */
 const STRINGS_PER_PARTICLE = 0.25;
+/** Bytes of the `Tether` struct of shaders/threads.wgsl. */
+export const TETHER_BYTES = 32;
 /** Six indices of a quad, and the instance count that the GPU fills in. */
 const DRAW_ARGS = [6, 0, 0, 0, 0];
 
@@ -25,6 +27,8 @@ export interface FluidResources {
     // By slot. position: xyz and mass share, 0 is dead. velocity: xyz and density over rest density.
     readonly position: GPUBuffer; readonly velocity: GPUBuffer; readonly flags: GPUBuffer; readonly springs: GPUBuffer;
     readonly slotSorted: GPUBuffer;
+    /** The thread of each particle, and the same in cell order while the substep finds them. */
+    readonly tether: GPUBuffer; readonly nextTether: GPUBuffer;
     // In cell order, of the last substep.
     readonly sortedPosition: GPUBuffer; readonly predicted: GPUBuffer; readonly sortedVelocity: GPUBuffer;
     readonly sortedSlot: GPUBuffer; readonly neighbours: GPUBuffer; readonly lambda: GPUBuffer; readonly delta: GPUBuffer;
@@ -72,6 +76,8 @@ export function createFluidResources(renderer: WebGPURenderer, pool: GpuPool, ti
       flags: buffer('flags', 1),
       springs: buffer('springs', SPRINGS_PER_PARTICLE * 2),
       slotSorted: buffer('slotSorted', 1),
+      tether: buffer('tether', TETHER_BYTES / 4),
+      nextTether: buffer('nextTether', TETHER_BYTES / 4),
       sortedPosition: buffer('sortedPosition', 4),
       predicted: buffer('predicted', 4),
       sortedVelocity: buffer('sortedVelocity', 4),

@@ -7,9 +7,10 @@ import { expect, test, type Page } from '@playwright/test';
 import { FLUID_IDS } from '../../src/contracts/settings';
 import { collectErrors } from '../helpers/errors';
 import { densityRatios, meanCompression } from '../helpers/meshMeasures';
-import { hangingReach, variation, type Patch } from '../perf/p2Measures';
+import { variation } from '../perf/p2Measures';
 import { startFluidServer } from './s3/server';
 import { SLAB } from './s3/objects';
+import { hanging } from './s3/threads';
 import type { SimApi } from './s3/sim';
 import type { AppServer } from '../helpers/server';
 
@@ -255,15 +256,19 @@ async function drip(settings: Record<string, number>, samples: number) {
       || Math.hypot(a, b - under, c) <= 0.075, Infinity);
     return y;
   }, { patch: settings, slab: SLAB });
-  // The measure of the prototype takes a patch of vertices: four of them at the level of the slab.
-  const patch: Patch = { size: 1, vertices: 2 };
-  const level = new Float32Array([0, bottom, 0, 0, 0, bottom, 0, 0, 0, bottom, 0, 0, 0, bottom, 0, 0]);
+  // How far the drawn shapes reach that are joined to the slab, to the centres of the lowest of them: a thread is held
+  // by tethers and drawn as capsules, which springs and particles alone do not show.
   const reach: number[] = [];
   const lowest: number[] = [];
+  await page.evaluate(() => window.s3!.frames(1));
   for (let sample = 0; sample < samples; sample++) {
-    const { position, springs } = await slots();
+    const drawn = await page.evaluate(async () => {
+      const s = await window.s3!.drawn([]);
+      return { particles: Array.from(s.particles), a: Array.from(s.a), b: Array.from(s.b) };
+    });
+    reach.push(hanging(drawn, bottom, 1.75, [], () => 0).length - 0.8 * SPACING);
+    const { position } = await slots();
     const alive = position.filter((_, i) => i % 4 === 3).map((w) => (w > 0 ? 1 : 0));
-    reach.push(hangingReach(position, alive, new Uint32Array(springs), level, patch, SPACING));
     lowest.push(Math.min(bottom, ...alive.map((a, i) => (a ? position[i * 4 + 1]! : bottom))) - bottom);
     await page.evaluate(() => window.s3!.frames(4));
   }

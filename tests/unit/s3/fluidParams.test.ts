@@ -31,4 +31,20 @@ describe('fluidNumbers', () => {
     expect(of('water').splash).toBeGreaterThan(0);
     expect(of('glue').splash).toBe(0);
   });
+
+  it('gives a thread to glue at its defaults, and none to the other fluids or without stringiness', () => {
+    expect((['ink', 'water', 'jelly'] as const).map((id) => of(id).threadLife)).toEqual([0, 0, 0]);
+    expect(of('glue').threadLife).toBeGreaterThanOrEqual(1);
+    expect(of('glue', { 'fluid.glue.stringiness': 0 }).threadLife).toBe(0);
+  });
+
+  it('makes the thread of every fluid longer with stringiness, up to a limit', () => {
+    for (const id of ['ink', 'water', 'glue'] as const) {
+      const depths = [0.5, 0.75, 1].map((s) => of(id, { [`fluid.${id}.stringiness`]: s }).threadDepth);
+      expect(depths[0]).toBeGreaterThan(0);
+      expect(depths[1]).toBeGreaterThan(depths[0]!);
+      expect(depths[2]).toBeGreaterThan(depths[1]!);
+      expect(depths[2]).toBeLessThanOrEqual(1.55);
+    }
+  });
 });

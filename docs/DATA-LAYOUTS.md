@@ -7,12 +7,13 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | Buffer | Element | Count | Content |
 |---|---|---|---|
 | `particlePosition` | `vec4f` | N | position, mass share (0 is dead) |
-| `particleFlags` | `u32` | N, by slot | fluid index 2 (bits 0-1), side 2 (2-3), contact and alive flags (4-12), generation 8 (16-23), neighbour count (24-31) |
+| `particleFlags` | `u32` | N, by slot | fluid index 2 (bits 0-1), side 2 (2-3), contact and alive flags (4-12), sags from a tether (13), generation 8 (16-23), neighbour count (24-31) |
 | `particlePredicted` | `vec4f` | N | in cell order: predicted position and a copy of the flags |
 | `particleVelocity` | `vec4f` | N | velocity |
 | `particleLambda` | `f32` | N | density multiplier, in cell order |
 | `particleContact` | `vec4u` | N | fabric contact in cell order: nearest vertex or none, cell, position in the cell (bits). `particleNearest`: `u32`, N by slot, the vertex found last |
 | `particleSpring` | `vec2u` | 8 N, by slot | partner slot (bits 0-15), its generation (16-23), used (31); rest length (bits). The lower slot of a pair owns the spring |
+| `tether`, `nextTether` | `Tether`, 32 bytes | N each, by slot and in cell order | anchor, depth, age, root slot, generation and state, life. After the last substep `nextTether` holds two claim words per root slot: one particle draws each strand |
 | `sortedPosition`, `sortedVelocity` | `vec4f` | N each | copies in cell order |
 | `sortedSlot`, `slotSorted` | `u32` | N each | slot of each sorted entry, and sorted entry of each slot |
 | `particleNeighbours` | `u32` | 65 N | count and up to 64 indices, row by row (all first entries, then all second). A fluid at rest density has about 44 |
@@ -28,7 +29,7 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `tearSnapshot` | `u32` | 8 V | undo ring |
 | `looseThread` | `vec4f` | 2 × 8 per thread | position and previous position |
 
-On High, the particle buffers take about 30 MB, more than half of it the neighbour lists, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB. Rules for all kernels:
+On High, the particle buffers take about 34 MB, more than half of it the neighbour lists, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB. Rules for all kernels:
 
 - At most eight storage buffers per shader stage, which is the default device limit.
 - No `shader-f16` and no subgroups, so that there is one code path.

@@ -6,6 +6,7 @@ struct Fluid {
   flow: vec4f,    // XSPH blend of one substep, cohesion, adhesion acceleration, share of the tangential speed lost
   spring: vec4f,  // elastic stiffness, pull-only stiffness, plastic flow of one substep, breaking stretch
   extra: vec4f,   // mass density, 1 with springs, longest rest length, chance to splash
+  thread: vec4f,  // seconds that a thread lasts (0 none), depth at which it breaks at the latest
 }
 
 struct Params {
@@ -41,6 +42,7 @@ const NEAR_FABRIC = 512u;
 const TOUCHED_FABRIC = 1024u;  // latched (S4)
 const ADHERES = 2048u;         // within reach of the adhesion of a surface
 const SPLATTER = 4096u;        // a speck that an impact threw off
+const SAGS = 8192u;            // hangs from a thread that gives way (shaders/threads.wgsl)
 const GENERATION_ONE = 0x10000u;  // generation of the slot, bits 16 to 23
 const GENERATION_MASK = 0xff0000u;
 const COUNT_SHIFT = 24u;          // neighbour count of the last substep, bits 24 to 31
@@ -50,6 +52,7 @@ const SPRING_USED = 0x80000000u;  // set in the partner word of a spring
 const NONE = 0xffffffffu;
 const FIXED_SCALE = 16777216.0;
 const PARTICLE_CELLS = 131072u;
+const GONE_BELOW = -1.8;        // particles that fall below this height are removed
 // The count and up to 64 indices of each particle, stored row by row over all particles, so that
 // threads that run together read memory that lies together.
 const NEIGHBOUR_ROWS = 65u;
