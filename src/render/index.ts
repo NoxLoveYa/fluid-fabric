@@ -187,6 +187,7 @@ export function createStage(context: GpuContext): Stage {
 
     render() {
       fabric.update();
+      fluid.update();
       setFluidCamera(fluid.look, camera);
       timer.begin();
       const { mask } = camera.layers;
