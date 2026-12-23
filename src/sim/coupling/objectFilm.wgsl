@@ -16,6 +16,55 @@ const FULL = 1024u;
 const LEAVES = 40.0;
 /** The volume dries in this many slices, one in each tick. */
 const SLICES = 32u;
+/** Two sizes of patch: how far across one is, and how strongly it shifts a spot, in world units. */
+const PATCH = vec2f(0.13, 0.15);
+const GRAIN = vec2f(0.08, 0.06);
+/** No spot is shifted farther than this, so that the trace stays by its stream. */
+const FARTHEST = 0.15;
+
+fn scramble(n: u32) -> u32 {
+  var x = n * 747796405u + 2891336453u;
+  x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+  return (x >> 22u) ^ x;
+}
+
+// Smooth noise in space, three numbers from -1 to 1, with one cell for each whole step of `q` (not below 0).
+fn noise(q: vec3f, salt: u32) -> vec3f {
+  let base = vec3u(q);
+  let f = smoothstep(vec3f(0.0), vec3f(1.0), fract(q));
+  var sum = vec3f(0.0);
+  for (var k = 0u; k < 8u; k++) {
+    let corner = vec3u(k & 1u, (k >> 1u) & 1u, k >> 2u);
+    let c = base + corner;
+    let weight = mix(1.0 - f, f, vec3f(corner));
+    let value = unpack4x8snorm(scramble((c.x * 73856093u) ^ (c.y * 19349663u) ^ (c.z * 83492791u) ^ salt)).xyz;
+    sum += value * (weight.x * weight.y * weight.z);
+  }
+  return sum;
+}
+
+/** The point of the surface below `p`, where the field has `found`. */
+fn below(p: vec3f, found: vec4f) -> vec3f {
+  return p - found.xyz / max(length(found.xyz), 1e-6) * found.w;
+}
+
+fn field(p: vec3f) -> vec4f {
+  return textureSampleLevel(sdfTexture, sdfSampler, p / (2.0 * HALF) + 0.5, 0.0);
+}
+
+// The trace keeps the footprint of the stream, which ends on a straight line, like a cut. So a particle marks the
+// object a little off the point below it, by noise that is fixed on the object. The CPU port is `unevenSpot` in
+// src/simCpu/coupling/objectFilm.ts.
+fn unevenSpot(surface: vec3f, gradient: vec3f) -> vec3f {
+  let inCube = surface + HALF;
+  var off = PATCH.y * noise(inCube / PATCH.x, 71u) + GRAIN.y * noise(inCube / GRAIN.x, 73u);
+  let normal = gradient / max(length(gradient), 1e-6);
+  off -= normal * dot(off, normal);
+  off *= min(1.0, FARTHEST / max(length(off), 1e-6));
+  let moved = surface + off;
+  // A step to the side leaves a curved surface, by more than a voxel on a thin part.
+  return below(moved, field(moved));
+}
 
 fn store(at: vec3u, amount: u32, fluid: u32) {
   let a = f32(min(amount, FULL)) / f32(FULL);
@@ -28,12 +77,12 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
   if (i >= maps.counts.x) { return; }
   let p = position[i];
   if (p.w <= 0.0) { return; }
-  let found = textureSampleLevel(sdfTexture, sdfSampler, p.xyz / (2.0 * HALF) + 0.5, 0.0);
+  let found = field(p.xyz);
   // The radius that a particle wets is a little more than its spacing.
   if (found.w >= maps.world.w) { return; }
-  let surface = p.xyz - found.xyz / max(length(found.xyz), 1e-6) * found.w;
+  let spot = unevenSpot(below(p.xyz, found), found.xyz);
   let size = textureDimensions(film).x;
-  let at = (surface / (2.0 * HALF) + 0.5) * f32(size) - 0.5;
+  let at = (spot / (2.0 * HALF) + 0.5) * f32(size) - 0.5;
   if (any(at < vec3f(0.0)) || any(at >= vec3f(f32(size - 1u)))) { return; }
   let fluid = flags[i] & 3u;
   // A fluid that stains little leaves a faint trace.

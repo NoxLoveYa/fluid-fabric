@@ -43,13 +43,13 @@ Updated 2026-12-23. Work is in progress.
 - F7c: a frame is one submit to the GPU, so drawing takes 0.87 ms on Medium at 1920x1080 (limit 1.5; 2.07 before, GPU 40 to 44% busy) and 1.94 on High at 2560x1440 (lowest quarter; limit 3.5). Water with a dark rim and a stronger lens, a clean edge for the trace on the object, smooth borders between jelly strands, rules that keep the poured colour of a random look away from the fabric. Known: on WebGL2 one level cut stays where two jelly strands overlap, already in the depth of the particles; water in the Rain on Chrome picture is hard to see; seed 11 is the weakest random look.
 - S8e: stains and wet cloth have ragged outlines on both backends.
 - S8f: on the CPU, jelly lands as one lump, stays on the strand (99 to 100% after 4 s, before 0 to 2%), quivers and dents. Known: about half of a large pour slides off; on lace and knit two thirds are gone by 10 s; particles in a resting lump keep moving (0.24 to 0.45 units/s), not looked at in motion; some seeds reach 1.72 times the density (test scene 1.54, limit 1.7); without jelly a tick is 1 to 3% slower.
+- S8g: the trace on the object ends in an irregular outline on both backends. Known: on the sphere its top still looks much like a waterline; the trace may lie up to 0.15 from the fluid that left it.
 
 ## Running
 
 | Part | Worktree | Branch |
 |---|---|---|
 | S8d: shared distance field, soak, `changeTier`, full particle count, Low. Contains S8b | `C:\bs\bs-projects\wt\ff-sim` | `s8d-soak` |
-| S8g: straight end of the trace on the object. Contains S8e | `C:\bs\bs-projects\wt\ff-p1` | `s8g-object-trace` |
 
 After these: F7b (both backends checked together), then one audit and one round of fixes. The full end-to-end set last passed on `main` before S6b and S7a were merged (222 passed, 2 skipped); F7b runs it again.
 
