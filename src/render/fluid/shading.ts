@@ -94,7 +94,7 @@ export function shadeFluid(look: FluidLook, environment: Texture, openness: Open
 
   return {
     light: body.add(glow).add(rim).mul(hides).add(mirror).add(highlight).add(caustic).toVar(),
-    // The dark parts are deep in the colour of the fluid, or water would look like quicksilver.
-    passes: tint.mul(max(tint, 0.6).pow(vec3(dim.mul(4)))).mul(dim.mul(0.3).oneMinus()).mul(hides.oneMinus()).mul(min(fresnel, 1).oneMinus()).mul(mix(1, 0.35, edge.mul(glassy.mul(-1.2).add(2)))).toVar(),
+    // The dark parts are deep in the colour of the fluid, or water would look like quicksilver. Too deep, blue water on red turns grey.
+    passes: tint.mul(max(tint, 0.74).pow(vec3(dim.mul(4)))).mul(dim.mul(0.3).oneMinus()).mul(hides.oneMinus()).mul(min(fresnel, 1).oneMinus()).mul(mix(1, 0.35, edge.mul(glassy.mul(-1.2).add(2)))).toVar(),
   };
 }

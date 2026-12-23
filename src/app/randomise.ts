@@ -110,7 +110,7 @@ const IDEAS: readonly Idea[] = [
   // Tone on tone: wall and object share a hue, and the fluid breaks it.
   {
     walls: BRIGHT_WALLS, object: [0, 12, -12], fall: [0.08, 0.14],
-    back: { light: [0.7, 0.77], chroma: [0.1, 0.14] }, body: { light: [0.72, 0.82], chroma: [0.1, 0.15] }, fabric: THREAD,
+    back: { light: [0.7, 0.77], chroma: [0.1, 0.14] }, body: { light: [0.85, 0.91], chroma: [0.08, 0.12] }, fabric: THREAD,
     environments: ['softbox', 'studio', 'gallery'], key: [1.6, 2.6],
   },
   // A dark room with light threads over a deep colour.
@@ -129,6 +129,7 @@ const IDEAS: readonly Idea[] = [
   },
 ];
 
+const VEILED: Tone = { light: [0.78, 0.86], chroma: [0.11, 0.15] };
 const METAL: Tone = { light: [0.8, 0.9], chroma: [0.02, 0.09] };
 /** Metal shows only through an open net of dark threads. [roughness, metalness, clear coat]: glazed, polished metal, brushed metal, chalk, satin. */
 const FINISHES: readonly (readonly [Range, number, Range])[] = [
@@ -152,10 +153,10 @@ const ACCENT_DISTANCE = 80;
 const distance = (a: number, b: number) => 180 - Math.abs((Math.abs(a - b) % 360) - 180);
 /** Peach, tan and brown look like skin under a sheer fabric, so an object turns to pink or yellow there. */
 const offSkin = (hue: number) => (hue % 360 < 5 || hue % 360 > 90 ? hue : hue % 360 < 50 ? 350 : 98);
-/** Glue is milky and water nearly clear, whatever their hue is. */
+/** Glue is milky and water nearly clear, whatever their hue is. Warm water looks dirty, so it stays between aqua and blue. */
 const FLUID_COLOURS: Readonly<Record<FluidId, (pigment: Pigment) => HexColor>> = {
   ink: ({ hue, light, chroma }) => oklch(light, chroma, hue),
-  water: ({ hue }) => oklch(0.92, 0.045, hue),
+  water: ({ hue }) => oklch(0.94, 0.035, hue > 180 && hue < 270 ? hue : 220),
   glue: ({ hue, chroma }) => oklch(0.88, chroma * 0.45, hue),
   jelly: ({ hue, light, chroma }) => oklch(light + 0.08, chroma, hue),
 };
@@ -189,7 +190,10 @@ export function createRandomiser(random: Random): () => SettingsPatch {
     const showsMetal = type === 'fishnet' && idea.fabric === THREAD;
     const [roughness, metalness, clearcoat] = pick(FINISHES.filter(([, metal]) => !metal || showsMetal));
     // A metal has no colour of its own but what it mirrors, so it has to be light.
-    const body = tone(metalness ? METAL : idea.body, offSkin(hue + pick(idea.object)));
+    const wish = offSkin(hue + pick(idea.object));
+    // Under dark nylon and wet wool yellow turns to olive and a pale object to grey, so there it gets a real colour.
+    const veiled = (type === 'nylon' || type === 'knit') && idea.fabric === THREAD;
+    const body = metalness ? tone(METAL, wish) : veiled ? tone(VEILED, wish % 360 > 50 && wish % 360 < 150 ? 185 : wish) : tone(idea.body, wish);
     const isClosed = idea.fabric === THREAD && (type === 'knit' || type === 'latex');
     // Deep yellow is brown, so a yellow wall gets bottle green.
     const deepHue = hue > 50 && hue < 110 ? 160 : hue;

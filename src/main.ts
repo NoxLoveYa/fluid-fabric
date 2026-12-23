@@ -5,6 +5,7 @@ import { chooseTier, createSimulation } from './app/createSimulation';
 import { gravityOf, PointerQueue } from './app/frameInput';
 import { createGpuContext, describeAdapter, NoGraphicsError } from './app/gpuContext';
 import { loadObject, loadWeaveTile } from './app/loadObject';
+import { OpeningPour } from './app/openingPour';
 import { OrbitCamera } from './app/orbitCamera';
 import { FILE_SETTINGS } from './app/persistence';
 import { levelsOf, QualityController, TierProbe, type FittingTier } from './app/qualityController';
@@ -19,6 +20,7 @@ import { FLUID_IDS, SETTINGS_SCHEMA, type SettingKey } from './contracts/setting
 import type { PointerHit, SimError, Simulation } from './contracts/simulation';
 import { createStage } from './render';
 import { createInterface, TOOLS } from './ui';
+import { isFirstVisit } from './ui/hint';
 import { createLibrary } from './ui/library';
 import { describeProblem, hideLoading, notify, showNoGraphics, showStopped } from './ui/screens';
 
@@ -361,12 +363,16 @@ async function start(): Promise<void> {
     installTestHook(shell, errors);
     return;
   }
+  camera.arrive();
+  const opening = new OpeningPour(pointers, isFirstVisit() && !reducedMotion.matches);
+  const isTierChosen = () => fitting !== null || context.backend === 'webgl2' || settings['quality.tier'] !== 'auto' || parameters.has('tier');
   let last = performance.now();
   requestAnimationFrame(function loop(now) {
     const seconds = Math.max(0, now - last) / 1000;
     last = now;
     measureGpu(now);
     scaleQuality(seconds);
+    opening.frame(seconds, innerWidth / innerHeight, { busy: tasks > 0, chosen: isTierChosen(), touched });
     frame(seconds);
     requestAnimationFrame(loop);
   });

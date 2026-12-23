@@ -7,6 +7,9 @@ const SEEN_KEY = 'fluid-fabric.poured.v1';
 /** A click is shorter than this, and has not shown that holding pours. */
 const HELD_SECONDS = 0.25;
 
+/** True until the visitor has poured for the first time. */
+export const isFirstVisit = () => !stored(false);
+
 /** Storage can be switched off, and then the hint comes back with the next visit. */
 function stored(write: boolean): boolean {
   try {
