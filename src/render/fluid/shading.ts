@@ -34,7 +34,8 @@ export function shadeFluid(look: FluidLook, environment: Texture, openness: Open
     parts.map((part, i) => each(part, look.body.element(i), look.filter.element(i))).reduce((a, b) => (a as unknown as Float).add(b as unknown as Float) as unknown as T);
 
   const total = max(way.x.add(way.y).add(way.z).add(way.w), 1e-6).toVar();
-  const scattered = sum((part, body) => part.mul(body.w).add(part.mul(0.02))).toVar();
+  // Where the smoothing fills a corner that no particle covers, the way is 0, and the colour would be 0 / 0.
+  const scattered = max(sum((part, body) => part.mul(body.w).add(part.mul(0.02))), 1e-6).toVar();
   // Where two fluids touch, the one that hides more gives the colour.
   const color = sum((part, body) => body.xyz.mul(part.mul(body.w).add(part.mul(0.02)))).div(scattered).toVar();
   // A highlight narrower than a pixel would break into dots, so a strong bend counts as roughness.
