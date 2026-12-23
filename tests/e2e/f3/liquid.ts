@@ -1,10 +1,11 @@
 // Fluid made by hand: ropes, runs over the fabric, pools, drops and strings, at the particle spacing of a tier, with a
 // little disorder, and moving. It stands in for the simulation, whose outputs have the same form.
 
-import { DynamicDrawUsage, InstancedBufferAttribute, Vector3 } from 'three/webgpu';
+import { InstancedBufferAttribute, Vector3 } from 'three/webgpu';
 import type { FabricOutputs, ParticleOutputs, SegmentOutputs } from '../../../src/contracts/simulation';
 
-const instanced = (count: number) => new InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(DynamicDrawUsage) as InstancedBufferAttribute;
+/** Not marked as dynamic: three.js would upload it again before every pass, which the buffers of the simulation never need. */
+const instanced = (count: number) => new InstancedBufferAttribute(new Float32Array(count * 4), 4);
 
 /** Same number for the same input, 0 to 1. */
 function hash(...at: number[]): number {
