@@ -23,7 +23,7 @@ import { CpuFluid } from './fluid/solver';
 
 /** Ticks that a new fabric runs without anchors before its shape becomes the rest shape, as on the GPU. */
 const SETTLE_TICKS = 960;
-/** More vertices than this caught by the NaN guard within one second raise 'unstable'. */
+/** More vertices and particles than this caught by the NaN guards within one second raise 'unstable'. */
 const UNSTABLE_LIMIT = 100;
 
 export interface WorldFrame {
@@ -162,7 +162,7 @@ export class CpuWorld {
     const news = tearing.report();
     const depth = news.depth ?? this.depth;
     this.depth = undefined;
-    const changed = ticks > 0 || cut || this.refresh;
+    const changed = ticks > 0 || cut || this.refresh || traces.pending;
     this.refresh = false;
     return {
       changed, hits, torn: news.torn, depth, tornCells: tearing.torn, unstable: this.unstable(input.seconds),
@@ -196,9 +196,10 @@ export class CpuWorld {
 
   private unstable(seconds: number): boolean {
     this.sinceCheck += seconds;
-    const fresh = this.fabric.bad - this.badSeen;
+    const bad = this.fabric.bad + this.fluid.bad;
+    const fresh = bad - this.badSeen;
     if (fresh <= UNSTABLE_LIMIT && this.sinceCheck < 1) return false;
-    this.badSeen = this.fabric.bad;
+    this.badSeen = bad;
     this.sinceCheck = 0;
     return fresh > UNSTABLE_LIMIT;
   }

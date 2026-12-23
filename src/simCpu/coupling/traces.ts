@@ -64,6 +64,11 @@ export class Traces {
     this.maps.fabric.weight.fill(0);
   }
 
+  /** Whether a map or the film has not been written since it changed. One is written in a frame. */
+  get pending(): boolean {
+    return this.film.changed || this.maps.changed.some((row) => row !== 0);
+  }
+
   /** Returns which map was written, as MapWriter.write does. */
   write(out: MapArrays): number {
     return this.writer.write(this.maps, this.film, out);
