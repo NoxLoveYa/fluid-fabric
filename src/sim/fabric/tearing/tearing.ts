@@ -28,7 +28,10 @@ const CUT_CAPACITY = 1023;
 /** Reads of the counters under way. A frame that finds none free skips its read; the next one sees the same totals. */
 const IN_FLIGHT = 3;
 // The places in `tearCounts`, as in shaders/grid.wgsl.
-export const COUNT_BYTES = 16 * 4;
+export const COUNT_BYTES = 19 * 4;
+/** Where tearCounts holds the workgroups of the pass that holds a ladder, zero without one (shaders/grid.wgsl). */
+export const LADDER_ARGS_OFFSET = 16 * 4;
+const LADDER_ARGS_BYTES = 3 * 4;
 const DEAD_NOW = 0;
 const BROKEN = 1;
 const KILLED = 2;
@@ -78,6 +81,8 @@ export interface TornFabric {
 export interface Tearing {
   /** Dead cells. */
   readonly torn: number;
+  /** Grows on undo and reset: what was asked about the cloth before them no longer holds. */
+  readonly epoch: number;
   /** The loose threads at torn rims. */
   readonly threads: SegmentOutputs;
   /** The buffers behind `threads`, which tests read back. */
@@ -125,6 +130,7 @@ export async function createTearing(
   const rule = pool.buffer('tearRule', RULE_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const maxThreads = context.tier.maxLooseThreads;
   const slots = pool.buffer('tearSnapshot', SNAPSHOT_SLOTS * size);
+  const ladders = pool.buffer('tearLadders', SNAPSHOT_SLOTS * LADDER_ARGS_BYTES);
   const list = pool.buffer('tearCuts', (CUT_CAPACITY + 1) * 4);
   const freeMask = pool.buffer('tearFree', size);
   const staging = Array.from({ length: IN_FLIGHT }, (_, i) =>
@@ -245,6 +251,9 @@ export async function createTearing(
     get torn() {
       return torn;
     },
+    get epoch() {
+      return epoch;
+    },
     get threads() {
       return loose.outputs;
     },
@@ -288,6 +297,7 @@ export async function createTearing(
     prepare(encoder, pass) {
       if (slot !== null) {
         encoder.copyBufferToBuffer(state.torn, 0, slots, slot * size, size);
+        encoder.copyBufferToBuffer(counts, LADDER_ARGS_OFFSET, ladders, slot * LADDER_ARGS_BYTES, LADDER_ARGS_BYTES);
         loose.keep(encoder, slot, threadCount);
         encoder.clearBuffer(counts, STROKE * 4, STROKE_PLACES * 4);
         encoder.clearBuffer(counts, LOSS * 4, 4);
@@ -344,6 +354,7 @@ export async function createTearing(
       pass.end();
       encoder.copyBufferToBuffer(slots, from * size, state.torn, 0, size);
       restart(encoder);
+      encoder.copyBufferToBuffer(ladders, from * LADDER_ARGS_BYTES, counts, LADDER_ARGS_OFFSET, LADDER_ARGS_BYTES);
       loose.restore(encoder, from, threadCount);
       // Counts the threads of that step, and draws them where they belong, also while time stands still.
       const redraw = encoder.beginComputePass({ label: 'threads' });

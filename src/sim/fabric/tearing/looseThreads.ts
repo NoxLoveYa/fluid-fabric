@@ -2,13 +2,12 @@
 // step. tear.wgsl hangs new ones, threads.wgsl moves them and writes what the renderer draws.
 
 import { IndirectStorageBufferAttribute, StorageInstancedBufferAttribute, type WebGPURenderer } from 'three/webgpu';
+import { LOOSE_THREAD_SEGMENTS } from '../../../contracts/quality';
 import type { SegmentOutputs } from '../../../contracts/simulation';
 import type { GpuPool, Kernel, KernelFactory } from '../../../gpu/kernel';
 import { sharedBuffer } from '../../../gpu/threeBridge';
 import { SNAPSHOT_SLOTS } from './history';
 
-/** Pieces of one thread: LOOSE_THREAD_SEGMENTS of the contract. */
-const PIECES = 7;
 /** Eight points and the places they were at one tick before, as vec4. */
 const THREAD_BYTES = 16 * 16;
 
@@ -47,7 +46,7 @@ export function createLooseThreads(
 ): LooseThreadSystem {
   const slots = Math.max(1, max);
   const shared = () => {
-    const attribute = new StorageInstancedBufferAttribute(slots * PIECES, 4);
+    const attribute = new StorageInstancedBufferAttribute(slots * LOOSE_THREAD_SEGMENTS, 4);
     return { attribute, buffer: sharedBuffer(renderer, pool, attribute) };
   };
   const [a, b] = [shared(), shared()];
@@ -67,7 +66,7 @@ export function createLooseThreads(
   }).then((made) => (kernel = made));
 
   return {
-    outputs: { maxCount: max * PIECES, count: 0, drawArgs: args, a: a.attribute, b: b.attribute },
+    outputs: { maxCount: max * LOOSE_THREAD_SEGMENTS, count: 0, drawArgs: args, a: a.attribute, b: b.attribute },
     drawn: { a: a.buffer, b: b.buffer, drawArgs },
     buffer,
     drawArgs,

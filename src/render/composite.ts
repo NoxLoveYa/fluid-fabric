@@ -293,7 +293,8 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
           const outward = slope.div(max(slope.length(), 1e-3)).toVar();
           // A thread is round already.
           tilt.addAssign(outward.mul(max(border.mul(MENISCUS).sub(tilt.dot(outward)), 0)).mul(glassy));
-          tilt.divAssign(max(tilt.length().div(0.96), 1));
+          // Only the clear fluid that leans out is held back: the outline of the others keeps its own slope.
+          tilt.divAssign(mix(float(1), max(tilt.length().div(0.96), 1), glassy));
           normal.assign(normalize(look.cameraWorld.mul(vec4(tilt, max(tilt.dot(tilt).oneMinus(), 1e-4).sqrt(), 0)).xyz));
         }
         const { light, passes } = drawn

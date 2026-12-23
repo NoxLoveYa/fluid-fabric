@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { TIER_SPECS } from '../../../src/contracts/quality';
+import { Emitter } from '../../../src/simCpu/fluid/emit';
+import { Particles } from '../../../src/simCpu/fluid/particles';
+import { Springs } from '../../../src/simCpu/fluid/springs';
 import {
   between, discOffsets, EMISSION_FLOATS, MAX_DISC, Nozzle, SlotRing, type Stream, layerStep } from '../../../src/sim/fluid/emission';
 
@@ -101,5 +105,31 @@ describe('SlotRing', () => {
     ring.take(30);
     ring.clear();
     expect([ring.used, ring.take(5)]).toEqual([0, 0]);
+  });
+});
+
+describe('Emitter of the CPU fallback', () => {
+  it('leaves no bands where the layers lie farther apart than one spacing', () => {
+    const spacing = TIER_SPECS.medium.particleSpacing;
+    const pour: Stream = { position: [0, 0, 0], direction: [0, -1, 0], fluid: 'ink', kind: 0, radius: 0.02, speed: 1.2 };
+    const step = layerStep(pour.radius, spacing);
+    const perLayer = discOffsets(pour.radius, spacing).length;
+    expect(step).toBeGreaterThan(1.2 * spacing);
+    const emitter = new Emitter(4096, spacing);
+    const particles = new Particles(4096);
+    const springs = new Springs(4096);
+    // Two and a half layers a substep, so that substeps with two layers and with three both occur.
+    const dt = (2.5 * step) / pour.speed;
+    let count = 0;
+    for (let i = 0; i < 8; i++) {
+      // What is already out falls on, without gravity.
+      for (let slot = 0; slot < count; slot++) particles.position[slot * 3 + 1]! -= pour.speed * dt;
+      emitter.emit(particles, springs, pour, 0, 1, dt, [0, 0, 0], 7);
+      count = emitter.ring.used;
+    }
+    const along = Array.from({ length: count }, (_, slot) => -particles.position[slot * 3 + 1]!).sort((a, b) => a - b);
+    const gaps = along.slice(1).map((at, i) => at - along[i]!);
+    // The jitter moves each particle by up to a twentieth of the spacing.
+    expect(Math.max(...gaps)).toBeLessThan((1.5 * step) / perLayer + 0.1 * spacing);
   });
 });

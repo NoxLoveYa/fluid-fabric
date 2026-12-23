@@ -68,24 +68,48 @@ describe('undo history', () => {
     expect(history.undo()).toBeNull();
   });
 
-  it('gives no step to a stroke that tore nothing', () => {
+  it('gives no step to a stroke that tore nothing, and takes its slot back', () => {
     const history = new TearHistory();
     history.begin();
-    expect(history.begin()).toBe(0);
+    history.begin();
     expect(history.depth).toBe(0);
+    history.commit(history.serial);
+    expect(history.depth).toBe(1);
+    expect(history.begin()).toBe(0);
   });
 
-  it('drops the reports of an earlier stroke, and of one that was undone', () => {
+  it('keeps a step for each of two strokes whose tears are reported after both began', () => {
+    const history = new TearHistory();
+    const first = { slot: history.begin(), serial: history.serial };
+    const second = { slot: history.begin(), serial: history.serial };
+    expect(history.commit(first.serial)).toBe(true);
+    expect(history.commit(second.serial)).toBe(true);
+    expect(history.depth).toBe(2);
+    expect([history.undo(), history.undo()]).toEqual([second.slot, first.slot]);
+  });
+
+  it('drops the report of a stroke that a later one has passed, and of one that was undone', () => {
     const history = new TearHistory();
     history.begin();
     const first = history.serial;
     history.begin();
-    expect(history.commit(first)).toBe(false);
-    history.commit(history.serial);
     const second = history.serial;
+    expect(history.commit(second)).toBe(true);
+    expect(history.commit(first)).toBe(false);
+    history.begin();
     history.undo();
-    expect(history.commit(second)).toBe(false);
     expect(history.commit(history.serial)).toBe(false);
+  });
+
+  it('never writes over a step, however many strokes tear nothing', () => {
+    const history = new TearHistory();
+    const steps = Array.from({ length: UNDO_STEPS }, () => {
+      const slot = history.begin();
+      history.commit(history.serial);
+      return slot;
+    });
+    for (let i = 0; i < 2 * SNAPSHOT_SLOTS; i++) expect(steps).not.toContain(history.begin());
+    expect(history.depth).toBe(UNDO_STEPS);
   });
 
   it('keeps the last steps without ever writing over one', () => {
@@ -97,7 +121,7 @@ describe('undo history', () => {
     }
     expect(history.depth).toBe(UNDO_STEPS);
     expect(slots.slice(-UNDO_STEPS)).not.toContain(history.begin());
-    expect(Math.max(...slots)).toBe(SNAPSHOT_SLOTS - 1);
+    expect(Math.max(...slots)).toBeLessThan(SNAPSHOT_SLOTS);
     const restored = Array.from({ length: UNDO_STEPS }, () => history.undo());
     expect(restored).toEqual(slots.slice(-UNDO_STEPS).reverse());
     expect(history.undo()).toBeNull();
