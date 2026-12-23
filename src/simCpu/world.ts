@@ -1,7 +1,7 @@
 // One scene of the CPU simulation: the tools, the ticks, the picks and the events of a frame. It runs in the worker,
 // and the unit tests drive it directly.
 
-import { TIER_SPECS, type TierSpec } from '../contracts/quality';
+import { TICK_RATE, TIER_SPECS, type TierSpec } from '../contracts/quality';
 import type { Settings, TierId } from '../contracts/settings';
 import type { PointerHit, PointerSample, SimCommand, Vec3 } from '../contracts/simulation';
 import { PRETENSION, type FabricGrid } from '../geometry/fabricGrid';
@@ -94,11 +94,10 @@ export class CpuWorld {
     const inner = ticks > 0 ? innerStep(timeScale, substeps, iterations) : this.previousInner;
     if (inner !== this.previousInner) fabric.rescale(inner / this.previousInner);
     this.previousInner = inner;
-    tearing.plan(settings['fabric.type'], settings['fabric.tearStrength'], timeScale, input.seconds);
-    const uniforms = tools.uniforms(settings);
+    tearing.plan(settings['fabric.type'], settings['fabric.tearStrength'], timeScale);
+    const uniforms = tools.uniforms(settings, (ticks * timeScale) / TICK_RATE, ticks * substeps);
     const released = tools.freeFor(ticks * substeps * iterations * inner);
     const tear = tearing.solver();
-    fabric.tearGuide = tear.guide;
     const params = this.params({ inner, iterations, gravity: input.gravity, released, tear }, uniforms);
     const spacingV = (this.grid.uvWorldSize[1] * PRETENSION) / this.grid.cells[1];
 
