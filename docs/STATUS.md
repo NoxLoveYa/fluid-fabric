@@ -12,6 +12,7 @@ Updated 2026-12-23. Work is in progress.
 - F1: stage, six environments, object material, decals and backgrounds. Shadow, object and placeholder layers take 1.12 to 1.15 ms at 2560 x 1440, above the 1.0 ms budget; F4 brings that down.
 - F2: the look of five fabrics, with strain, torn edges, stains, film and decal. The whole frame takes 0.79 to 0.97 ms at 2560 x 1440 with the coarse mesh of the stub; measure again with the real fabric. Open: nylon looks like a glaze from far away, and the knit loops look like crochet.
 - F5: tools, settings panel, input, shortcuts and screen states.
+- F6: eight presets, randomise, share link, saves, uploads, PNG and WebM export, automatic quality. Open until S2, S3 and F3 are merged: the presets and thumbnails against the real drape and fluid, and automatic quality under real load. An upload slot keeps only its latest file, so an older save can show a newer one.
 
 ## Running
 
@@ -19,7 +20,6 @@ Updated 2026-12-23. Work is in progress.
 |---|---|---|
 | S2 | `C:\bs\bs-projects\wt\ff-sim` | `s2-fabric` |
 | F3 | `C:\bs\bs-projects\wt\ff-render` | `f3-fluid` |
-| F6 | `C:\bs\bs-projects\wt\ff-ui` | `f6-library` |
 
 The prototype keeps the old `threadHalfWidth`. S4 must use the one in `src/contracts/weave.ts`.
 
