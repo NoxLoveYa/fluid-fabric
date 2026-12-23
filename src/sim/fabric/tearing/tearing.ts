@@ -137,24 +137,21 @@ export async function createTearing(
   const anchor = { buffer: state.anchor };
   const rest = { buffer: state.rest };
   const ruled = { buffer: rule };
-  const loose = await createLooseThreads({
+  const loose = createLooseThreads({
     renderer: context.renderer, factory, pool, module: modules.threads,
     bindings: { ...common, 1: position, 6: ruled, 10: fabric.sdf.view, 11: fabric.sdf.sampler },
   }, maxThreads);
-  const begin = await tear('begin', {
-    4: common[4], 5: common[5], 6: ruled, 8: { buffer: loose.drawArgs }, 9: { buffer: loose.workArgs },
-  });
-  const pace = await tear('pace', { 0: common[0], 2: anchor, 5: common[5], 6: ruled });
-  const fatigue = await tear('fatigue', { ...common, 1: position, 2: anchor, 3: rest, 6: ruled });
-  const cells = await tear('cells', { ...common, 1: position, 6: ruled });
-  const derive = await tear('derive', {
-    ...common, 1: position, 2: anchor, 3: rest, 6: ruled, 7: { buffer: loose.buffer },
-  });
-  const cutKernel = await edit('cut', { 4: common[4], 5: common[5], 1: position, 7: { buffer: list } });
-  const release = await edit('release', { 0: common[0], 4: common[4], 8: { buffer: freeMask } });
-  const mend = await edit('mend', {
-    0: common[0], 4: common[4], 1: position, 2: { buffer: state.previous }, 3: { buffer: state.anchor },
-  });
+  const [, begin, pace, fatigue, cells, derive, cutKernel, release, mend] = await Promise.all([
+    loose.ready,
+    tear('begin', { 4: common[4], 5: common[5], 6: ruled, 8: { buffer: loose.drawArgs }, 9: { buffer: loose.workArgs } }),
+    tear('pace', { 0: common[0], 2: anchor, 5: common[5], 6: ruled }),
+    tear('fatigue', { ...common, 1: position, 2: anchor, 3: rest, 6: ruled }),
+    tear('cells', { ...common, 1: position, 6: ruled }),
+    tear('derive', { ...common, 1: position, 2: anchor, 3: rest, 6: ruled, 7: { buffer: loose.buffer } }),
+    edit('cut', { 4: common[4], 5: common[5], 1: position, 7: { buffer: list } }),
+    edit('release', { 0: common[0], 4: common[4], 8: { buffer: freeMask } }),
+    edit('mend', { 0: common[0], 4: common[4], 1: position, 2: { buffer: state.previous }, 3: { buffer: state.anchor } }),
+  ]);
 
   const [around, along] = grid.cells;
   const cutGrid: CutGrid = {

@@ -156,22 +156,23 @@ export async function createMaps(context: MapsContext, fabric: Fabric, fluid: Fl
   const predicted = { buffer: f.predicted };
   const sortedSlot = { buffer: f.sortedSlot };
 
-  const gather = await factory.create(modules.gather, 'gather', {
-    0: { buffer: contacts.params }, 1: position, 3: { buffer: contacts.vertices }, 7: { buffer: contacts.contact },
-    9: cells, 10: predicted, 12: sortedSlot, 20: p, 21: { buffer: particleRecords },
-  });
-  const transfer = await factory.create(modules.transfer, 'transfer', {
-    1: { buffer: f.position }, 2: { buffer: f.velocity }, 3: { buffer: f.flags }, 20: p,
-    21: { buffer: particleRecords }, 22: { buffer: deposits }, 23: { buffer: args },
-  });
-  const weigh = await factory.create(modules.weight, 'weigh', {
-    2: { buffer: fabric.state.previous }, 11: views[1]!, 12: views[2]!, 13: sampler, 20: p,
-  });
-  const shrink = await factory.create(modules.shrink, 'shrink', {
-    1: { buffer: f.position }, 9: cells, 10: predicted, 12: sortedSlot, 22: { buffer: f.outPosition },
-  });
-
-  const onObject = await createObjectFilm(pool, factory, modules.objectFilm, uniform, fluid, tier.sdfResolution);
+  const [gather, transfer, weigh, shrink, onObject] = await Promise.all([
+    factory.create(modules.gather, 'gather', {
+      0: { buffer: contacts.params }, 1: position, 3: { buffer: contacts.vertices }, 7: { buffer: contacts.contact },
+      9: cells, 10: predicted, 12: sortedSlot, 20: p, 21: { buffer: particleRecords },
+    }),
+    factory.create(modules.transfer, 'transfer', {
+      1: { buffer: f.position }, 2: { buffer: f.velocity }, 3: { buffer: f.flags }, 20: p,
+      21: { buffer: particleRecords }, 22: { buffer: deposits }, 23: { buffer: args },
+    }),
+    factory.create(modules.weight, 'weigh', {
+      2: { buffer: fabric.state.previous }, 11: views[1]!, 12: views[2]!, 13: sampler, 20: p,
+    }),
+    factory.create(modules.shrink, 'shrink', {
+      1: { buffer: f.position }, 9: cells, 10: predicted, 12: sortedSlot, 22: { buffer: f.outPosition },
+    }),
+    createObjectFilm(pool, factory, modules.objectFilm, uniform, fluid, tier.sdfResolution),
+  ]);
 
   const group = (pipeline: GPURenderPipeline, bindings: Record<number, GPUBindingResource>) => device.createBindGroup({
     layout: pipeline.getBindGroupLayout(0),

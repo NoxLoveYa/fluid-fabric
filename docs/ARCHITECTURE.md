@@ -108,6 +108,16 @@ Ticks are fixed at 120 per real second, and slow motion shortens the time step i
 
 On WebGPU, `stage.render()` holds all its passes back and submits them once (`src/render/frameBatch.ts`). So during a frame, never destroy a texture or buffer that the frame already uses, do not map one, and do not give a data texture `flipY`: three.js flips it through a temporary texture that it destroys at once.
 
+### Opening
+
+The first frame needs every pipeline of the simulation, so creation runs side by side and nothing is made lazily.
+
+- `createSimulation` starts the rest-state worker, the weave-tile worker (`src/sim/coupling/tiles.worker.ts`) and all shader modules together; each part asks for its pipelines with one `Promise.all`. Coupling and then maps follow fabric and fluid; tearing runs beside them.
+- A failure is thrown only after all parts have ended, so that what they made is destroyed.
+- `createFabric` and `createFluid` make all their buffers before their first `await`; the out-of-memory scope closes right after they are called.
+- A new simulation (opening, tier change, restart) does not wait for the GPU to settle it; the queue holds the first frame back. An object change still waits and keeps the old object meanwhile.
+- Limit: first drawn frame within 5 s, cold. Measured with the GPU mostly busy with another program: High 2.7 s cold and 1.2 s warm, Medium 2.6 and 1.0, WebGL2 2.3 and 1.2. Check: `npm run perf -- s8h`.
+
 ### GPU budget in milliseconds
 
 High is for the RTX 5080 at 2560 × 1440. Medium is for a mid-range laptop at 1920 × 1080. The plan assumes that this laptop is four times slower than the RTX 5080, so Medium must measure a quarter of its budget on the development machine. The factor must be checked on a real laptop.

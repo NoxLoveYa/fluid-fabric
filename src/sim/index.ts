@@ -7,7 +7,7 @@ import type {
   FrameInput, ReadbackSource, SimBudget, SimCapabilities, SimCommand, SimEvents, SimGpuMs, SimOutputs, SimStats,
   Simulation, SimulationFactory, SimulationOptions, Vec3,
 } from '../contracts/simulation';
-import { buildRestState } from '../geometry/restState';
+import { buildRestState, type RestState } from '../geometry/restState';
 import { HALF_EXTENT } from '../geometry/distanceField';
 import { GpuPool, KernelFactory } from '../gpu/kernel';
 import { readBuffer, readTexture } from '../gpu/readback';
@@ -78,17 +78,30 @@ class GpuSimulation implements Simulation {
     if (!device) throw new Error('The WebGPU simulation needs a WebGPU device');
     const spec = TIER_SPECS[options.tier];
     const pool = new GpuPool(device);
-    const context: FabricContext = {
-      renderer, pool, factory: new KernelFactory(device), modules: await compileFabricModules(device), tier: spec,
-    };
-    const fluidModules = await compileFluidModules(device);
-    const couplingModules = await compileCoupling(pool, fluidModules);
-    const mapsModules = await compileMaps(device);
-    const tearingModules = await compileTearingModules(device);
+    // It needs nothing of the graphics device, so it is built while the shaders compile.
+    const rest = restOf(spec, options.object);
+    rest.catch(() => {}); // swap reports it
+    const fluid = compileFluidModules(device);
+    const compiling = [
+      compileFabricModules(device), fluid, compileCoupling(pool, fluid), compileMaps(device), compileTearingModules(device),
+    ] as const;
+    // The coupling may make its weave texture after another part has failed; it is destroyed with the others.
+    await Promise.allSettled(compiling);
+    const [modules, fluidModules, couplingModules, mapsModules, tearingModules] = await Promise.all(compiling)
+      .catch((error: unknown) => {
+        pool.destroy();
+        throw error;
+      });
+    const context: FabricContext = { renderer, pool, factory: new KernelFactory(device), modules, tier: spec };
     const simulation = new GpuSimulation(
       device, context, fluidModules, couplingModules, mapsModules, tearingModules, options,
     );
-    await simulation.swap(options.object);
+    await simulation.swap(options.object, rest).catch((error: unknown) => {
+      simulation.unwatch();
+      simulation.timer.destroy();
+      pool.destroy();
+      throw error;
+    });
     return simulation;
   }
 
@@ -310,25 +323,19 @@ class GpuSimulation implements Simulation {
   }
 
   /** Builds the fabric and the fluid of an object, and replaces the present ones with them. */
-  private async swap(object: ObjectMeshData): Promise<void> {
-    const cells = object.topology.kind === 'tube' ? this.spec.tubeGrid : this.spec.sleeveGrid;
-    const state = await buildRestState({ object, cells, resolution: this.spec.sdfResolution });
+  private async swap(object: ObjectMeshData, rest = restOf(this.spec, object)): Promise<void> {
+    const state = await rest;
     if (this.disposed) return;
 
+    // Fabric and fluid make all of their buffers before they first wait, so the scope holds these and nothing else.
     this.device.pushErrorScope('out-of-memory');
     const sdf = createFieldTexture(this.context.pool.scope(), state.field);
-    const [made, poured] = await Promise.allSettled([
-      createFabric(this.context, state, sdf),
-      createFluid({ ...this.context, modules: this.fluidModules }, sdf, this.seed),
-    ]);
-    const full = await this.device.popErrorScope();
-    let joined: Coupling | undefined;
-    let soaked: Maps | undefined;
-    let tearable: Tearing | undefined;
+    const making = createFabric(this.context, state, sdf);
+    const pouring = createFluid({ ...this.context, modules: this.fluidModules }, sdf, this.seed);
+    const scope = this.device.popErrorScope();
+    const [made, poured] = await Promise.allSettled([making, pouring]);
+    const full = await scope;
     const discard = () => {
-      soaked?.destroy();
-      joined?.destroy();
-      tearable?.destroy();
       if (made.status === 'fulfilled') made.value.destroy();
       if (poured.status === 'fulfilled') poured.value.destroy();
       sdf.destroy();
@@ -339,26 +346,31 @@ class GpuSimulation implements Simulation {
       if (poured.status === 'rejected') throw poured.reason;
       throw new Error(`Out of graphics memory: ${full!.message}`);
     }
-    const fabric = made.value;
-    try {
-      joined = await createCoupling(
-        { ...this.context, modules: this.couplingModules, tier: this.spec }, fabric, poured.value,
-      );
-      soaked = await createMaps(
-        { ...this.context, modules: this.mapsModules, tier: this.spec }, fabric, poured.value, joined.maps,
-      );
-      tearable = await createTearing({ ...this.context, modules: this.tearingModules }, fabric, this.seed, {
-        torn: (event) => this.emit('tear', event),
-        depth: (steps) => this.emit('undoDepth', steps),
-      });
-    } catch (error) {
+    const [fabric, fluid] = [made.value, poured.value];
+
+    // The maps read what the coupling finds; the tearing needs neither.
+    const joining = createCoupling({ ...this.context, modules: this.couplingModules, tier: this.spec }, fabric, fluid);
+    const soaking = joining.then((coupling) =>
+      createMaps({ ...this.context, modules: this.mapsModules, tier: this.spec }, fabric, fluid, coupling.maps));
+    const ripping = createTearing({ ...this.context, modules: this.tearingModules }, fabric, this.seed, {
+      torn: (event) => this.emit('tear', event),
+      depth: (steps) => this.emit('undoDepth', steps),
+    });
+    const [joined, soaked, tearable] = await Promise.allSettled([joining, soaking, ripping]);
+    const discardAll = () => {
+      for (const part of [soaked, joined, tearable]) if (part.status === 'fulfilled') part.value.destroy();
       discard();
-      throw error;
+    };
+    if (joined.status === 'rejected' || soaked.status === 'rejected' || tearable.status === 'rejected') {
+      discardAll();
+      throw [joined, soaked, tearable].find((part) => part.status === 'rejected')!.reason;
     }
     this.settle(fabric);
-    await this.device.queue.onSubmittedWorkDone();
+    // A new object waits until it has settled, and the old one stays meanwhile. The first one has nothing to stay, and
+    // the renderer is set up while the GPU settles; the queue holds its first frame back until then.
+    if (this.fabric) await this.device.queue.onSubmittedWorkDone();
     if (this.disposed) {
-      discard();
+      discardAll();
       return;
     }
 
@@ -370,10 +382,10 @@ class GpuSimulation implements Simulation {
     const oldSdf = this.sdf as FieldTexture | undefined;
     this.sdf = sdf;
     this.fabric = fabric;
-    this.fluid = poured.value;
-    this.coupling = joined;
-    this.maps = soaked;
-    this.tearing = tearable;
+    this.fluid = fluid;
+    this.coupling = joined.value;
+    this.maps = soaked.value;
+    this.tearing = tearable.value;
     this.fluid.setBudget(this.budget);
     this.nozzle = null;
     this.tools.clear();
@@ -387,8 +399,8 @@ class GpuSimulation implements Simulation {
       fabric: fabric.outputs,
       fluid: this.fluid.outputs.fluid,
       strings: this.fluid.outputs.strings,
-      threads: tearable.threads,
-      objectFilm: { map: soaked.objectFilm.texture, halfExtent: HALF_EXTENT },
+      threads: tearable.value.threads,
+      objectFilm: { map: soaked.value.objectFilm.texture, halfExtent: HALF_EXTENT },
     };
     if (!old) return;
     // The stage lets go of the old attributes when it binds the new ones, so they are destroyed only after that.
@@ -448,6 +460,11 @@ class GpuSimulation implements Simulation {
   private emit<K extends keyof SimEvents>(event: K, payload: SimEvents[K]): void {
     for (const listener of this.listeners.get(event) ?? []) (listener as (payload: SimEvents[K]) => void)(payload);
   }
+}
+
+function restOf(spec: TierSpec, object: ObjectMeshData): Promise<RestState> {
+  const cells = object.topology.kind === 'tube' ? spec.tubeGrid : spec.sleeveGrid;
+  return buildRestState({ object, cells, resolution: spec.sdfResolution });
 }
 
 function perTick({ total, parts }: FrameTime, ticks: number): SimGpuMs {

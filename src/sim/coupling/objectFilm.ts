@@ -21,12 +21,14 @@ export async function createObjectFilm(
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const view = film.gpu.createView();
 
-  const trace = await factory.create(module, 'trace', {
-    1: { buffer: fluid.buffers.position }, 3: { buffer: fluid.buffers.flags }, 15: fluid.sdf, 16: sampler,
-    20: { buffer: uniform }, 21: { buffer: voxels }, 22: view,
-  });
-  const dry = await factory.create(module, 'dry', { 20: { buffer: uniform }, 21: { buffer: voxels }, 22: view });
-  const wipe = await factory.create(module, 'wipe', { 20: { buffer: uniform }, 21: { buffer: voxels }, 22: view });
+  const [trace, dry, wipe] = await Promise.all([
+    factory.create(module, 'trace', {
+      1: { buffer: fluid.buffers.position }, 3: { buffer: fluid.buffers.flags }, 15: fluid.sdf, 16: sampler,
+      20: { buffer: uniform }, 21: { buffer: voxels }, 22: view,
+    }),
+    factory.create(module, 'dry', { 20: { buffer: uniform }, 21: { buffer: voxels }, 22: view }),
+    factory.create(module, 'wipe', { 20: { buffer: uniform }, 21: { buffer: voxels }, 22: view }),
+  ]);
   const sliceVoxels = size * size * Math.ceil(size / 32);
 
   return {
