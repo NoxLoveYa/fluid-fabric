@@ -38,6 +38,8 @@ export interface WorldFrame {
   readonly iterations: number;
   /** The most particles that may live, from the budget. The tier's number when absent. */
   readonly maxParticles?: number;
+  /** Live particles beyond this many go, the oldest first. The worker sets it from its own frame times. */
+  readonly keep?: number;
 }
 
 export interface WorldResult extends TearNews {
@@ -128,6 +130,7 @@ export class CpuWorld {
 
     const cut = tearing.prepare();
     fluid.setBudget(input.maxParticles ?? this.spec.maxParticles);
+    if (ticks > 0 && input.keep !== undefined) fluid.keep(input.keep);
     const dt = substepSeconds(timeScale, substeps);
     fluid.plan(settings, input.gravity, dt, ticks * substeps, input.seconds);
     contact.plan(settings, dt, inner);

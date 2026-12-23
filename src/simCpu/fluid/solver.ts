@@ -142,8 +142,23 @@ export class CpuFluid {
   setBudget(particles: number): void {
     const size = Math.max(0, Math.min(this.particles.capacity, Math.floor(particles)));
     if (size === this.emitter.ring.budget) return;
-    const emptied = this.emitter.ring.resize(size);
+    const emptied = this.emitter.resize(size);
     if (emptied) this.particles.mass.fill(0, ...emptied);
+  }
+
+  /** Removes live particles beyond this many, the oldest first: those that new ones would replace next. */
+  keep(most: number): void {
+    const { mass, flags } = this.particles;
+    const { used } = this.emitter.ring;
+    let extra = -most;
+    for (let s = 0; s < used; s++) if (mass[s]! > 0) extra++;
+    for (let k = 0; k < used && extra > 0; k++) {
+      const s = (this.emitter.oldest + k) % used;
+      if (!(mass[s]! > 0)) continue;
+      mass[s] = 0;
+      flags[s] = flags[s]! & ~ALIVE;
+      extra--;
+    }
   }
 
   clear(): void {

@@ -16,9 +16,17 @@ export class Emitter {
   private readonly floats = new Float32Array(this.data);
   /** The pour of the last frame with a substep. */
   private from: Stream | null = null;
+  /** The slot that the next particle takes, as in the ring: the particles from here on are the oldest. */
+  oldest = 0;
 
   constructor(capacity: number, private readonly spacing: number) {
     this.ring = new SlotRing(capacity);
+  }
+
+  /** A new size of the ring. Returns the slots that must be emptied, if any. */
+  resize(size: number): [from: number, to: number] | null {
+    this.oldest = size > 0 ? this.oldest % size : 0;
+    return this.ring.resize(size);
   }
 
   stop(): void {
@@ -29,6 +37,7 @@ export class Emitter {
   clear(): void {
     this.stop();
     this.ring.clear();
+    this.oldest = 0;
   }
 
   /** The pour of this frame is over. */
@@ -47,6 +56,7 @@ export class Emitter {
     const stream = between(this.from ?? pour, pour, (i + 1) / substeps);
     if (this.nozzle.emit(data, 0, stream, ring, spacing, dt) === 0) return false;
     const [first, count, layer, kind] = [words[0]!, words[1]!, words[2]!, words[3]!];
+    this.oldest = (first + count) % ring.budget;
     const speed = floats[7]!;
     const travelled = floats[11]!;
     const drift = 12 + MAX_DISC * 4;
