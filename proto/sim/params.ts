@@ -1,9 +1,10 @@
 // Physical constants of the solver, derived from the tier and the settings.
 
-import { FABRIC_DEFAULTS, GRAVITY, INK, TICK_RATE, TIERS, type SceneConfig } from '../config';
+import { FABRIC_DEFAULTS, GRAVITY, TICK_RATE, TIERS, type SceneConfig } from '../config';
 import { FABRIC_OFFSET, cellCounts, type FabricGrid } from '../geometry/fabricGrid';
 import { SDF_MIN, SDF_SIZE } from '../geometry/knot';
 import { weaveCells } from '../geometry/weave';
+import { fluidNumbers, FLUIDS } from './fluidParams';
 
 export const TRAY = { min: [-0.6, -1.02, -0.3], max: [0.6, 1.6, 0.3] } as const;
 export const DEATH_Y = -1.8;
@@ -14,6 +15,8 @@ const PASS_SCALE = 2;
 /** Structural compliance over dt squared at an inner step of 1/720 s, from the stretch setting. */
 const COMPLIANCE = 0.5 + 2 * FABRIC_DEFAULTS.stretch;
 const ANCHOR_FREQUENCY = 10;
+/** Speed in units/s that the corrections of one substep may add to a particle. */
+const ADDED_SPEED = 0.04;
 
 export interface SimParams {
   readonly spacing: number;
@@ -23,6 +26,9 @@ export interface SimParams {
   readonly dtSub: number;
   readonly restDensity: number;
   readonly fabricCell: number;
+  readonly springs: boolean;
+  /** Springs without stiffness only draw strings, and need no correction passes. */
+  readonly springSolve: boolean;
   /** Contents of the Sim uniform in wgsl/common.wgsl. */
   readonly uniform: ArrayBuffer;
 }
@@ -61,31 +67,31 @@ export function simParams(config: SceneConfig, grid: FabricGrid): SimParams {
   const netCells = weaveCells(grid.uvWorldSize, config.netSize);
   const anchor = (ANCHOR_FREQUENCY * dtInner) ** 2;
 
-  const uniform = new ArrayBuffer(12 * 16);
+  const fluid = FLUIDS[config.fluid ?? 'ink'];
+  const numbers = fluidNumbers(fluid, dtSub);
+
+  const uniform = new ArrayBuffer(13 * 16);
   const floats = new Float32Array(uniform);
   const words = new Uint32Array(uniform);
   floats.set([spacing, 2.2 * spacing, radius, Math.min(radius, 0.5 * FABRIC_OFFSET)], 0);
   floats.set([dtSub, dtInner, GRAVITY, clamp * spacing], 4);
-  floats.set([density, (0.2 * gradients) / density ** 2, MASS_RATIO * INK.density, PASS_SCALE * radius * (1 + INK.surfaceTension)], 8);
-  floats.set([
-    1 - Math.exp(-(0.5 + 600 * INK.viscosity ** 3) * dtSub),
-    1.2 * INK.surfaceTension * 3,
-    INK.stickiness * 60,
-    1 - (1 - 0.95 * INK.stickiness) ** (dtSub * 30),
-  ], 12);
-  floats.set([(clamp * spacing) / iterations, Math.exp(-3 * dtInner), anchor / (1 + anchor), FABRIC_OFFSET], 16);
-  floats.set([alpha, 2 * alpha, 30 * alpha, assignRadius], 20);
-  floats.set([netCells[0], netCells[1], config.netSize, FABRIC_DEFAULTS.threadThickness], 24);
-  words.set([grid.nu, grid.nv, grid.wrap ? 1 : 0, config.fabric === 'latex' ? 1 : 0], 28);
-  words.set([tier.maxParticles, iterations, config.tray ? 1 : 0, 0], 32);
-  floats.set([...TRAY.min, fabricCell], 36);
-  floats.set([...TRAY.max, DEATH_Y], 40);
-  floats.set([SDF_MIN, SDF_MIN, SDF_MIN, SDF_SIZE], 44);
+  floats.set([density, (0.2 * gradients) / density ** 2, MASS_RATIO * fluid.density, PASS_SCALE * radius * (1 + fluid.surfaceTension)], 8);
+  floats.set([numbers.xsph, numbers.cohesion, numbers.adhesion, numbers.friction], 12);
+  floats.set([numbers.springStiffness, numbers.springFlow, numbers.springBreak, config.addedSpeed ?? ADDED_SPEED], 16);
+  floats.set([(clamp * spacing) / iterations, Math.exp(-3 * dtInner), anchor / (1 + anchor), FABRIC_OFFSET], 20);
+  floats.set([alpha, 2 * alpha, 30 * alpha, assignRadius], 24);
+  floats.set([netCells[0], netCells[1], config.netSize, FABRIC_DEFAULTS.threadThickness], 28);
+  words.set([grid.nu, grid.nv, grid.wrap ? 1 : 0, config.fabric === 'latex' ? 1 : 0], 32);
+  words.set([tier.maxParticles, iterations, config.tray ? 1 : 0, 0], 36);
+  floats.set([...TRAY.min, fabricCell], 40);
+  floats.set([...TRAY.max, DEATH_Y], 44);
+  floats.set([SDF_MIN, SDF_MIN, SDF_MIN, SDF_SIZE], 48);
 
   if (cellCounts(grid).some((n) => n < 1)) throw new Error('empty fabric');
   return {
     spacing, substeps, iterations,
     densityIterations: config.densityIterations ?? 2,
     dtSub, restDensity: density, fabricCell, uniform,
+    springs: numbers.springs, springSolve: numbers.springs && numbers.springStiffness > 0,
   };
 }

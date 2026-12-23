@@ -10,7 +10,7 @@
 @group(0) @binding(9) var<storage, read> particleEnd: array<u32>;
 @group(0) @binding(10) var<storage, read_write> predicted: array<Particle>;
 @group(0) @binding(11) var<storage, read> start: array<Particle>;
-@group(0) @binding(12) var<storage, read> delta: array<vec4f>;
+@group(0) @binding(12) var<storage, read> delta: array<vec4i>;  // fixed point: density and springs
 // Nearest vertex, cell, and the position inside the cell.
 @group(0) @binding(13) var<storage, read_write> contact: array<vec4u>;
 @group(0) @binding(14) var<storage, read_write> sortedVelocity: array<Particle>;
@@ -289,7 +289,7 @@ fn applyContact(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (i >= particleEnd[PARTICLE_CELLS - 1u]) { return; }
   var particle = predicted[i];
-  var x = particle.pos + delta[i].xyz;
+  var x = particle.pos + clampLength(vec3f(delta[i].xyz) / IMPULSE_SCALE, 0.5 * sim.size.x);
   var flags = particle.flags;
 
   let field = textureSampleLevel(sdfTexture, sdfSampler, (x - sim.sdf.xyz) / sim.sdf.w, 0.0);

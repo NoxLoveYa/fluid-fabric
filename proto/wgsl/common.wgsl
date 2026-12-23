@@ -6,6 +6,7 @@ struct Sim {
   time: vec4f,        // substep dt, inner step dt, gravity, longest particle move per substep
   solve: vec4f,       // rest density, relaxation, particle over vertex mass, pass radius
   material: vec4f,    // XSPH factor, cohesion, adhesion, friction per substep
+  spring: vec4f,      // stiffness, plastic flow per substep, breaking stretch, speed the corrections may add
   cloth: vec4f,       // longest vertex move per inner step, damping factor, anchor factor, offset from the object
   compliance: vec4f,  // structural, diagonal, bending, reach of the side memory
   weave: vec4f,       // repeats around and along, net size, thread thickness
@@ -44,6 +45,9 @@ const REACHED_OBJECT = 128u;  // latched
 const CROSSED = 256u;         // latched: went through an opening
 const NEAR_FABRIC = 512u;
 const TOUCHED_FABRIC = 1024u;  // latched: was pushed by the threads or a closed surface
+const GENERATION_ONE = 0x10000u;  // generation of the slot, bits 16 to 23
+const GENERATION_MASK = 0xff0000u;
+const SPRING_USED = 0x80000000u;  // set in the partner word of a spring
 
 const NONE = 0xffffffffu;
 const IMPULSE_SCALE = 16777216.0;

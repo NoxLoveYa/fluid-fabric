@@ -6,7 +6,8 @@ import { WEAVE_TILE_SIZE } from '../geometry/weave';
 
 export const PARTICLE_CELLS = 131072;
 export const FABRIC_CELLS = 65536;
-export const NEIGHBOUR_STRIDE = 49;
+/** A count and up to 64 indices: a disordered fluid at rest density has about 44 within the kernel radius. */
+export const NEIGHBOUR_STRIDE = 65;
 export const STEP_BYTES = 30 * 16;
 
 export type SimBuffers = ReturnType<typeof createBuffers>;
@@ -28,7 +29,7 @@ export function createBuffers(device: GPUDevice, grid: FabricGrid, particles: nu
   const vertices = grid.nu * grid.nv;
 
   return {
-    sim: uniform('sim', 12 * 16),
+    sim: uniform('sim', 13 * 16),
     steps: Array.from({ length: substepsPerFrame }, (_, i) => uniform(`step${i}`, STEP_BYTES)),
 
     slotPosition: buffer('slotPosition', particles * 16),
@@ -44,6 +45,9 @@ export function createBuffers(device: GPUDevice, grid: FabricGrid, particles: nu
     delta: buffer('delta', particles * 16),
     sortedVelocity: buffer('sortedVelocity', particles * 16),
     contact: buffer('contact', particles * 16),
+    springs: buffer('springs', particles * 8 * 8),
+    slotSorted: buffer('slotSorted', particles * 4),
+    axes: buffer('axes', particles * 16),
 
     position: filled('fabricPosition', grid.positions),
     previous: filled('fabricPrevious', grid.positions),
