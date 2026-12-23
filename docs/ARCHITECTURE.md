@@ -62,7 +62,7 @@ One tick is 1/120 s. High and Medium use two substeps per tick, and Low uses one
 2. Hash the particles into cells of one kernel radius (2.2 spacings) with a counting sort, and copy the data in sorted order.
 3. Update the springs.
 4. Run two iterations of density constraint, spring correction and contact correction.
-5. Derive the velocity, then apply viscosity (XSPH), cohesion, adhesion and friction.
+5. Derive the velocity, with adhesion and friction against surfaces. Near a surface, the corrections of a substep may raise the speed by at most 0.02 units/s, so that drags fling little fluid. Then apply viscosity (XSPH) and cohesion.
 
 Slots are a ring: a new particle overwrites the oldest slot, so no free list is needed. An 8-bit generation number in each slot lets springs notice that their partner was replaced.
 
@@ -77,7 +77,7 @@ Every fluid runs the same kernels. Only these numbers differ, and `src/sim/fluid
 | Setting (0 to 1) | Physical value |
 |---|---|
 | `viscosity` v | XSPH rate `0.5 + 600 v³` per second, applied as `1 - exp(-rate * dt)` |
-| `stickiness` | Adhesion acceleration 0 to 60 units/s² within the contact band; tangential friction 0 to 0.95 |
+| `stickiness` | Adhesion acceleration 0 to 60 units/s² within two particle spacings of a surface (a narrower band let a hanging drop of glue fall off whole); tangential friction 0 to 0.95 |
 | `stringiness` | A spring breaks at a stretch of 1.1 to 4 |
 | `elasticity` | Spring stiffness 0 to full; the plastic flow time runs exponentially from 0.03 s to 60 s |
 | `surfaceTension` | Strength 0 to 1.2 of the [Akinci cohesion kernel](https://cg.informatik.uni-freiburg.de/publications/2013_SIGGRAPHASIA_surfaceTensionAdhesion.pdf) |
@@ -272,7 +272,7 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | Buffer | Element | Count | Content |
 |---|---|---|---|
 | `particlePosition` | `vec4f` | N | position, mass share (0 is dead) |
-| `particlePredicted` | `vec4f` | N | predicted position, bits: fluid index 2, side 2, on fabric 1, on object 1, generation 8 |
+| `particlePredicted` | `vec4f` | N | predicted position, bits: side 2 (2-3), contact and alive flags (4-11), generation 8 (16-23) |
 | `particleVelocity` | `vec4f` | N | velocity, density multiplier |
 | `particleContact` | `vec4f` | N | cell index (bits), position in the cell, signed distance |
 | `particleSpring` | `vec2u` | 8 N, by slot | partner slot (bits 0-15), its generation (16-23), used (31); rest length (bits). The lower slot of a pair owns the spring |
