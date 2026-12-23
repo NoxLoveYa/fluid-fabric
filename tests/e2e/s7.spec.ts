@@ -1,0 +1,188 @@
+// Part S7a: the CPU fabric of the WebGL2 fallback in the app, and its pictures next to the WebGPU simulation.
+
+import { mkdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { expect, test, type Page } from '@playwright/test';
+import { PerspectiveCamera, Vector3 } from 'three';
+import { FABRIC_TYPES } from '../../src/contracts/settings';
+import type { PointerPhase } from '../../src/contracts/simulation';
+import type { UiTool } from '../../src/contracts/testHook';
+import { collectErrors } from '../helpers/errors';
+import { startProductionServer, type AppServer } from '../helpers/server';
+
+const SHOTS = fileURLToPath(new URL('../../artifacts/shots/s7/', import.meta.url));
+/** Built-in objects, without the upload. */
+const OBJECTS = ['knot', 'sphere', 'vase', 'balloonDog', 'statue'] as const;
+
+type World = readonly [number, number, number];
+/** On the outer right strand of the knot, which faces the camera. */
+const STRAND: World = [0.75, 0.1, 0.2];
+const TENT: World = [1.08, 0.2, 0.28];
+
+let server: AppServer;
+test.beforeAll(async () => {
+  server = await startProductionServer();
+});
+test.afterAll(async () => {
+  await server?.close();
+});
+
+async function open(page: Page, query = 'backend=webgl2') {
+  const errors = collectErrors(page);
+  await page.goto(`${server.url}?test=1&${query}`);
+  await page.waitForFunction(() => window.__fluidFabric !== undefined);
+  await page.evaluate(() => window.__fluidFabric!.ready);
+  // The loading screen fades out after that, and would be in the pictures.
+  await expect(page.locator('#loading')).toHaveCount(0);
+  return {
+    async noErrors() {
+      expect([...errors, ...(await page.evaluate(() => window.__fluidFabric!.errors))]).toEqual([]);
+    },
+  };
+}
+
+/** Where the camera that the stage starts with shows a point of the scene, as fractions of the canvas. */
+function onScreen(point: World): { x: number; y: number } {
+  const camera = new PerspectiveCamera(40, 1280 / 720, 0.05, 20);
+  camera.position.set(0.7, 0.9, 2.9);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  const { x, y } = new Vector3(...point).project(camera);
+  return { x: (x + 1) / 2, y: (1 - y) / 2 };
+}
+
+const advance = (page: Page, frames: number) => page.evaluate((n) => window.__fluidFabric!.advance(n), frames);
+const send = (page: Page, tool: UiTool, phase: PointerPhase, point: World) => page.evaluate(([t, sample]) => {
+  window.__fluidFabric!.setTool(t);
+  window.__fluidFabric!.pointer(sample);
+}, [tool, { phase, ...onScreen(point) }] as const);
+
+/** Presses at the first point and moves to the last one, one frame at a time. The pointer stays down. */
+async function drag(page: Page, tool: UiTool, frames: number, from: World, to: World): Promise<void> {
+  await send(page, tool, 'down', from);
+  await advance(page, 1);
+  for (let i = 1; i <= frames; i++) {
+    await send(page, tool, 'move', from.map((value, k) => value + ((to[k]! - value) * i) / frames) as unknown as World);
+    await advance(page, 1);
+  }
+}
+
+/** The farthest that any vertex is from where it was when the page was loaded, and the torn cells. */
+const measure = (page: Page) => page.evaluate(async () => {
+  const { simulation } = window.__fluidFabric!;
+  const now = await simulation.readback('fabric.position');
+  const held = window as unknown as { rest?: Float32Array };
+  held.rest ??= now;
+  let moved = 0;
+  for (let i = 0; i < now.length; i += 4) {
+    moved = Math.max(moved, Math.hypot(now[i]! - held.rest[i]!, now[i + 1]! - held.rest[i + 1]!, now[i + 2]! - held.rest[i + 2]!));
+  }
+  const cells = await simulation.readback('fabric.cellMap');
+  let torn = 0;
+  for (let i = 0; i < cells.length; i += 4) torn += cells[i] === 0 ? 1 : 0;
+  return { moved, torn, finite: now.every(Number.isFinite) };
+});
+
+/** The whole app, with the interface. */
+async function shoot(page: Page, name: string): Promise<Buffer> {
+  await advance(page, 2);
+  await mkdir(SHOTS, { recursive: true });
+  return page.screenshot({ path: `${SHOTS}${name}.png` });
+}
+
+test('rests, drags, cuts and undoes on WebGL2', async ({ page }) => {
+  const app = await open(page);
+  expect(await page.evaluate(() => [window.__fluidFabric!.simulation.kind, window.__fluidFabric!.simulation.outputs.tier]))
+    .toEqual(['cpu', 'lite']);
+  // Pour is not there yet, so the app starts on a tool that does something.
+  await expect(page.locator('[role=radio][data-value=grab]')).toHaveAttribute('aria-checked', 'true');
+  await measure(page);
+  await advance(page, 60);
+  const rest = await measure(page);
+  expect(rest.moved, 'movement at rest').toBeLessThan(0.002);
+  await shoot(page, 'lite-rest');
+
+  await drag(page, 'grab', 20, STRAND, TENT);
+  await advance(page, 20);
+  const pulled = await measure(page);
+  expect(pulled.moved).toBeGreaterThan(0.2);
+  expect(pulled.torn).toBe(0);
+  await shoot(page, 'lite-tent');
+  await send(page, 'grab', 'up', TENT);
+  await advance(page, 120);
+  expect((await measure(page)).moved, 'from rest 2 s after a pull').toBeLessThan(0.01);
+  await shoot(page, 'lite-released');
+
+  await drag(page, 'cut', 20, [0.62, 0.12, 0.3], [0.95, 0.06, 0.12]);
+  await send(page, 'cut', 'up', [0.95, 0.06, 0.12]);
+  await advance(page, 30);
+  const cut = await measure(page);
+  expect(cut.torn).toBeGreaterThan(2);
+  await shoot(page, 'lite-cut');
+  await page.keyboard.press('z');
+  await advance(page, 120);
+  const undone = await measure(page);
+  expect(undone.torn).toBe(0);
+  expect(undone.moved).toBeLessThan(0.01);
+
+  await drag(page, 'grab', 30, STRAND, [1.7, 0.45, 0.45]);
+  await advance(page, 60);
+  const torn = await measure(page);
+  expect(torn.torn, 'cells torn by a long pull').toBeGreaterThan(0);
+  expect(torn.finite).toBe(true);
+  await send(page, 'grab', 'up', STRAND);
+  await advance(page, 90);
+  await shoot(page, 'lite-tear');
+
+  // A tool that the fallback does not have does nothing, and breaks nothing.
+  await drag(page, 'pour', 5, STRAND, STRAND);
+  await send(page, 'pour', 'up', STRAND);
+  await advance(page, 2);
+  await app.noErrors();
+});
+
+test('loads every fabric and every object without a console message', async ({ page }) => {
+  test.setTimeout(240_000);
+  const app = await open(page);
+  for (const fabric of FABRIC_TYPES) {
+    await page.evaluate((type) => window.__fluidFabric!.patchSettings({ 'fabric.type': type }), fabric);
+    await advance(page, 3);
+  }
+  for (const kind of [...OBJECTS.slice(1), OBJECTS[0]]) {
+    await page.evaluate((value) => window.__fluidFabric!.patchSettings({ 'object.kind': value }), kind);
+    await advance(page, 10);
+    const { finite, torn } = await measure(page).then(async (first) => {
+      await page.evaluate(() => delete (window as unknown as { rest?: Float32Array }).rest);
+      return first;
+    });
+    expect([finite, torn], kind).toEqual([true, 0]);
+  }
+  await app.noErrors();
+});
+
+test('looks like the WebGPU simulation at rest and in a tent', async ({ page }) => {
+  const shots: Buffer[] = [];
+  for (const [name, query] of [['gpu', 'backend=webgpu&tier=high'], ['cpu', 'backend=webgl2']] as const) {
+    const app = await open(page, query);
+    shots.push(await shoot(page, `${name}-rest`));
+    await drag(page, 'grab', 20, STRAND, TENT);
+    await advance(page, 20);
+    shots.push(await shoot(page, `${name}-tent`));
+    await app.noErrors();
+  }
+  // WebGPU High on the left, the fallback on the right: rest above, the tent below.
+  const url = await page.evaluate(async (images) => {
+    const loaded = await Promise.all(images.map(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      return image;
+    }));
+    const canvas = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 });
+    const context = canvas.getContext('2d')!;
+    const [gpuRest, gpuTent, cpuRest, cpuTent] = loaded;
+    [gpuRest, cpuRest, gpuTent, cpuTent].forEach((image, i) => context.drawImage(image!, (i % 2) * 640, Math.floor(i / 2) * 360, 640, 360));
+    return canvas.toDataURL('image/png');
+  }, shots.map((shot) => shot.toString('base64')));
+  await writeFile(`${SHOTS}lite-vs-gpu.png`, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
+});

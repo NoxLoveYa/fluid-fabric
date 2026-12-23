@@ -1,0 +1,31 @@
+// What the main thread and the worker send each other. One set of output arrays goes back and forth as transferable
+// buffers: it travels with a frame request and comes back filled.
+
+import type { Settings, TierId } from '../contracts/settings';
+import type { SimCommand } from '../contracts/simulation';
+import type { RestState } from '../geometry/restState';
+import type { SurfaceArrays } from './fabric/surface';
+import type { WorldFrame, WorldResult } from './world';
+
+export interface FrameBuffers extends SurfaceArrays {
+  readonly position: Float32Array<ArrayBuffer>;
+  readonly normal: Float32Array<ArrayBuffer>;
+  readonly tangent: Float32Array<ArrayBuffer>;
+  readonly strain: Float32Array<ArrayBuffer>;
+  readonly cellMap: Uint8Array<ArrayBuffer>;
+}
+
+export type ToWorker =
+  /** A first scene, or a new object in place of the present one. */
+  | { readonly type: 'load'; readonly state: RestState; readonly settings: Settings; readonly tier: TierId; readonly seed: number }
+  | { readonly type: 'command'; readonly command: SimCommand }
+  | { readonly type: 'frame'; readonly input: WorldFrame; readonly settings: Settings | null; readonly buffers: FrameBuffers };
+
+export type FromWorker =
+  | { readonly type: 'loaded'; readonly buffers: FrameBuffers }
+  | { readonly type: 'frame'; readonly result: WorldResult; readonly buffers: FrameBuffers }
+  | { readonly type: 'failed'; readonly message: string };
+
+export function transferablesOf({ position, normal, tangent, strain, cellMap }: FrameBuffers): ArrayBuffer[] {
+  return [position.buffer, normal.buffer, tangent.buffer, strain.buffer, cellMap.buffer];
+}

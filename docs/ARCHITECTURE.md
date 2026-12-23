@@ -142,6 +142,8 @@ With `quality.tier` on `auto`, the app starts on Medium and measures the first t
 
 WebGL2 has no compute shaders. `WebGPURenderer` runs the same TSL materials there, and `src/simCpu/` runs a small version of the same algorithms in a worker.
 
+The fabric takes one pass per tick on the `lite` grid. One set of output arrays goes back and forth as transferable buffers; `step` never waits, and ticks are dropped while the worker is busy. Solver constants come from `packParams`, and tear character from `tearing/character.ts`. The shader rules are ported by hand and must be changed in both places. On closed tubes the solver lengthens and softens some constraint families, or the coarse grid bridges bends.
+
 | Kept | Dropped |
 |---|---|
 | Pour, grab, poke, cut, blow, wipe, tilt, tearing, undo | High particle counts: 4,096 particles and 4,096 fabric vertices |

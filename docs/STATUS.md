@@ -24,6 +24,7 @@ Updated 2026-12-23. Work is in progress.
 - F3b: a smooth fluid surface on real particles. Its GPU time is not confirmed: 1.04 to 1.34 ms on a quiet GPU in early versions, above the limit of 1.5 on a busy one, as before.
 - S5: fluid soaks into the fabric, stains it, creeps, dries, weighs it down, throws specks and leaves a film on the object. The maps take 0.15 to 0.17 ms per tick on High (limit 0.25). Known: water hardly darkens the cloth, dry stains are pale on nylon, the trace on the object has a fringe and small holes.
 - S6, first half: rips, cuts and undo. Fabric with tearing takes 0.19 ms per tick on High during a rip (limit 0.45). Loose threads are not built. Known: nylon opens wide instead of in a ladder, a cut opens at once, dark slivers show at torn edges, and the size of a rip depends on the frame timing.
+- S7a: the fabric on the CPU for WebGL2, with its tools, tearing and undo. A tick takes 1.0 to 2.35 ms of worker time (limit 2.5). Known: on the sphere, statue and balloon dog the cloth stands off by up to 0.11, 0.15 and 0.34 at rest, not compared with the GPU; a pull stretches more than on the GPU; Pour does nothing there yet.
 
 ## Running
 
@@ -31,10 +32,9 @@ Updated 2026-12-23. Work is in progress.
 |---|---|---|
 | S6b: loose threads, nylon ladder, opening of a cut | `C:\bs\bs-projects\wt\ff-p1` | `s6b-loose-threads` |
 | F9: faults of the fabric, object and fluid surfaces | `C:\bs\bs-projects\wt\ff-render` | `f9-surface-faults` |
-| S7a: CPU fabric, tools, tearing and undo | `C:\bs\bs-projects\wt\ff-sim` | `s7a-cpu-fabric` |
-| Docs: split of the long documents | `C:\bs\bs-projects\wt\ff-ui` | `docs-split` |
+| S7b: CPU fluid and its contact with the fabric | `C:\bs\bs-projects\wt\ff-sim` | `s7b-cpu-fluid` |
 
-After these: S7b (CPU fluid and maps), S8, F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
+After these: S7c (port the S6b rules to the CPU, sleeve objects, untested tools), S7d (CPU maps, object film, wipe), S8, F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
 
 ## Notes for later parts
 

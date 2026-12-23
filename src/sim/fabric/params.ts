@@ -55,10 +55,15 @@ export interface Step {
 }
 
 export function writeParams(
-  device: GPUDevice, buffer: GPUBuffer,
-  grid: Pick<FabricGrid, 'cells' | 'rows' | 'closedV' | 'uvWorldSize'>,
-  step: Step, tools: readonly ToolUniform[],
+  device: GPUDevice, buffer: GPUBuffer, grid: ParamsGrid, step: Step, tools: readonly ToolUniform[],
 ): void {
+  device.queue.writeBuffer(buffer, 0, packParams(grid, step, tools));
+}
+
+type ParamsGrid = Pick<FabricGrid, 'cells' | 'rows' | 'closedV' | 'uvWorldSize'>;
+
+/** The bytes of the Params uniform. The CPU solver of src/simCpu reads its constants from them too. */
+export function packParams(grid: ParamsGrid, step: Step, tools: readonly ToolUniform[]): ArrayBuffer {
   const data = new ArrayBuffer(PARAMS_BYTES);
   const floats = new Float32Array(data);
   const words = new Uint32Array(data);
@@ -84,5 +89,5 @@ export function writeParams(
     words.set([TOOL_KIND[tool.kind], tool.vertex], at + 8);
     floats.set([...(tool.normal ?? [0, 0, 0]), tool.tip ?? 0], at + 12);
   });
-  device.queue.writeBuffer(buffer, 0, data);
+  return data;
 }
