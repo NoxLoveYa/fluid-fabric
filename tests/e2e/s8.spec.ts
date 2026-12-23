@@ -66,6 +66,30 @@ test('a rip leaves a hole on the side that faces the camera, and the rest of the
   noErrors();
 });
 
+test('a pull rips the net from a camera on the other side too', async ({ page }) => {
+  const noErrors = await open(page);
+  const torn = await page.evaluate(async () => {
+    const app = window.__fluidFabric!;
+    app.setCamera([-0.7, 0.9, -2.9], [0, 0, 0]);
+    await app.advance(30);
+    app.setTool('grab');
+    app.pointer({ phase: 'down', x: 690 / 1280, y: 265 / 720 });
+    await app.advance(10);
+    for (let i = 1; i <= 90; i++) {
+      app.pointer({ phase: 'move', x: (690 + (530 * i) / 90) / 1280, y: (265 - (225 * i) / 90) / 720 });
+      await app.advance(1);
+    }
+    app.pointer({ phase: 'up', x: 1220 / 1280, y: 40 / 720 });
+    await app.advance(90);
+    const normal = await app.simulation.readback('fabric.normal');
+    let count = 0;
+    for (let r = 3; r < normal.length; r += 4) if (normal[r]! > 0.99) count++;
+    return count;
+  });
+  expect(torn, 'vertices next to a broken thread').toBeGreaterThan(40);
+  noErrors();
+});
+
 /** Particles of the fluid within 0.03 of a vertex of the cloth. */
 const onCloth = (page: Page) => page.evaluate(async () => {
   const sim = window.__fluidFabric!.simulation;
