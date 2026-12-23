@@ -17,13 +17,12 @@ const SAMPLES = 8;
 /** A pass reads as far as this many times the width of its blur. */
 const REACH = 2.2;
 /**
- * Share of the whole width that each of the two rounds has. The gap between the samples of the second one is a pixel
- * smaller, so the gaps have no common factor, and no pattern is left. The two together are nearly round.
+ * Share of the whole width that each round has. The gap between the samples is a pixel smaller in each, so the gaps have
+ * no common factor, and no pattern is left. Together the rounds are nearly a round blur.
  */
-const ROUNDS = [0.8, 0.6] as const;
-/** Two surfaces are different strands when they are this many radii apart. */
-const RANGE = 6;
-/** And at this distance in the scene they always are. */
+const ROUNDS = [0.72, 0.55, 0.42] as const;
+/** Two surfaces are different strands when they are this many radii apart, and at least this distance in the scene. */
+const RANGE = 4;
 const APART = 0.08;
 /** Width of the blur over the radius of a particle: for a drop or a thin run, which a wide blur would remove, and for a broad body. */
 const SPREAD = { narrow: 0.75, broad: 2.5 } as const;
@@ -40,8 +39,8 @@ export function surroundings(coarse: Texture, look: FluidLook) {
   return { any: sum.w.greaterThan(1e-7), distance: sum.x.div(weight), radius: sum.y.div(weight), body: sum.z.div(weight) };
 }
 
-/** 1 where everything within one or two particles is fluid. Its mipmaps tell how near such a place is. */
-export const broadness = (coarse: Texture, look: FluidLook): Node<'vec4'> => vec4(smoothstep(0.9, 1, texture(coarse, screenUV).level(look.level).w), 0, 0, 1);
+/** 1 in the middle of a body about five radii wide or wider, which the wide blur cannot remove. Its mipmaps tell how near that is. */
+export const broadness = (coarse: Texture, look: FluidLook): Node<'vec4'> => vec4(smoothstep(0.8, 0.97, texture(coarse, screenUV).level(look.level.add(1.1)).w), 0, 0, 1);
 
 /** Width of the blur in pixels of the passes that smooth. */
 export function blurOf({ broad }: Maps, look: FluidLook, around: ReturnType<typeof surroundings>): Float {
@@ -77,7 +76,7 @@ export function halved(raw: Texture, look: FluidLook): Node<'vec4'> {
  * Where G is 0 the picture holds the distance of the object, or 0. A place that the object covers says nothing about the
  * outline of the fluid behind it, so it does not count, and neither does a place with distance 0.
  */
-export function smoothing(source: Texture, maps: Maps, look: FluidLook, along: readonly [number, number], round: 0 | 1): Node<'vec4'> {
+export function smoothing(source: Texture, maps: Maps, look: FluidLook, along: readonly [number, number], round: 0 | 1 | 2): Node<'vec4'> {
   return Fn(() => {
     const at = ivec2(screenCoordinate.xy).toVar();
     const last = ivec2(look.small).sub(1);
@@ -90,9 +89,7 @@ export function smoothing(source: Texture, maps: Maps, look: FluidLook, along: r
       const sigma = max(wide.mul(ROUNDS[round]), 0.5).toVar();
       const stride = int(max(wide.mul(ROUNDS[0] * REACH / SAMPLES).add(0.5).floor().sub(round), 1)).toVar();
       const radius = around.radius.toVar();
-      // A surface seen almost from the side changes its distance fast without being two strands.
-      const slope = abs(load(int(1)).x.sub(load(int(-1)).x)).mul(0.5);
-      const range = min(radius.mul(RANGE).add(slope.mul(wide)), max(radius.mul(RANGE), APART)).toVar();
+      const range = max(radius.mul(RANGE), APART).toVar();
       /** The surface that this pixel belongs to: its own, or outside of the shapes the closest one. */
       const layer = select(here.y.greaterThan(0), here.x, 0).toVar();
       const fluid = here.y.greaterThan(0).select(1, 0).toVar();

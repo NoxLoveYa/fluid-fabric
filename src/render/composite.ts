@@ -111,7 +111,7 @@ function drawnWithoutFluid(input: CompositeInput): Node<'vec4'> {
 }
 
 /** Two strips inside the outline of the fluid that have the same width everywhere: a thin one towards the light, and one all around. */
-function rims({ fluid: { surface, look }, toon }: CompositeInput, last: Node<'ivec2'>, distance: Node<'float'>) {
+function rims({ fluid: { surface, look }, toon }: CompositeInput, last: Node<'ivec2'>, distance: Node<'float'>, large: Node<'float'>) {
   const light = look.cameraView.mul(vec4(look.toLight, 0)).xy.mul(vec2(1, -1)).toVar();
   const toward = light.div(max(light.length(), 1e-4)).toVar();
   const strip = (width: Node<'float'>, count: number, part: (x: number, y: number) => Node<'float'>) => ringOf(count).map(([x, y]) => {
@@ -119,7 +119,7 @@ function rims({ fluid: { surface, look }, toon }: CompositeInput, last: Node<'iv
     const beyond = texture(surface).load(within(ivec2(at.mul(look.size)), last)).w.add(look.middle).sub(distance).div(look.spacing);
     return max(smoothstep(0.57, 0.43, texture(surface, at).level(float(0)).z), smoothstep(5, 7, beyond)).mul(part(x, y));
   }).reduce((a, b) => max(a, b)).toVar();
-  return { edge: strip(toon.edge, 12, (x, y) => smoothstep(0.3, 0.55, toward.x.mul(x).add(toward.y.mul(y)))), belt: strip(toon.belt, 14, () => float(1)) };
+  return { edge: strip(toon.edge, 12, (x, y) => smoothstep(0.3, 0.55, toward.x.mul(x).add(toward.y.mul(y)))).mul(large), belt: strip(toon.belt, 14, () => float(1)).mul(large) };
 }
 
 function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
@@ -156,6 +156,8 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
     const outline = taps.reduce<Node<'float'>>((sum, { value, share }) => sum.add(value.z.mul(share)), float(0)).toVar();
     const softness = max(fwidth(outline).mul(0.75), 0.015).toVar();
     const inkInside = float(0).toVar();
+    // A line and a bright edge would leave nothing of a small drop but a ring.
+    const large = drawn ? smoothstep(0.24, 0.4, texture(fluid.coarse, screenUV).level(look.level.add(2)).w).toVar() : float(1);
 
     if (drawn) {
       // A line where fluid ends within its width: the fluid may end in front of the scene or in front of other fluid.
@@ -165,8 +167,6 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
         const clothHere = distanceAt(cloth.depthTexture!, pixel, look.planes).toVar();
         const line = float(0).toVar();
         const overlap = float(0).toVar();
-        // A line around a speck would leave nothing but a ring.
-        const large = smoothstep(0.08, 0.3, texture(fluid.coarse, screenUV).level(look.level.add(1)).w).toVar();
         for (const [x, y] of ringOf(14)) {
           const at = screenUV.add(vec2(x, y).mul(toon.line).mul(1.5).div(look.picture)).clamp(0, 1).toVar();
           const away = texture(fluid.surface).load(within(ivec2(at.mul(look.size)), last)).w.add(look.middle).toVar();
@@ -207,7 +207,7 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
 
         // The way of the light, smoothed as much as the surface, but only over places on the same strand. Near the
         // outline it is divided by the share that is fluid.
-        const reachOut = vec2(look.level.mul(0.5).exp2().mul(1.5)).div(look.size.mul(0.5)).toVar();
+        const reachOut = vec2(look.level.mul(0.5).exp2().mul(drawn ? 1.5 : 2.4)).div(look.size.mul(0.5)).toVar();
         const around = vec4(0).toVar();
         const counted = float(1e-4).toVar();
         const calm = vec2(0).toVar();
@@ -217,7 +217,7 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
           const there = texture(fluid.surface).load(within(ivec2(at.mul(look.size)), last)).toVar();
           const step = there.w.sub(surface.w).div(min(look.spacing.mul(2.5), SAME_STRAND)).toVar();
           const alike = exp(step.mul(step).negate()).mul(there.z.greaterThan(0.05).select(1, 0)).add(1e-3).toVar();
-          around.addAssign(texture(fluid.thickness, at).level(look.level.mul(0.15)).mul(alike));
+          around.addAssign(texture(fluid.thickness, at).level(look.level.mul(drawn ? 0.15 : 0.5)).mul(alike));
           counted.addAssign(alike);
           // Large shapes need a surface without the small bumps.
           if (drawn) calm.addAssign(there.xy.mul(alike));
@@ -243,7 +243,7 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
         const { light, passes } = drawn
           ? drawFluid(look, toon, {
             normal: vec3(tilt, max(tilt.dot(tilt).oneMinus(), 1e-4).sqrt()), way, bend, lit: smoothstep(0.24, 0.3, openness.toward(position, normal, look.toLight)),
-            ...rims(input, last, distance),
+            ...rims(input, last, distance, large),
           })
           : shadeFluid(look, environment, openness, { position, normal, ray, way, bend });
 

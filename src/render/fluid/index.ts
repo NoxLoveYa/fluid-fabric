@@ -7,7 +7,7 @@
 // | broad     | a quarter + mips | where a body is wider than a few particles, which allows a wide blur       |
 // | depth     | full             | distance of the nearest surface, its fluid and radius, 0 for the object    |
 // | thickness | half             | way of the light through each of the four fluids                           |
-// | smooth    | half, five times | distance and outline without bumps, and without threads and specks         |
+// | smooth    | half, 7 times    | distance and outline without bumps, and without threads and specks         |
 // | bodies    | half             | normal, outline and distance of what the blur has left                     |
 // | surface   | full             | the same with threads and specks                                           |
 //
@@ -100,6 +100,7 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
     pass(halved(raw.texture, look), pong),
     pass(smoothing(pong.texture, maps, look, [1, 0], 0), ping), pass(smoothing(ping.texture, maps, look, [0, 1], 0), pong),
     pass(smoothing(pong.texture, maps, look, [1, 0], 1), ping), pass(smoothing(ping.texture, maps, look, [0, 1], 1), pong),
+    pass(smoothing(pong.texture, maps, look, [1, 0], 2), ping), pass(smoothing(ping.texture, maps, look, [0, 1], 2), pong),
     pass(bodiesOf(pong.texture, maps, look), targets.bodies), pass(surfaceOf(targets.bodies.texture, raw.texture, maps.coarse, look), targets.surface),
   ];
 
