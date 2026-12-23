@@ -1,6 +1,7 @@
 // Mass goes from the particles into the maps: a resting particle gives it up bit by bit, a hard hit throws a speck, a
 // speck leaves all of its mass where it lands, and at a fine weave most of a particle soaks in and the rest comes out on
-// the other side. Needs the common.wgsl of the maps and records.wgsl. The flag bits are those of the fluid.
+// the other side. The fabric takes it up a little off the particle (uneven.wgsl). Needs the common.wgsl of the maps,
+// records.wgsl and uneven.wgsl. The flag bits are those of the fluid.
 
 @group(0) @binding(1) var<storage, read_write> particlePosition: array<vec4f>;  // position, mass share; 0 is dead
 @group(0) @binding(2) var<storage, read_write> particleVelocity: array<vec4f>;
@@ -77,6 +78,7 @@ fn transfer(@builtin(global_invocation_id) id: vec3u) {
   particleFlags[slot] = flags & ~(HIT | SEEPING);
   if (out > 0.0) {
     record.volume = out * maps.world.z;
+    record.uv = uneven(record.uv);
     deposits[atomicAdd(&draw[1], 1u)] = record;
   }
 }

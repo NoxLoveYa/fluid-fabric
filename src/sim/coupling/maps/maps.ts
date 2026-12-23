@@ -22,6 +22,7 @@ import records from './records.wgsl?raw';
 import shrinkCode from './shrink.wgsl?raw';
 import spreadCode from './spread.wgsl?raw';
 import transferCode from './transfer.wgsl?raw';
+import unevenCode from './uneven.wgsl?raw';
 import weightCode from './weight.wgsl?raw';
 
 const FORMATS = ['rgba16float', 'rgba16float', 'rg16float'] as const;
@@ -45,7 +46,7 @@ export interface MapsModules {
 export async function compileMaps(device: GPUDevice): Promise<MapsModules> {
   const [gather, transfer, deposit, spread, weight, shrink, objectFilm] = await Promise.all([
     compileModule(device, 'maps.gather', couplingCommon + triangleCode + common + records + gatherCode),
-    compileModule(device, 'maps.transfer', common + records + transferCode),
+    compileModule(device, 'maps.transfer', common + records + unevenCode + transferCode),
     compileModule(device, 'maps.deposit', common + records + depositCode),
     compileModule(device, 'maps.spread', common + spreadCode),
     compileModule(device, 'maps.weight', common + weightCode),
