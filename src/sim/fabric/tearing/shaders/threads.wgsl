@@ -80,7 +80,10 @@ fn hang(@builtin(global_invocation_id) id: vec3u) {
   let at = placeOf(v);
   var root = position[v].xyz;
   var hangs = onRim(at);
-  if (code > 0.0) {
+  // Only a net has cords; on another fabric those of a net that was torn before are put away.
+  if (code > 0.0 && rule.cords.x <= 0.0) {
+    hangs = false;
+  } else if (code > 0.0) {
     let next = vertexAt(at + edgeStep(axis));
     root = mix(root, position[max(next, 0)].xyz, share);
     let high = isDead(besideEdge(at, axis, 1));
