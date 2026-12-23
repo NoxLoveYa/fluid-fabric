@@ -18,7 +18,7 @@ const FILM = [0.03, 0.15] as const;
 /** Share of its sliding that a fluid of full stickiness loses in a substep on a surface that moves fast. */
 const GRIP = 1.6;
 /** A surface faster than this shears the fluid off instead: this many units/s, and more with stickiness. */
-const SHEAR_OFF = [1, 2.5] as const;
+const SHEAR_OFF = [2, 3] as const;
 /** How often per second a film breaks by itself: this often without surface tension, a quarter as often with full. */
 const FILM_BREAKS = 1.5;
 /** How often per second a particle soaks through a fine weave at an open spot. */

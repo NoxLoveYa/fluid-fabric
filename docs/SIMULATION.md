@@ -95,7 +95,7 @@ A grab moves one vertex and guides those around it, along the pull only, into a 
 
 Tearing never splits vertices. Each vertex stores one word with six edge bits, one cell bit and a damage value.
 
-1. An edge that stays above its limit gains damage and then breaks. The limit is a stretch of `(1.9 + 2.75 * tearStrength)` times the strength of the fabric type, with 6% noise. A thread beside a broken one gives sooner, so rips run; the longer the rip of one stroke, the more it takes to go on.
+1. An edge that stays above its limit gains damage and then breaks. The limit is a stretch of `(1.9 + 2.75 * tearStrength)` times the strength of the fabric type, with 6% noise. A thread beside a broken one gives sooner, so rips run; the longer the rip of one stroke, the more it takes to go on. A rip under a grab starts only where the cloth faces the camera (normal share above 0.35) and runs no further round than -0.1. Around a tear, looseness falls by the fabric's `ring` per ring of vertices, and loose threads draw in by up to the fabric's `draw`.
 2. A cell dies when two of its four border edges are broken. At most one colour may break per tick, so a hole grows visibly.
 3. Rest lengths along a rim shrink by 5 to 10%, by fabric, and a small force along the normal curls the edge. A cut leaves a hairline at first; the threads across it stretch and give way over about half a second, so the slit gapes open.
 4. Loose threads are chains of eight points hanging from a rim, or on a net from where a cord meets it. Share, length and thickness are per fabric. The tier sets the most there can be, the newest replacing the oldest, and undo restores them.
@@ -121,6 +121,6 @@ The SDF covers the cube from -1.6 to +1.6 and is stored as an `rgba16float` 3D t
 4. **Openings** use `openingClearance` from the contract. An opening wider than two contact radii, times 1 + surface tension, holds only a weak film that a moving or heavy particle pushes through and that breaks by chance (S6 lets a torn cell pass everything). Otherwise the particle collides with the threads and sticks.
 5. **Fine weaves** (nylon, knit, lace) have openings smaller than a particle. A whole particle seeps through by chance (nylon 0.02, knit 0.08, lace 0.35 per second at an open spot). S5 moves that mass into `stainMap`.
 6. **Fluid pushes fabric** through fixed-point atomic sums at the three vertices of the contact triangle. S5 adds the weight of moisture and film.
-7. **A moving surface** drags the fluid on it with most of its stickiness, and shears it off above 1 to 3.5 units/s. Without this grip a pulled net passes up through the ink. The constants are in `src/sim/coupling/params.ts`.
+7. **A moving surface** drags the fluid on it with most of its stickiness, and shears it off above 2 to 5 units/s. Fluid is held against lifting off as strongly as it is gripped. Without this grip a pulled net passes up through the ink. The constants are in `src/sim/coupling/params.ts`.
 
 Openings exist only in a function, so the net size can change live without rebuilding a mesh. The simulation and the renderer sample the same tile, and a parity test compares both ports with the TypeScript reference in `src/contracts/weave.ts`.

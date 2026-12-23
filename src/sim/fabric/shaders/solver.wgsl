@@ -235,6 +235,8 @@ fn solve(@builtin(global_invocation_id) id: vec3u) {
   // The threads of a torn rim draw in.
   let otherWord = fabricState[other];
   if (((word | otherWord) & OPEN) != 0u) { restLength *= 1.0 - params.tear.y * min(age(word), age(otherWord)); }
+  // Around a tear the cloth draws back, so that the hole gapes.
+  if (((word | otherWord) & FREE) == 0u) { restLength *= 1.0 - params.tear.z * f32(max(word >> 25u, otherWord >> 25u)) / 127.0; }
   // The threads across a fresh cut start at their length and stretch ever more, so that the slit is drawn open.
   if ((word & YOUNG) != 0u) { restLength *= 1.0 + YIELD * age(word) * age(word); }
   if ((word & RUN) != 0u) {

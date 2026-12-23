@@ -229,15 +229,13 @@ fn friction(@builtin(global_invocation_id) id: vec3u) {
   var v = speed.xyz;
   let relative = v - surface;
   let away = s * dot(relative, n);
-  if ((flags & ON_FABRIC) != 0u) {
-    // A pulled surface drags the film along with it. A surface that is flung about shears it off instead, or the fluid
-    // would fly off with it.
-    let pace = length(surface);
-    let grip = mix(fluid.stick.y, fluid.film.z, smoothstep(0.05, 0.3, pace) * (1.0 - smoothstep(fluid.film.w, fluid.film.w + 1.0, pace)));
-    v -= (relative - n * dot(relative, n)) * grip;
-  }
-  // What is sticky does not lift off as fast as it arrived.
-  if (away > 0.0) { v -= n * (s * away * fluid.stick.y); }
+  // A pulled surface drags the film along with it. A surface that is flung about shears it off instead, or the fluid
+  // would fly off with it.
+  let pace = length(surface);
+  let grip = mix(fluid.stick.y, fluid.film.z, smoothstep(0.05, 0.3, pace) * (1.0 - smoothstep(fluid.film.w, fluid.film.w + 1.0, pace)));
+  if ((flags & ON_FABRIC) != 0u) { v -= (relative - n * dot(relative, n)) * grip; }
+  // What is sticky does not lift off as fast as it arrived, nor when the surface is pulled out from under it.
+  if (away > 0.0) { v -= n * (s * away * grip); }
   let pull = n * (s * fluid.stick.x * dt);
   v -= pull;
   // The threads are pulled towards the particle as hard as it is towards them.

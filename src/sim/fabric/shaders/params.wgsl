@@ -3,7 +3,7 @@
 struct Tool {
   centre: vec4f,  // grab: target of the grabbed vertex; poke: centre of the ball; blow: origin. w: radius (grab: reach)
   vector: vec4f,  // blow: direction. w: strength
-  info: vec4u,    // kind, grabbed vertex
+  info: vec4u,    // kind, grabbed vertex, grab: the way to the camera as snorm bytes
   surface: vec4f, // grab: outward normal where the fabric was picked. w: radius of the tip
 }
 
@@ -15,7 +15,7 @@ struct Params {
   sdf: vec4f,         // corner and size of the object distance field
   counts: vec4u,      // tools in use, inner steps of one substep
   cloth: vec4f,       // length of one cell along, seconds since a tool held the fabric, share of the guide of a pull
-  tear: vec4f,        // curl push per inner step, shrink of a torn rim
+  tear: vec4f,        // curl push per inner step, shrink of a torn rim, draw of the loose cloth around it
   tools: array<Tool, 4>,
 }
 

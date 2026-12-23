@@ -29,8 +29,11 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `tearSnapshot` | `u32` | 9 V | undo ring of eight steps, and the stroke in progress |
 | `tearCounts` | `atomic<u32>` | 16 | counts and stroke state of the tearing; the places are named in `tearing/shaders/grid.wgsl`. `LOSS` (12) is read by the fabric solver: the share of a pull's guide that broken threads have taken |
 | `looseThreads` | `vec4f` | 2 × 8 per thread | eight points from the rim, then their places one tick before. Fourth numbers, points: root vertex, length of a piece, age in ticks, radius; places before: root on a forward edge (2 × axis + share, 0 = the vertex) and the sprout direction. A ring: the newest takes the place of the oldest |
-| `looseThreadSnapshot`, `looseThreadCounts` | `vec4f`, `u32` | 9 copies and 9 | the threads and their number, per undo step || `maps.records`, `maps.deposits` | 32 bytes | N each | what each particle gives the maps in a tick (`maps/records.wgsl`) |
+| `looseThreadSnapshot`, `looseThreadCounts` | `vec4f`, `u32` | 9 copies and 9 | the threads and their number, per undo step |
+| `maps.records`, `maps.deposits` | 32 bytes | N each | what each particle gives the maps in a tick (`maps/records.wgsl`) |
 | `objectFilm.voxels` | `atomic<u32>` | SDF resolution³ | film on the object: fluid (bits 0-1), amount in 1/1024 (from bit 2) |
+
+In the uniforms of the fabric, `tear.z` of `Params` is how far the loose cloth around a tear draws in, `info.z` of a grab is the way to the camera (snorm8 xyz), and word 22 of the tearing `Rule` is the looseness lost per ring.
 
 On High, the particle buffers take about 34 MB, more than half of it the neighbour lists, the fabric buffers about 5 MB, the three maps with their second copies 80 MB, and the two volumes about 25 MB; the voxel buffer of the object film adds 8 MB and the two record buffers of the maps 4 MB. Rules for all kernels:
 

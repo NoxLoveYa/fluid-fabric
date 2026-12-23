@@ -1,0 +1,123 @@
+// How the simulation feels, in the whole app: scripted with advance() in simulated time.
+
+import { mkdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { expect, test, type Page } from '@playwright/test';
+import { collectErrors } from '../helpers/errors';
+import { startProductionServer, type AppServer } from '../helpers/server';
+
+const SHOTS = fileURLToPath(new URL('../../artifacts/shots/s8/', import.meta.url));
+
+let server: AppServer;
+test.beforeAll(async () => {
+  server = await startProductionServer();
+});
+test.afterAll(async () => {
+  await server?.close();
+});
+
+async function open(page: Page): Promise<() => void> {
+  const errors = collectErrors(page);
+  await page.goto(`${server.url}?test=1&tier=high`);
+  await page.waitForFunction(() => window.__fluidFabric !== undefined);
+  await page.evaluate(async () => {
+    await window.__fluidFabric!.ready;
+    await window.__fluidFabric!.advance(120);
+  });
+  return () => expect(errors).toEqual([]);
+}
+
+test('a rip leaves a hole on the side that faces the camera, and the rest of the net goes home', async ({ page }) => {
+  const noErrors = await open(page);
+  const found = await page.evaluate(async () => {
+    const app = window.__fluidFabric!;
+    const before = await app.simulation.readback('fabric.position');
+    const at = async (phase: 'down' | 'move' | 'up', x: number, y: number) => {
+      app.setTool('grab');
+      app.pointer({ phase, x: x / 1280, y: y / 720 });
+      await app.advance(phase === 'move' ? 1 : 10);
+    };
+    // A pull of 1.5 s on the front of the top strand, up and to the right.
+    await at('down', 690, 265);
+    for (let i = 1; i <= 90; i++) await at('move', 690 + (530 * i) / 90, 265 - (225 * i) / 90);
+    await app.advance(45);
+    await at('up', 1220, 40);
+    await app.advance(180);
+    const [position, normal] = [await app.simulation.readback('fabric.position'), await app.simulation.readback('fabric.normal')];
+    const eye = [0.7, 0.9, 2.9];
+    let torn = 0, facing = 0, moved = 0;
+    for (let r = 0; r < normal.length; r += 4) {
+      // The fourth number of a normal is the damage: 1 next to a broken thread.
+      if (normal[r + 3]! > 0.99) {
+        torn++;
+        if (normal[r]! * eye[0]! + normal[r + 1]! * eye[1]! + normal[r + 2]! * eye[2]! > 0) facing++;
+      } else if (Math.hypot(position[r]! - before[r]!, position[r + 1]! - before[r + 1]!, position[r + 2]! - before[r + 2]!) > 0.05) {
+        moved++;
+      }
+    }
+    return { torn, facing: facing / Math.max(1, torn), moved: moved / (normal.length / 4) };
+  });
+  console.log('rip', JSON.stringify(found));
+  expect(found.torn, 'vertices next to a broken thread').toBeGreaterThan(20);
+  expect(found.facing, 'share of them on the side of the camera').toBeGreaterThan(0.5);
+  expect(found.moved, 'share of the whole cloth that did not go home').toBeLessThan(0.03);
+  await mkdir(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}rip-released.png` });
+  noErrors();
+});
+
+/** Particles of the fluid within 0.03 of a vertex of the cloth. */
+const onCloth = (page: Page) => page.evaluate(async () => {
+  const sim = window.__fluidFabric!.simulation;
+  const [particle, cloth] = [await sim.readback('fluid.position'), await sim.readback('fabric.position')];
+  const size = 0.03;
+  const cell = (x: number, y: number, z: number) => `${Math.floor(x / size)},${Math.floor(y / size)},${Math.floor(z / size)}`;
+  const vertices = new Map<string, number[]>();
+  for (let v = 0; v < cloth.length; v += 4) {
+    const key = cell(cloth[v]!, cloth[v + 1]!, cloth[v + 2]!);
+    if (!vertices.has(key)) vertices.set(key, []);
+    vertices.get(key)!.push(v);
+  }
+  let count = 0;
+  for (let p = 0; p < particle.length; p += 4) {
+    // The fourth number of a particle is its radius: 0 for a free slot.
+    if (particle[p + 3]! <= 0) continue;
+    const [x, y, z] = [particle[p]!, particle[p + 1]!, particle[p + 2]!];
+    let near = false;
+    for (let dx = -size; dx <= size && !near; dx += size) {
+      for (let dy = -size; dy <= size && !near; dy += size) {
+        for (let dz = -size; dz <= size && !near; dz += size) {
+          near = (vertices.get(cell(x + dx, y + dy, z + dz)) ?? [])
+            .some((v) => Math.hypot(cloth[v]! - x, cloth[v + 1]! - y, cloth[v + 2]! - z) < size);
+        }
+      }
+    }
+    if (near) count++;
+  }
+  return count;
+});
+
+test('a flick of the wet net keeps its ink', async ({ page }) => {
+  const noErrors = await open(page);
+  const at = (tool: 'pour' | 'grab', phase: 'down' | 'move' | 'up', x: number, y: number, frames: number) =>
+    page.evaluate(async ({ tool, phase, x, y, frames }) => {
+      const app = window.__fluidFabric!;
+      app.setTool(tool);
+      app.pointer({ phase, x: x / 1280, y: y / 720 });
+      await app.advance(frames);
+    }, { tool, phase, x, y, frames });
+  await at('pour', 'down', 690, 215, 150);
+  await at('pour', 'up', 690, 215, 120);
+  const before = await onCloth(page);
+  await at('grab', 'down', 690, 262, 6);
+  for (let i = 1; i <= 10; i++) await at('grab', 'move', 690 + (390 * i) / 10, 262 - (172 * i) / 10, 1);
+  await page.evaluate(() => window.__fluidFabric!.advance(24));
+  await mkdir(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}pulled-ink.png` });
+  await at('grab', 'up', 1080, 90, 90);
+  const after = await onCloth(page);
+  console.log('flick', before, after);
+  expect(before, 'ink on the cloth before the flick').toBeGreaterThan(1500);
+  expect(after / before, 'share of it that is still there after').toBeGreaterThan(0.97);
+  noErrors();
+});

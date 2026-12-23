@@ -131,7 +131,7 @@ export class FabricTools {
         const { reach, tip, guide } = tent(grab, to, radius, settings['fabric.stretch']);
         tools.push({
           kind: 'grab', centre: to, radius: reach, vector: [step, 0, 0], strength: guide, vertex: grab.vertex,
-          normal: grab.normal, tip,
+          normal: grab.normal, tip, eye: facing.map((f) => -f) as unknown as Vec3,
         });
       } else if (tool === 'poke' && poke) {
         // The ball sits in front of the surface and reaches into it by up to three quarters of its radius.

@@ -28,19 +28,26 @@ export interface TearCharacter {
   readonly curl: number;
   /** Share of its length that a thread of a torn rim draws in. */
   readonly shrink: number;
+  /**
+   * How tight the fabric is: the share of its length that a thread draws in where the cloth has come loose around a
+   * tear, which sets how far a hole or a cut gapes.
+   */
+  readonly draw: number;
+  /** How much less loose each ring of vertices around a tear is, of 127: the lower, the farther the cloth comes loose. */
+  readonly ring: number;
   readonly threads: LooseThreads;
 }
 
 export const TEAR_CHARACTERS: Record<FabricType, TearCharacter> = {
-  fishnet: { strength: 1, carry: 0.62, reach: 30, rate: 7, ragged: 0.15, ladder: false, curl: 6, shrink: 0.08,
+  fishnet: { strength: 1, carry: 0.62, reach: 30, rate: 7, ragged: 0.15, ladder: false, curl: 6, shrink: 0.08, draw: 0.25, ring: 10,
     threads: { share: 0.85, length: [0.03, 0.09], radius: 0.005 } },
-  latex: { strength: 1.01, carry: 0.5, reach: 45, rate: 40, ragged: 0.03, ladder: false, curl: 14, shrink: 0.1,
+  latex: { strength: 1.01, carry: 0.5, reach: 45, rate: 40, ragged: 0.03, ladder: false, curl: 14, shrink: 0.1, draw: 0.3, ring: 9,
     threads: { share: 0, length: [0, 0], radius: 0 } },
-  nylon: { strength: 1.22, carry: 0.48, reach: 60, rate: 14, ragged: 0.05, ladder: true, curl: 4, shrink: 0.06,
+  nylon: { strength: 1.22, carry: 0.48, reach: 60, rate: 14, ragged: 0.05, ladder: true, curl: 4, shrink: 0.06, draw: 0.2, ring: 11,
     threads: { share: 0.12, length: [0.02, 0.07], radius: 0.0009 } },
-  knit: { strength: 0.8, carry: 0.68, reach: 18, rate: 8, ragged: 0.35, ladder: false, curl: 3, shrink: 0.05,
+  knit: { strength: 0.8, carry: 0.68, reach: 18, rate: 8, ragged: 0.35, ladder: false, curl: 3, shrink: 0.05, draw: 0.14, ring: 12,
     threads: { share: 0.45, length: [0.025, 0.1], radius: 0.003 } },
-  lace: { strength: 1.02, carry: 0.65, reach: 28, rate: 10, ragged: 0.3, ladder: false, curl: 5, shrink: 0.07,
+  lace: { strength: 1.02, carry: 0.65, reach: 28, rate: 10, ragged: 0.3, ladder: false, curl: 5, shrink: 0.07, draw: 0.18, ring: 12,
     threads: { share: 0.75, length: [0.025, 0.09], radius: 0.0016 } },
 };
 

@@ -27,22 +27,23 @@ Updated 2026-12-23. Work is in progress.
 - S7a: the fabric on the CPU for WebGL2, with its tools, tearing and undo. A tick takes 1.0 to 2.35 ms of worker time (limit 2.5). At rest the cloth
   stands off as far as on the GPU.
 - S7b: the fluid on the CPU, all four kinds, with its contact with object and fabric. A tick with 3,900 particles and the fabric took 6.45 ms on a machine at 73% load (limit 6): measure again on a quiet one. Known: more ink stays on top of a net than on the GPU, water is hard to see, and small squares show near jelly.
-- S6b: loose threads, a nylon ladder, cuts that open over about 0.5 s, and rips that hardly depend on the frame rate. Fabric with tearing takes 0.19 to 0.22 ms per tick on High (limit 0.45). Known: one slow drag on a net still varies 1.6 times between frame rates; after a release the hole in the default net is hard to see; a few threads start just off their cord.
+- S6b: loose threads, a nylon ladder, cuts that open over about 0.5 s, and rips that hardly depend on the frame rate. Fabric with tearing takes 0.19 to 0.22 ms per tick on High (limit 0.45). Known: a few threads start just off their cord.
 - F9: wet cloth, stain rims, ink on nylon, the film on the object, torn edges, borders between fluids and glue necks, in both styles. It costs about 0.04 ms. Known: the fluid took 1.56 to 2.43 ms on a busy GPU (limit 1.5), so repeat it on an idle one; the f8 test `realistic looks the same after a visit to toon` fails now and then by 2 pixels.
 - S7c: the ripping rules of S6b on the CPU, without loose threads, and tests of all tools and objects. Known: two tips of the
   balloon dog poke out of the net; the nylon ladder is coarser than on High; a latex rip varies with the frame rate (31, 21 and
   30 cells).
+- S8a: a rip starts and runs on the side that faces the camera and leaves a clear hole, and ink stays on a net that is flung about. Known: a cut gapes about the same on tight and loose fabric; a fast net drag can still vary 1.4 times between frame rates; jelly sheds beads through the net and drops off it; water is hard to see.
 
 ## Running
 
 | Part | Worktree | Branch |
 |---|---|---|
-| S8a: feel of the default scene, on the GPU | `C:\bs\bs-projects\wt\ff-ui` | `s8a-feel` |
+| S8b: jelly lumps, budgets, tiers, soak, on the GPU | `C:\bs\bs-projects\wt\ff-ui` | `s8b-tiers` |
 | F10: last faults of threads, glue strands, specks and blur | `C:\bs\bs-projects\wt\ff-render` | `f10-last-faults` |
 | S7e: the net on the balloon dog, on the CPU | `C:\bs\bs-projects\wt\ff-p1` | `s7e-cpu-finish` |
 | S7d: CPU maps, object film and Wipe | `C:\bs\bs-projects\wt\ff-sim` | `s7d-cpu-maps` |
 
-After these: S7f (S8a rules on the CPU), S8b (budgets, tiers, soak), F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
+After these: S7f (S8a rules on the CPU), F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
 
 ## Notes for later parts
 
@@ -56,11 +57,7 @@ For S7: the CPU version needs the cone guide, the way home, the pass-through mar
 
 For F7: the blue focus frame around the scene returns after a shortcut key, and then stays while the mouse is used (`s4/app-pull.png`).
 
-For S8: after a rip in the default scene the net goes home so well that the hole is hardly visible (`s6b/app-tear-released.png`). A rip must leave a hole that is clear from the default camera. At rest a cut opens one cell wide on every fabric.
-
 For F7: `threads.wgsl` copies the `WAVE` formula of `src/render/fabric/materials.ts`. Fade the wave in from the root and delete the copy. Thick net threads look segmented up close: smoother joints and round ends.
-
-For S8: runs on a net break into many small drops where a bare surface shows smooth fingers. Ink on the front of a strand leaves a pulled net too easily. A fast drag flings off about a quarter of the ink.
 
 For F7: with depth of field, a blurred near part ends in a hard edge against a sharp part behind it (`f4/post-dof.png`, left). Faint dots show on the object near drips at 2x zoom. An export draws one extra frame, so set `post.grain` to 0 when comparing pictures. The CSS cursor ring stays for tilt and orbit, which have no hit.
 

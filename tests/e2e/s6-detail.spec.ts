@@ -121,14 +121,16 @@ test.describe('loose threads, ladder and cut', () => {
     const found = await page.evaluate(async () => {
       const s = window.s6!;
       const rows: Record<string, number[]> = {};
-      // A fast drag of a net, which the pinch follows at its top speed, and a long one of latex.
-      for (const [type, amount, ramp] of [['fishnet', 1, 12], ['latex', 1.2, 45]] as const) {
-        rows[type] = [];
+      // A fast drag of a net, which the pinch follows at its top speed, a slow one of it and a long one of latex.
+      for (const [name, type, amount, ramp] of [
+        ['fishnet', 'fishnet', 1, 12], ['slow fishnet', 'fishnet', 1, 90], ['latex', 'latex', 1.2, 45],
+      ] as const) {
+        rows[name] = [];
         for (const frames of [[1 / 120], [1 / 60], [1 / 40], [1 / 40, 1 / 120, 1 / 60]]) {
           s.fabric(type);
           await s.restart();
           s.fabric(type);
-          rows[type].push(await s.pullAt({ direction: [1, 0.15, 0.6], amount, ramp, hold: 30 }, frames));
+          rows[name]!.push(await s.pullAt({ direction: [1, 0.15, 0.6], amount, ramp, hold: 30 }, frames));
         }
       }
       return rows;
@@ -136,7 +138,7 @@ test.describe('loose threads, ladder and cut', () => {
     console.log('frames', JSON.stringify(found));
     for (const [type, cells] of Object.entries(found)) {
       expect(Math.min(...cells), `torn cells of ${type}`).toBeGreaterThan(10);
-      expect(Math.max(...cells) / Math.min(...cells), `largest over smallest rip of ${type}`).toBeLessThan(1.5);
+      expect(Math.max(...cells) / Math.min(...cells), `largest over smallest rip of ${type}`).toBeLessThan(type === 'slow fishnet' ? 1.3 : 1.5);
     }
     await noErrors();
   });
