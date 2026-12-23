@@ -132,6 +132,17 @@ describe.each(['knot', 'sphere'] as const)('CPU fabric on the %s', (name) => {
   }, LONG);
 });
 
+describe('CPU fabric on a closed tube', () => {
+  // The coarse grid of lite bridges the inner side of a bend unless the solver gives its long threads more room.
+  it('lies close to the knot', async () => {
+    const scene = await Scene.of('knot');
+    scene.run(60);
+    let most = 0;
+    for (let v = 0; v < scene.world.fabric.count; v++) most = Math.max(most, scene.distanceToObject(v));
+    expect(most).toBeLessThan(0.06);
+  }, LONG);
+});
+
 describe.each(BUILT_IN)('random pulls on the %s', (name) => {
   it('stay finite for a minute', async () => {
     const scene = await Scene.of(name, { 'fabric.tearStrength': 0.2 });

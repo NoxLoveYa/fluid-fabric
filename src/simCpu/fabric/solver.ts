@@ -19,6 +19,11 @@ const BACK = 0.001;
 const HOMING = 6;
 const SLACK = 0.94;
 const GONE = -4;
+// shortcut: one pass per tick over the 128 rows of a lite tube leaves its long threads so stiff that they bridge the
+// inner side of every bend (0.12 off the knot at rest, more in a pull). On a closed tube the solver therefore takes
+// some threads longer and corrects some only in part, per constraint family. Tune again if the lite grid or its
+// iterations change.
+const CLOSED_TUBE = { length: [0.96, 1.15, 1.05, 1.05, 0.96, 1.15], correction: [1, 0.25, 0.5, 0.5, 1, 0.25] };
 
 export { DEAD, FREE, OPEN };
 
@@ -54,6 +59,8 @@ export class FabricSolver {
   private readonly to: Int32Array;
   private readonly length: Float64Array;
   private readonly family: Uint8Array;
+  /** Share of its error that a constraint corrects, by family. */
+  private readonly correction: readonly number[];
   /** Distance, then the normal times its length, at the last sampled place. */
   private readonly sample = new Float64Array(4);
   private followShare = 0;
@@ -99,7 +106,7 @@ export class FabricSolver {
           if (own !== colour || restLength <= 0) continue;
           from.push(v);
           to.push(((y + dv + rows) % rows) * columns + ((x + du + columns) % columns));
-          length.push(restLength);
+          length.push(closedV ? restLength * CLOSED_TUBE.length[f]! : restLength);
           family.push(f);
         }
       }
@@ -108,6 +115,7 @@ export class FabricSolver {
     this.to = Int32Array.from(to);
     this.length = Float64Array.from(length);
     this.family = Uint8Array.from(family);
+    this.correction = closedV ? CLOSED_TUBE.correction : [1, 1, 1, 1, 1, 1];
   }
 
   /** One inner step: integrate, the 12 batches and the object. `params` is packParams of this step. */
@@ -338,7 +346,7 @@ export class FabricSolver {
   }
 
   private solve(params: Float32Array): void {
-    const { position: p, state, from, to, length, family } = this;
+    const { position: p, state, from, to, length, family, correction } = this;
     const alpha = params[12]!;
     const alphas = [alpha, alpha, params[13]!, params[13]!, params[14]!, params[14]!];
     const drawn = 1 - params[30]!;
@@ -358,7 +366,7 @@ export class FabricSolver {
       const dx = p[i]! - p[j]!, dy = p[i + 1]! - p[j + 1]!, dz = p[i + 2]! - p[j + 2]!;
       const l = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (weight === 0 || l < 1e-7) continue;
-      const s = (rest - l) / (l * (weight + alphas[f]!));
+      const s = (correction[f]! * (rest - l)) / (l * (weight + alphas[f]!));
       p[i] = p[i]! + dx * s * wa;
       p[i + 1] = p[i + 1]! + dy * s * wa;
       p[i + 2] = p[i + 2]! + dz * s * wa;

@@ -32,6 +32,8 @@ async function open(page: Page, query = 'backend=webgl2') {
   await page.goto(`${server.url}?test=1&${query}`);
   await page.waitForFunction(() => window.__fluidFabric !== undefined);
   await page.evaluate(() => window.__fluidFabric!.ready);
+  // The loading screen fades out after that, and would be in the pictures.
+  await expect(page.locator('#loading')).toHaveCount(0);
   return {
     async noErrors() {
       expect([...errors, ...(await page.evaluate(() => window.__fluidFabric!.errors))]).toEqual([]);
