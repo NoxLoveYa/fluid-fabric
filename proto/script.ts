@@ -87,7 +87,7 @@ export function commandsAt(script: ScriptName, time: number): Commands {
     case 'pour':
       return { pour: topPour(2000), grab: null };
     case 'drag':
-      return { pour: topPour(2000), grab: drag(time, DRAG_CENTRE, [0, 1, 0], TOP.tangent, 0.35, 0.2) };
+      return { pour: topPour(2000), grab: drag(time, DRAG_CENTRE, [0, 1, 0], TOP.tangent, 0.25, 0.2) };
     case 'g2':
       return { pour: topPour(2000), grab: drag(time, DRAG_CENTRE, [0, 1, 0], TOP.tangent, 0.25, 0.25) };
     case 'g7': {
