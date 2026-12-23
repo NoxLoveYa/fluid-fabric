@@ -63,6 +63,8 @@ export async function readImage(file: Blob): Promise<ImageBitmap> {
 
 // ---------- the store ----------
 
+const OPEN_MS = 2000;
+
 /** One file for each place, in memory, and in IndexedDB for the next visit where the browser allows it. */
 export class AssetFiles {
   private readonly files = new Map<AssetSlot, File>();
@@ -99,13 +101,27 @@ export class AssetFiles {
     await this.request('readwrite', (store) => store.delete(slot)).catch(() => {});
   }
 
-  private async request<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-    this.database ??= new Promise((resolve, reject) => {
+  private open(): Promise<IDBDatabase> {
+    return new Promise((resolve, reject) => {
       const opening = indexedDB.open('fluid-fabric', 1);
+      // Blocked storage can leave the request without any answer, and the start waits for it.
+      const late = setTimeout(() => {
+        // The next use asks again, in case it was only slow.
+        this.database = null;
+        reject(new Error('The storage does not answer'));
+      }, OPEN_MS);
+      const settled = (settle: () => void) => () => {
+        clearTimeout(late);
+        settle();
+      };
       opening.onupgradeneeded = () => opening.result.createObjectStore('assets');
-      opening.onsuccess = () => resolve(opening.result);
-      opening.onerror = () => reject(opening.error);
+      opening.onsuccess = settled(() => resolve(opening.result));
+      opening.onerror = settled(() => reject(opening.error));
     });
+  }
+
+  private async request<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    this.database ??= this.open();
     const transaction = (await this.database).transaction('assets', mode);
     const request = run(transaction.objectStore('assets'));
     return new Promise((resolve, reject) => {
