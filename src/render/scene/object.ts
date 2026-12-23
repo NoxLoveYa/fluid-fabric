@@ -1,0 +1,136 @@
+// The sculptural object: paint or metal under a clear coat, with a decal in the paint and wet fluid on top.
+
+import { BufferAttribute, BufferGeometry, Color, Data3DTexture, Mesh, MeshPhysicalNodeMaterial, Vector4, type Node } from 'three/webgpu';
+import {
+  atan, dot, float, fract, length, max, mix, normalize, normalLocal, positionLocal, smoothstep, texture3D, transformNormalToView,
+  uniform, vec2, vec3, vec4,
+} from 'three/tsl';
+import type { ObjectMeshData } from '../../contracts/geometry';
+import type { Settings } from '../../contracts/settings';
+import type { ObjectFilmOutputs } from '../../contracts/simulation';
+import type { Decal } from './decal';
+import { VOLUME_EXTENT, type Occlusion } from './occlusion';
+
+/** How far the edge of the film stands out, as a slope of the normal. */
+const FILM_RELIEF = 0.075;
+const COAT_ROUGHNESS = 0.045;
+
+export interface ObjectLayer {
+  readonly mesh: Mesh;
+  /** `occlusion` belongs to the same object. */
+  bind(object: ObjectMeshData, film: ObjectFilmOutputs, occlusion: Occlusion): void;
+  set(settings: Readonly<Settings>): void;
+  dispose(): void;
+}
+
+/** Share of the environment light that reaches a surface near the object. Fabric and fluid can use it as well. */
+export type Openness = (position: Node<'vec3'>, normal: Node<'vec3'>) => Node<'float'>;
+
+export function createOpenness(): { readonly openness: Openness; bind(occlusion: Occlusion): void; dispose(): void } {
+  const empty = new Data3DTexture(new Uint8Array(4), 1, 1, 1);
+  const volume = texture3D(empty);
+  return {
+    openness(position, normal) {
+      // Half a voxel outward, away from the inside of the object, where the volume knows nothing.
+      const at = position.add(normal.mul(0.04)).div(2 * VOLUME_EXTENT).add(0.5);
+      const hidden = volume.sample(at);
+      return hidden.x.add(dot(hidden.yzw, normal).mul(2)).oneMinus().clamp(0.04, 1);
+    },
+    bind: ({ volume: next }) => void (volume.value = next),
+    dispose: () => empty.dispose(),
+  };
+}
+
+export function createObjectLayer(decal: Decal, openness: Openness): ObjectLayer {
+  const color = uniform(new Color());
+  const roughness = uniform(0);
+  const metalness = uniform(0);
+  const clearcoat = uniform(0);
+  /** Angle, height and half size of the decal in the scene, and the distance from the axis at which it has that size. */
+  const place = uniform(new Vector4(0, 0, 1, 1));
+  const emptyFilm = new Data3DTexture(new Uint8Array(4), 1, 1, 1);
+  const film = texture3D(emptyFilm);
+  const filmExtent = uniform(1);
+  let bounds: Occlusion['bounds'] = { bottom: -1, top: 1, radius: 1 };
+  let last: Readonly<Settings> | null = null;
+
+  const material = new MeshPhysicalNodeMaterial();
+  const normal = normalize(normalLocal).toVar();
+
+  // Around the vertical axis: 0 is on the right, and a quarter turn is the front. Seen from outside, the angle grows
+  // to the left.
+  const outward = normalize(positionLocal.xz.add(vec2(1e-5, 0)));
+  const turns = atan(positionLocal.z, positionLocal.x).div(2 * Math.PI);
+  const around = fract(turns.sub(place.x).add(0.5)).sub(0.5).mul(-2 * Math.PI).mul(place.w);
+  const mark = decal.at(decal.place(vec2(around, positionLocal.y.sub(place.y)), place.z));
+  // Only what faces away from the axis is printed, and not the axis itself, where the print would shrink to a point.
+  const printed = mark.a.mul(smoothstep(0.02, 0.2, dot(normal.xz, outward))).mul(smoothstep(0.04, 0.12, length(positionLocal.xz)));
+
+  const filmAt = (offset: Node<'vec3'>) => film.sample(positionLocal.add(offset).div(filmExtent.mul(2)).add(0.5));
+  const thick = (amount: Node<'float'>) => smoothstep(0.1, 0.42, amount);
+  const wet = filmAt(vec3(0)).toVar();
+  const cover = thick(wet.a).toVar();
+  const step = 0.03;
+  const rise = vec3(
+    thick(filmAt(vec3(step, 0, 0)).a).sub(thick(filmAt(vec3(-step, 0, 0)).a)),
+    thick(filmAt(vec3(0, step, 0)).a).sub(thick(filmAt(vec3(0, -step, 0)).a)),
+    thick(filmAt(vec3(0, 0, step)).a).sub(thick(filmAt(vec3(0, 0, -step)).a)),
+  ).div(2 * step);
+  const slope = rise.sub(normal.mul(dot(rise, normal)));
+  const filmNormal = transformNormalToView(normalize(normal.sub(slope.mul(FILM_RELIEF))));
+
+  const base = mix(color, mark.rgb, printed);
+  const pigment = wet.rgb.div(max(wet.a, 0.004));
+  // A thin edge lets the paint through, a full film shows its own colour.
+  const colored = mix(base, pigment.mul(mix(base, vec3(1), 0.72)), cover.mul(0.96));
+  material.colorNode = vec4(colored, 1);
+  material.roughnessNode = mix(mix(roughness, max(roughness, 0.3), printed), 0.12, cover);
+  material.metalnessNode = metalness.mul(printed.mul(0.85).oneMinus()).mul(cover.oneMinus());
+  material.clearcoatNode = max(clearcoat, cover);
+  material.clearcoatRoughnessNode = float(COAT_ROUGHNESS);
+  material.normalNode = filmNormal;
+  material.clearcoatNormalNode = filmNormal;
+  material.aoNode = openness(positionLocal, normal);
+
+  const mesh = new Mesh(new BufferGeometry(), material);
+  mesh.name = 'object';
+  mesh.castShadow = mesh.receiveShadow = true;
+
+  function set(settings: Readonly<Settings>): void {
+    last = settings;
+    color.value.set(settings['object.color']);
+    roughness.value = settings['object.roughness'];
+    metalness.value = settings['object.metalness'];
+    clearcoat.value = settings['object.clearcoat'];
+    const height = bounds.top - bounds.bottom;
+    place.value.set(
+      settings['decal.object.u'], bounds.bottom + height * settings['decal.object.v'],
+      (height * settings['decal.object.scale']) / 2, bounds.radius,
+    );
+    decal.set(
+      settings['decal.object.pattern'], settings['decal.object.color'], settings['decal.object.rotation'],
+      settings['decal.object.opacity'],
+    );
+  }
+
+  return {
+    mesh, set,
+    bind(object, { map, halfExtent }, occlusion) {
+      mesh.geometry.dispose();
+      const geometry = new BufferGeometry();
+      geometry.setAttribute('position', new BufferAttribute(object.positions, 3));
+      geometry.setAttribute('normal', new BufferAttribute(object.normals, 3));
+      geometry.setIndex(new BufferAttribute(object.indices, 1));
+      mesh.geometry = geometry;
+      film.value = map;
+      filmExtent.value = halfExtent;
+      bounds = occlusion.bounds;
+      if (last) set(last);
+    },
+    dispose() {
+      mesh.geometry.dispose();
+      material.dispose();
+      emptyFilm.dispose();
+    },
+  };
+}

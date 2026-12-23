@@ -1,24 +1,20 @@
-// Meshes and materials of the placeholder stage. They read every output once, so that a missing one shows up.
+// Stand-ins for the fabric and fluid layers, until parts F2 and F3 build them. They read every output once, so that a
+// missing one shows up.
 
 import {
   BufferAttribute, BufferGeometry, Color, CylinderGeometry, DataTexture, DoubleSide, InstancedBufferGeometry, Mesh,
-  MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, SphereGeometry, Vector2, type Node,
+  MeshStandardNodeMaterial, SphereGeometry, Vector2, type Node,
 } from 'three/webgpu';
 import {
-  attribute, cross, dot, fwidth, int, max, min, mix, normalize, positionGeometry, positionLocal, select, smoothstep, sqrt,
-  step, texture, texture3D, transformNormalToView, uniform, uniformArray, varying, vec3,
+  attribute, cross, dot, fwidth, int, max, min, mix, normalize, positionGeometry, select, smoothstep, sqrt, step, texture,
+  transformNormalToView, uniform, uniformArray, varying, vec3,
 } from 'three/tsl';
-import type { ObjectMeshData } from '../contracts/geometry';
 import { FLUID_IDS } from '../contracts/settings';
-import type { FabricOutputs, InstancedOutputs, ObjectFilmOutputs, ParticleOutputs, SegmentOutputs } from '../contracts/simulation';
+import type { FabricOutputs, InstancedOutputs, ParticleOutputs, SegmentOutputs } from '../contracts/simulation';
 
 export function createLook() {
   return {
     fabricColor: uniform(new Color()),
-    objectColor: uniform(new Color()),
-    objectRoughness: uniform(0),
-    objectMetalness: uniform(0),
-    objectClearcoat: uniform(0),
     threadThickness: uniform(0),
     weaveCells: uniform(new Vector2(1, 1)),
     fluidColors: uniformArray<'color'>(FLUID_IDS.map(() => new Color()), 'color'),
@@ -27,20 +23,6 @@ export function createLook() {
   };
 }
 export type Look = ReturnType<typeof createLook>;
-
-export function objectMesh(object: ObjectMeshData, film: ObjectFilmOutputs, look: Look): Mesh {
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(object.positions, 3));
-  geometry.setAttribute('normal', new BufferAttribute(object.normals, 3));
-  geometry.setIndex(new BufferAttribute(object.indices, 1));
-  const wet = texture3D(film.map, positionLocal.div(2 * film.halfExtent).add(0.5));
-  const material = new MeshPhysicalNodeMaterial();
-  material.colorNode = look.objectColor.mul(wet.a.oneMinus()).add(wet.rgb);
-  material.roughnessNode = mix(look.objectRoughness, 0.15, wet.a);
-  material.metalnessNode = look.objectMetalness;
-  material.clearcoatNode = look.objectClearcoat;
-  return new Mesh(geometry, material);
-}
 
 export function fabricMesh(fabric: FabricOutputs, look: Look): Mesh {
   const geometry = new BufferGeometry();
