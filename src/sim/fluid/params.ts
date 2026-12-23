@@ -7,8 +7,8 @@ import { FABRIC_OFFSET } from '../../geometry/fabric/clearance';
 import { HALF_EXTENT } from '../../geometry/distanceField';
 import { FLUID_STRIDE, writeFluids } from './fluidParams';
 
-/** Ten vectors and the four fluids. */
-export const PARAMS_FLOATS = 10 * 4 + 4 * FLUID_STRIDE;
+/** Thirteen vectors and the four fluids. */
+export const PARAMS_FLOATS = 13 * 4 + 4 * FLUID_STRIDE;
 export const PARAMS_BYTES = PARAMS_FLOATS * 4;
 /** Speed in units/s that the corrections of one substep may add to a particle at a surface. */
 const ADDED_SPEED = 0.02;
@@ -32,6 +32,16 @@ export interface Wipe {
   readonly reach: number;
 }
 
+/** A held poke, as the fluid feels it: the pointer ray, the radius of the finger and how deep it goes. */
+export interface Poke {
+  readonly origin: Vec3;
+  readonly direction: Vec3;
+  readonly radius: number;
+  /** Farthest distance along the ray. */
+  readonly reach: number;
+  readonly depth: number;
+}
+
 export interface SubstepParams {
   /** Seconds of this substep. */
   readonly dt: number;
@@ -43,6 +53,7 @@ export interface SubstepParams {
   readonly seed: number;
   readonly blow: Blow | null;
   readonly wipe: Wipe | null;
+  readonly poke?: Poke | null;
 }
 
 /** Distance of a place from the brush: from the ray next to it, on the way from `from` to `direction`. */
@@ -91,7 +102,7 @@ export function writeParams(
   const words = new Uint32Array(out, at * 4, PARAMS_FLOATS);
   const spacing = tier.particleSpacing;
   const { density, gradients } = latticeSums(spacing);
-  const { dt, blow, wipe } = step;
+  const { dt, blow, wipe, poke } = step;
 
   floats.set([spacing, 2.2 * spacing, Math.min(0.5 * spacing, 0.5 * FABRIC_OFFSET), density], 0);
   floats.set([dt, (1.2 * spacing) / dt, (0.2 * gradients) / density ** 2, ADDED_SPEED], 4);
@@ -101,5 +112,6 @@ export function writeParams(
   floats.set(blow ? [...blow.origin, blow.radius, ...blow.direction, blow.strength] : [0, 0, 0, 0, 0, 1, 0, 0], 20);
   floats.set(wipe ? [...wipe.origin, wipe.radius, ...wipe.direction, wipe.reach] : [0, 0, 0, 0, 0, 1, 0, 0], 28);
   writeFluids(floats, 36, settings, dt, spacing);
-  floats.set(wipe?.from ?? wipe?.direction ?? [0, 0, 1], PARAMS_FLOATS - 4);
+  floats.set(wipe?.from ?? wipe?.direction ?? [0, 0, 1], PARAMS_FLOATS - 16);
+  floats.set(poke ? [...poke.origin, poke.radius, ...poke.direction, poke.reach, poke.depth] : [0, 0, 0, 0, 0, 1, 0, 0, 0], PARAMS_FLOATS - 12);
 }

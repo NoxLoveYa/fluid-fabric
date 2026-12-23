@@ -36,7 +36,14 @@ fn applyContact(@builtin(global_invocation_id) id: vec3u) {
   let radius = params.size.z;
   if (f.w < radius + 0.25 * params.size.x) {
     flags |= ON_OBJECT;
-    x += normalOf(f) * max(radius - f.w, 0.0);
+    let n = normalOf(f);
+    x += n * max(radius - f.w, 0.0);
+    // Static friction of an elastic fluid: velocity friction alone lets its springs drag it along.
+    let hold = params.fluids[flags & FLUID_MASK].thread.z;
+    if (hold > 0.0 && (flags & SPLATTER) == 0u) {
+      let slid = x - sortedPosition[i].xyz;
+      x -= (slid - n * dot(slid, n)) * hold;
+    }
   }
   predicted[i] = Particle(x, flags);
 }
@@ -56,7 +63,8 @@ fn computeVelocity(@builtin(global_invocation_id) id: vec3u) {
   if (f.w < params.size.z + params.gravity.w) {
     flags |= ADHERES;
     if ((particle.flags & ON_OBJECT) != 0u) { v -= (v - n * dot(v, n)) * fluid.flow.w; }
-    v -= n * fluid.flow.z * dt;
+    let grip = select(0.0, fluid.lump.x, (particle.flags & TOUCHED_FABRIC) != 0u);
+    v -= n * ((fluid.flow.z + grip) * dt);
   }
   // Judged where the particle ended up: the fabric may have pushed it away from the object again.
   if ((particle.flags & ON_OBJECT) != 0u && f.w < params.size.z + 0.25 * params.size.x) { flags |= REACHED_OBJECT; }

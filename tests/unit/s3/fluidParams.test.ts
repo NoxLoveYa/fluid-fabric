@@ -27,6 +27,27 @@ describe('fluidNumbers', () => {
     expect(of('water', { 'fluid.water.elasticity': 1 }).friction).toBeCloseTo(1);
   });
 
+  it('leaves the fluids that run as they were: no firmness, no static friction, pull from stickiness alone', () => {
+    for (const id of ['ink', 'water', 'glue'] as const) {
+      const { firm, hold, adhesion, netAdhesion } = of(id);
+      const pull = 60 * settings[`fluid.${id}.stickiness`];
+      expect([firm, hold, adhesion, netAdhesion]).toEqual([0, 0, pull, pull]);
+    }
+  });
+
+  it('holds a jelly lump harder the stickier it is, and not at all with a pull when it is dry', () => {
+    const [dry, half, sticky] = [0, 0.35, 0.6].map((s) => of('jelly', { 'fluid.jelly.stickiness': s }));
+    expect(dry!.firm).toBeGreaterThan(0);
+    expect(dry!.netAdhesion).toBe(0);
+    expect(half!.netAdhesion).toBeGreaterThan(dry!.netAdhesion);
+    expect(sticky!.netAdhesion).toBeGreaterThan(half!.netAdhesion);
+    // The bare object pulls a firm fluid no harder than any other.
+    expect(half!.adhesion).toBe(60 * 0.35);
+    expect(half!.hold).toBeGreaterThan(dry!.hold);
+    expect(sticky!.hold).toBeGreaterThan(half!.hold);
+    expect(sticky!.hold).toBeLessThanOrEqual(0.95);
+  });
+
   it('throws specks off thin fluids only', () => {
     expect(of('water').splash).toBeGreaterThan(0);
     expect(of('glue').splash).toBe(0);
@@ -46,5 +67,21 @@ describe('fluidNumbers', () => {
       expect(depths[2]).toBeGreaterThan(depths[1]!);
       expect(depths[2]).toBeLessThanOrEqual(1.55);
     }
+  });
+
+  it('wobbles an elastic fluid alone, a firmer one faster and for longer', () => {
+    expect([of('ink').wobbleGain, of('water').wobbleGain, of('glue').wobbleGain]).toEqual([0, 0, 0]);
+    const [soft, firm] = [0.6, 1].map((e) => of('jelly', { 'fluid.jelly.elasticity': e }));
+    expect(soft!.wobbleGain).toBeGreaterThan(0);
+    expect(firm!.wobbleStiffness).toBeGreaterThan(soft!.wobbleStiffness);
+    const ratio = (n: typeof soft) => n!.wobbleDamping / (2 * Math.sqrt(n!.wobbleStiffness));
+    expect(ratio(firm)).toBeLessThan(ratio(soft));
+    expect(ratio(firm)).toBeGreaterThan(0);
+  });
+
+  it('pulls only a firm fluid towards the object after it has touched the net', () => {
+    expect([of('ink').objectGrip, of('water').objectGrip, of('glue').objectGrip]).toEqual([0, 0, 0]);
+    expect(of('jelly').objectGrip).toBeGreaterThan(0);
+    expect(of('jelly', { 'fluid.jelly.stickiness': 0 }).objectGrip).toBe(0);
   });
 });

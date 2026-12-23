@@ -32,8 +32,10 @@ fn apart(a: u32, b: u32) -> bool {
 // In flight: faster than this, and it has not touched anything yet. Two particles in flight do not join: springs made in
 // a falling stream would hold it back as it stretches, and gather it into beads.
 const IN_FLIGHT_SPEED = 0.9;
-// Fastest that two particles may move against each other and still join.
+// Fastest that two particles may move against each other and still join. A firm fluid that has landed joins this much
+// faster, or what hits a lump glances off it as beads.
 const JOINING_SPEED = 0.5;
+const FIRM_JOINING = 2.5;
 
 fn inFlight(slot: u32, flags: u32) -> bool {
   return (flags & (REACHED_OBJECT | TOUCHED_FABRIC)) == 0u && length(particleVelocity[slot].xyz) > IN_FLIGHT_SPEED;
@@ -72,7 +74,9 @@ fn updateSprings(@builtin(global_invocation_id) id: vec3u) {
       if (other <= slot || apart(p.flags, predicted[j].flags)) { continue; }
       if (flying && inFlight(other, predicted[j].flags)) { continue; }
       // Nor do two that rush past each other: springs made in the middle of an impact hold a lump compressed.
-      if (distance(particleVelocity[slot].xyz, particleVelocity[other].xyz) > JOINING_SPEED) { continue; }
+      let landed = !flying && !inFlight(other, predicted[j].flags);
+      let joining = JOINING_SPEED + FIRM_JOINING * fluid.thread.w * f32(landed);
+      if (distance(particleVelocity[slot].xyz, particleVelocity[other].xyz) > joining) { continue; }
       let r = distance(p.pos, predicted[j].pos);
       if (r > 1.5 * spacing || r < 0.3 * spacing) { continue; }
       let name = other | (predicted[j].flags & GENERATION_MASK) | SPRING_USED;

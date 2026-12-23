@@ -31,7 +31,7 @@ Updated 2026-12-23. Work is in progress.
 - F9: wet cloth, stain rims, ink on nylon, the film on the object, torn edges, borders between fluids and glue necks, in both styles. It costs about 0.04 ms. Known: the fluid took 1.56 to 2.43 ms on a busy GPU (limit 1.5), so repeat it on an idle one.
 - S7c: the ripping rules of S6b on the CPU, without loose threads, and tests of all tools and objects. Known: the nylon ladder is coarser than on High; a latex rip varies with the frame rate (31, 21 and
   30 cells).
-- S8a: a rip starts and runs on the side that faces the camera and leaves a clear hole, and ink stays on a net that is flung about. Known: a cut gapes about the same on tight and loose fabric; a fast net drag can still vary 1.4 times between frame rates; jelly sheds beads through the net and drops off it; water is hard to see.
+- S8a: a rip starts and runs on the side that faces the camera and leaves a clear hole, and ink stays on a net that is flung about. Known: a cut gapes about the same on tight and loose fabric; a fast net drag can still vary 1.4 times between frame rates.
 - S7d: stain, moisture and film maps, wet weight, the film on the object and Wipe on the CPU. Known: a tick with a full pour takes 6.95 to 9.45 ms on a machine at 91 to 94% load (limit 6; the version before the maps took 7.5 to 8.35).
 - F10: smooth loose threads, cone-shaped glue strands, solid specks, clean ink at a flat angle, soft near blur, clean edges of film and latex, steady toon lines, and a focus frame for the keyboard only. It adds about 0.04 ms; the fluid takes 1.36 to 1.44 ms on High (limit 1.5). Known: drawing on Medium took 2.12 to 2.66 ms on a busy GPU (limit 1.5; the version before took 1.49 to 2.32).
 - S7e: the net stays over the ears and feet of the balloon dog on the CPU. Known: a small point of thread sticks out beside one ear, and after a poke one spot stays 0.04 from home.
@@ -39,12 +39,13 @@ Updated 2026-12-23. Work is in progress.
 - S7f: the rules of S8a on the CPU: a rip leaves a clear hole that faces the camera, and ink holds on a flung net. Known: the size of a hole varies with the exact place of the grab; at some places a flick takes a quarter of the ink off; holes in net, knit and lace are wider than on the GPU, where the same pull hardly tears knit.
 - S7h: the CPU worker lowers its own number of particles when it falls behind, its net holds ink and water about as long as on the GPU (10 s after the start of a pour 49% of the ink is under the net, GPU 47%), and a wipe leaves no gaps and clears the film on the object on both backends. Known: a quick flick thins a trace but does not remove it; the budget is tested with a simulated clock only; the time of the wipe pass on the GPU is not measured.
 - F7a: water that shows, reworked presets, rules for random looks, real pictures in the library (`node scripts/look-pictures.mjs [id]` after changing a preset or how a layer is drawn), and an opening: the view glides in, and on a first visit the app pours once by itself (`src/app/openingPour.ts`). Known: drawing on Medium 2.82 ms on a busy machine (best frame 0.98, limit 1.5); the production build opens in 5.4 to 7.7 s with other programs on the CPU (limit 5), of which about 3 s are pipelines of the simulation that are built one after another (22 times `await kernel(...)`); water is still faint on open nets; 5 of 24 random looks are weak (seeds 1, 2, 3, 7, 11).
+- S8b and S8c: jelly lands as one lump, stays on the strand (92 to 97% after 4 s), quivers after a pull and dents under a poke; the tiers pour the same volume; the simulation takes 0.84 ms on High, 0.72 on Medium and 0.39 on Low with a jelly pour of ordinary size (limits 4.5, 2.0, 1.0). Known: the quiver is drawn only, and nothing collides with it; a poke dents softly; other objects, other places and cutting a quivering lump are not tested; on the CPU jelly still slides off.
 
 ## Running
 
 | Part | Worktree | Branch |
 |---|---|---|
-| S8c: jelly that holds together and wobbles, on both backends. Contains S8b (not merged: its stronger pull packs jelly too densely on the CPU, 1.92 against 1.7) | `C:\bs\bs-projects\wt\ff-ui` | `s8c-jelly` |
+| S8f: firm jelly on the CPU | `C:\bs\bs-projects\wt\ff-ui` | `s8f-cpu-jelly` |
 | S8d: shared distance field, soak, `changeTier`, full particle count, Low. Contains S8b | `C:\bs\bs-projects\wt\ff-sim` | `s8d-soak` |
 | F7c: drawing time on Medium, jelly patches, smudges near drips, water on open nets | `C:\bs\bs-projects\wt\ff-render` | `f7c-finish` |
 | S8e: straight edges of stains | `C:\bs\bs-projects\wt\ff-p1` | `s8e-stains` |

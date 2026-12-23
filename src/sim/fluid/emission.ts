@@ -1,6 +1,7 @@
 // The nozzle: the packed cross-section of the stream, how many of its layers are due, and which slots they take.
 // No GPU here.
 
+import { TIER_SPECS } from '../../contracts/quality';
 import type { FluidId } from '../../contracts/settings';
 import type { Vec3 } from '../../contracts/simulation';
 
@@ -12,6 +13,8 @@ export const EMISSION_BYTES = EMISSION_FLOATS * 4;
 const EMIT_WORKGROUP = 64;
 /** A nozzle that moves farther than this in one substep, in spacings, has jumped to another arc: it leaves no trail. */
 const JUMP = 4;
+/** Farthest apart that two layers of a stream are, in spacings: farther, and it falls as separate clumps. */
+const WIDEST_STEP = 2;
 
 /**
  * Places of the particles of one layer, in units of the spacing, across a stream of the given radius. Narrow, so that
@@ -94,6 +97,18 @@ export function between(from: Stream, to: Stream, share: number): Stream {
   };
 }
 
+/**
+ * The distance between two layers of a stream. A cross-section is a whole number of particles, so at one spacing each
+ * tier would pour its own volume (at the default thickness, Medium half as much again as High). Layers this far apart
+ * give each the volume that High pours. The CPU fallback, coarser than Low, keeps the rate it was tuned with.
+ */
+export function layerStep(radius: number, spacing: number): number {
+  if (spacing > TIER_SPECS.low.particleSpacing) return spacing;
+  const reference = TIER_SPECS.high.particleSpacing;
+  const volume = (s: number) => discOffsets(radius, s).length * s ** 2;
+  return spacing * Math.min(WIDEST_STEP, volume(spacing) / volume(reference));
+}
+
 export class Nozzle {
   /** Distance that the stream has travelled since its newest layer. */
   private travelled = 0;
@@ -117,8 +132,9 @@ export class Nozzle {
     const moved = stream.position.map((p, k) => p - from[k]!);
     const drift = Math.hypot(...moved) > JUMP * spacing ? [0, 0, 0] : moved.map((m) => m / dt);
     this.travelled += stream.speed * dt;
-    const layers = Math.floor(this.travelled / spacing);
-    this.travelled -= layers * spacing;
+    const step = layerStep(stream.radius, spacing);
+    const layers = Math.floor(this.travelled / step);
+    this.travelled -= layers * step;
     const count = Math.min(layers * disc.length, ring.budget);
     if (count === 0) return 0;
 

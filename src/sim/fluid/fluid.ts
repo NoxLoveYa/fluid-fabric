@@ -10,13 +10,14 @@ import { compileModule, dispatch, type GpuPool, type Kernel, type KernelFactory 
 import { readBuffer } from '../../gpu/readback';
 import { between, EMISSION_BYTES, Nozzle, SlotRing, type Stream } from './emission';
 import { fluidNumbers } from './fluidParams';
-import { PARAMS_BYTES, writeParams, type Blow, type Wipe } from './params';
+import { PARAMS_BYTES, writeParams, type Blow, type Poke, type Wipe } from './params';
 import { createFluidResources, PARTICLE_CELLS, TETHER_BYTES, type FluidResources } from './resources';
 import common from './shaders/common.wgsl?raw';
 import contactCode from './shaders/contact.wgsl?raw';
 import densityCode from './shaders/density.wgsl?raw';
 import emitCode from './shaders/emit.wgsl?raw';
 import finalizeCode from './shaders/finalize.wgsl?raw';
+import jiggleCode from './shaders/jiggle.wgsl?raw';
 import outputCode from './shaders/output.wgsl?raw';
 import scanCode from './shaders/scan.wgsl?raw';
 import sortCode from './shaders/sort.wgsl?raw';
@@ -25,7 +26,8 @@ import threadCode from './shaders/threads.wgsl?raw';
 
 const MODULES = {
   contact: common + contactCode, density: common + densityCode, emit: common + emitCode,
-  finalize: common + finalizeCode, output: common + outputCode, scan: scanCode, sort: common + sortCode,
+  finalize: common + finalizeCode, jiggle: common + jiggleCode, output: common + outputCode, scan: scanCode,
+  sort: common + sortCode,
   springs: common + springCode, threads: common + threadCode,
 };
 export type FluidModules = Record<keyof typeof MODULES, GPUShaderModule>;
@@ -55,6 +57,7 @@ export interface FluidFrame {
   readonly pour: Stream | null;
   readonly blow: Blow | null;
   readonly wipe: Wipe | null;
+  readonly poke?: Poke | null;
 }
 
 export interface Fluid extends FluidResources {
@@ -144,6 +147,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
   const lambda = { buffer: b.lambda };
   const delta = { buffer: b.delta };
   const springs = { buffer: b.springs };
+  const follower = { buffer: b.follower };
   const counts = { buffer: b.counts };
   const tether = { buffer: b.tether };
   const nextTether = { buffer: b.nextTether };
@@ -175,13 +179,19 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
     0: p, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells, 12: delta, 13: springs,
   });
   const applyContact = await kernel('contact', 'applyContact', {
-    0: p, 5: predicted, 9: cells, 12: delta, 15: sdfView, 16: sampler,
+    0: p, 4: sortedPosition, 5: predicted, 9: cells, 12: delta, 15: sdfView, 16: sampler,
   });
   const computeVelocity = await kernel('contact', 'computeVelocity', {
     0: p, 2: velocity, 4: sortedPosition, 5: predicted, 6: sortedVelocity, 7: sortedSlot, 9: cells, 15: sdfView, 16: sampler,
   });
   const finalize = await kernel('finalize', 'finalize', {
     0: p, 1: position, 2: velocity, 3: flags, 5: predicted, 6: sortedVelocity, 7: sortedSlot, 9: cells, 10: neighbourList,
+  });
+  const jiggle = await kernel('jiggle', 'jiggle', {
+    0: p, 5: predicted, 7: sortedSlot, 9: cells, 13: springs, 28: follower,
+  });
+  const drawWobble = await kernel('jiggle', 'drawWobble', {
+    0: p, 5: predicted, 7: sortedSlot, 9: cells, 15: sdfView, 16: sampler, 22: { buffer: b.outPosition }, 28: follower,
   });
   const writeParticles = await kernel('output', 'writeParticles', {
     0: p, 2: velocity, 5: predicted, 7: sortedSlot, 9: cells, 10: neighbourList,
@@ -217,6 +227,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
   let springsExist = false;
   let springsPull = false;
   let threadsExist = false;
+  let firmExists = false;
   /** The newest layer of the stream: its first slots are the middle of it. */
   let newest: { first: number; count: number; at: Vec3 } | null = null;
   let substepsDone = 0;
@@ -266,7 +277,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
       return current.slots;
     },
 
-    plan({ substeps, dt, gravity, settings, pour, blow, wipe }) {
+    plan({ substeps, dt, gravity, settings, pour, blow, wipe, poke }) {
       planned.length = 0;
       if (!pour) {
         cutOff(settings, dt);
@@ -287,7 +298,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
           }
         }
         writeParams(data, at / 4, tier, settings, {
-          dt, gravity, slots: ring.used, ring: ring.budget, blow, wipe,
+          dt, gravity, slots: ring.used, ring: ring.budget, blow, wipe, poke,
           seed: Math.imul(seed + 1, 0x9e3779b1) + substepsDone++,
         });
         planned.push({ slots: ring.used, groups: emitGroups });
@@ -295,6 +306,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
       if (pour && substeps > 0) from = pour;
       const active = [...poured].map((id) => fluidNumbers(settings, id, dt)).filter((n) => n.springs);
       springsExist = active.length > 0;
+      firmExists = active.some((n) => n.firm > 0);
       springsPull = active.some((n) => n.springStiffness > 0 || n.stringStiffness > 0);
       // Stays on: only these kernels take the SAGS flag off again, also when no fluid pulls threads any more.
       threadsExist ||= active.some((n) => n.threadLife > 0);
@@ -343,6 +355,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
 
     finalize(pass) {
       overSlots(pass, finalize);
+      if (firmExists) overSlots(pass, jiggle);
     },
 
     writeOutputs(encoder, pass) {
@@ -356,6 +369,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
       if (threadsExist) encoder.clearBuffer(b.nextTether, 0, capacity * 8);
       const compute = pass();
       dispatch(compute, writeParticles, Math.ceil(ring.used / 64));
+      if (firmExists) dispatch(compute, drawWobble, Math.ceil(ring.used / 64));
       if (springsExist) dispatch(compute, findStrings, Math.ceil(ring.used / 64));
       if (threadsExist) {
         dispatch(compute, claimThreads, Math.ceil(ring.used / 64));
@@ -400,14 +414,16 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
       nozzle.stop();
       from = null;
       poured.clear();
-      springsExist = springsPull = threadsExist = false;
+      springsExist = springsPull = threadsExist = firmExists = false;
       newest = null;
       planned.length = 0;
       live = 0;
       epoch++;
       outputs.fluid.count = outputs.strings.count = 0;
       submit((encoder) => {
-        for (const buffer of [b.position, b.springs, b.tether, b.cells, b.stringA, b.stringB]) encoder.clearBuffer(buffer);
+        for (const buffer of [b.position, b.springs, b.follower, b.tether, b.cells, b.stringA, b.stringB]) {
+          encoder.clearBuffer(buffer);
+        }
         encoder.clearBuffer(b.counts, 4, 12);
         encoder.clearBuffer(b.particleArgs, 4, 4);
         encoder.clearBuffer(b.stringArgs, 4, 4);

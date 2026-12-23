@@ -13,6 +13,7 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `particleLambda` | `f32` | N | density multiplier, in cell order |
 | `particleContact` | `vec4u` | N | fabric contact in cell order: nearest vertex or none, cell, position in the cell (bits). `particleNearest`: `u32`, N by slot, the vertex found last |
 | `particleSpring` | `vec2u` | 8 N, by slot | partner slot (bits 0-15), its generation (16-23), used (31); rest length (bits). The lower slot of a pair owns the spring |
+| `follower` | `vec4f` | 2 N, by slot | wobble of a firm fluid: place and 1 while it runs; velocity |
 | `tether`, `nextTether` | `Tether`, 32 bytes | N each, by slot and in cell order | anchor, depth, age, root slot, generation and state, life. After the last substep `nextTether` holds two claim words per root slot: one particle draws each strand |
 | `sortedPosition`, `sortedVelocity` | `vec4f` | N each | copies in cell order |
 | `sortedSlot`, `slotSorted` | `u32` | N each | slot of each sorted entry, and sorted entry of each slot |
@@ -33,6 +34,8 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | `looseThreadSnapshot`, `looseThreadCounts` | `vec4f`, `u32` | 9 copies and 9 | the threads and their number, per undo step |
 | `maps.records`, `maps.deposits` | 32 bytes | N each | what each particle gives the maps in a tick (`maps/records.wgsl`) |
 | `objectFilm.voxels` | `atomic<u32>` | SDF resolution³ | film on the object: fluid (bits 0-1), amount in 1/1024 (from bit 2) |
+
+In the uniforms of the fluid, each `Fluid` is 20 floats: `thread.zw` is static friction and firmness, `lump` the grip on the object, then stiffness, damping and drawn share of the wobble. The uniform of the coupling ends with `hold`, four `vec4f`: static friction, extra depth of an opening.
 
 In the uniforms of the fabric, `tear.z` of `Params` is how far the loose cloth around a tear draws in, `info.z` of a grab is the way to the camera (snorm8 xyz), and word 22 of the tearing `Rule` is the looseness lost per ring.
 

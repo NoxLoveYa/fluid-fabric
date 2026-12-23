@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  between, discOffsets, EMISSION_FLOATS, MAX_DISC, Nozzle, SlotRing, type Stream,
-} from '../../../src/sim/fluid/emission';
+  between, discOffsets, EMISSION_FLOATS, MAX_DISC, Nozzle, SlotRing, type Stream, layerStep } from '../../../src/sim/fluid/emission';
 
 const SPACING = 0.0125;
 const stream: Stream = { position: [0, 1, 0], direction: [0, -1, 0], fluid: 'ink', kind: 0, radius: 0.02, speed: 1.2 };
@@ -56,6 +55,16 @@ describe('Nozzle', () => {
     nozzle.stop();
     expect(drift(0.51)).toBe(0);
   });
+  it('pours the same volume on High, Medium and Low, and leaves High and the CPU fallback at one layer a spacing', () => {
+    const rate = (radius: number, spacing: number) =>
+      discOffsets(radius, spacing).length * spacing ** 3 / layerStep(radius, spacing);
+    for (const spacing of [0.0155, 0.021]) expect(rate(0.02, spacing)).toBeCloseTo(rate(0.02, SPACING), 8);
+    expect(layerStep(0.02, SPACING)).toBeCloseTo(SPACING, 10);
+    expect(layerStep(0.02, 0.03)).toBe(0.03);
+    // A thin stream on Low would have to fall as separate clumps to match: it stops at two spacings a layer.
+    expect(layerStep(0.012, 0.021)).toBe(2 * 0.021);
+  });
+
   it('emits one layer for each spacing that the stream has travelled', () => {
     const nozzle = new Nozzle();
     const ring = new SlotRing(65536);

@@ -185,6 +185,7 @@ class GpuSimulation implements Simulation {
     fluid.plan({
       substeps: ticks * substeps, dt: substepSeconds(input.timeScale, substeps), gravity: input.gravity,
       settings: this.settings, pour, blow: this.blow(), wipe,
+      poke: this.pointers.poke(fabric.field, this.settings['tool.radius'], this.settings['tool.strength']),
     });
 
     coupling.plan(this.settings, substepSeconds(input.timeScale, substeps), inner);

@@ -45,6 +45,10 @@ Every fluid runs the same kernels. Only these numbers differ, and `src/sim/fluid
 | `density` | Particle mass relative to the fabric mass |
 | `dryingSpeed` | Film and moisture half-life, exponentially from 120 s to 4 s |
 
+A fluid with elasticity above 0.2 is firm (jelly). It has static friction on net and object, a stronger pull to the net, and to the object once it has touched the net; it resists passing openings, and joins faster after landing. A stream in flight still does not join. Its quiver and the dent of a poke are only drawn (`shaders/jiggle.wgsl`): each particle has a damped follower (3 to 5 Hz by elasticity) whose lag offsets the drawn position. The solver does not see it.
+
+On High, Medium and Low the distance between the layers of a stream is scaled so that all three pour the volume of High.
+
 Springs are skipped when both `stringiness` and `elasticity` are below 0.05, so water does not pay for them. A particle keeps its fluid index, so fluids share a scene and a changed setting affects fluid already there. All fluids share the density solve. Between two fluids, viscosity takes the harmonic mean and cohesion half of the smaller one, and springs join only particles of one fluid.
 
 A thin fluid that hits hard throws off specks. A string is drawn for a spring of at least 1.6 spacings in a thin place (one end has 10 neighbours or fewer) whose ends are not both on a surface.

@@ -146,6 +146,18 @@ fn chance(x: vec3f, i: u32) -> f32 {
   return f32((n >> 22u) ^ n) / 4294967295.0;
 }
 
+// Static friction of an elastic fluid: the share of its sliding over the moving fabric that is taken back. A surface
+// that is flung about shears it off, as in `friction`.
+fn held(x: vec3f, i: u32, t: Triangle, n: vec3f, kind: u32) -> vec3f {
+  let share = coupling.hold[kind].x;
+  if (share <= 0.0) { return x; }
+  let surface = vertices[t.vertices.x].velocity.xyz * t.weights.x + vertices[t.vertices.y].velocity.xyz * t.weights.y
+    + vertices[t.vertices.z].velocity.xyz * t.weights.z;
+  let shear = coupling.fluids[kind].film.w;
+  let slid = x - sortedPosition[i].xyz - surface * coupling.time.x;
+  return x - (slid - n * dot(slid, n)) * (share * (1.0 - smoothstep(shear, shear + 1.0, length(surface))));
+}
+
 // After the object: the fabric has the last word on the side.
 @compute @workgroup_size(64)
 fn applyContact(@builtin(global_invocation_id) id: vec3u) {
@@ -174,7 +186,10 @@ fn applyContact(@builtin(global_invocation_id) id: vec3u) {
   flags |= NEAR_FABRIC;
   if (gap >= radius) {
     // Friction holds through the whole contact layer: on a steep side the threads push a particle only now and then.
-    if (gap < 1.5 * radius) { flags |= ON_FABRIC; }
+    if (gap < 1.5 * radius) {
+      flags |= ON_FABRIC;
+      if ((flags & SPLATTER) == 0u) { predicted[i].pos = held(x, i, t, n, flags & FLUID_MASK); }
+    }
     predicted[i].flags = flags;
     return;
   }
@@ -187,7 +202,7 @@ fn applyContact(@builtin(global_invocation_id) id: vec3u) {
   var through = false;
   if (open > fluid.stick.z) {
     share = fluid.film.x;
-    through = gap < -radius || chance(x, i) < fluid.film.y;
+    through = gap < -radius * (1.0 + coupling.hold[flags & FLUID_MASK].y) || chance(x, i) < fluid.film.y;
   } else if (open > 0.0 && chance(x, i) < coupling.time.z) {
     // A fine weave soaks through slowly: the maps take most of the particle and put the rest behind it.
     flags |= SEEPING;
@@ -202,6 +217,7 @@ fn applyContact(@builtin(global_invocation_id) id: vec3u) {
   } else {
     let push = n * s * ((radius - gap) * share);
     x += push;
+    if ((flags & SPLATTER) == 0u) { x = held(x, i, t, n, flags & FLUID_MASK); }
     flags |= ON_FABRIC | TOUCHED_FABRIC;
     // The reaction on the fabric. A particle that is put back from far behind pushes no harder.
     let reaction = -push * min(1.0, radius / max(length(push), 1e-9)) * fluid.stick.w * sortedPosition[i].w;

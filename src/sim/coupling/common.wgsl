@@ -15,6 +15,7 @@ struct Coupling {
   weave: vec4f,  // repeats around and along, net size, thread thickness
   tile: vec4f,   // fineness, 1 for latex, layer of the tile texture, 0
   fluids: array<Coupled, 4>,
+  hold: array<vec4f, 4>,  // static friction share, depth in contact radii at which an opening lets through less one
 }
 
 struct Particle {
