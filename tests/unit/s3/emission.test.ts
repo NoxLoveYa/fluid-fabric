@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+import {
+  discOffsets, EMISSION_FLOATS, MAX_DISC, Nozzle, SlotRing, type Stream,
+} from '../../../src/sim/fluid/emission';
+
+const SPACING = 0.0125;
+const stream: Stream = { position: [0, 1, 0], direction: [0, -1, 0], fluid: 'ink', kind: 0, radius: 0.02, speed: 1.2 };
+const emit = (nozzle: Nozzle, ring: SlotRing, dt = 1 / 120) => {
+  const out = new ArrayBuffer(EMISSION_FLOATS * 4);
+  const groups = nozzle.emit(out, 0, stream, ring, SPACING, dt);
+  const [first, count, perLayer] = new Uint32Array(out, 0, 3);
+  return { groups, first: first!, count: count!, perLayer: perLayer! };
+};
+
+describe('discOffsets', () => {
+  it('packs the cross-section of a narrow stream, the middle first', () => {
+    const disc = discOffsets(0.02, SPACING);
+    expect(disc).toHaveLength(12);
+    expect(Math.hypot(disc[0]![0], disc[0]![1])).toBeLessThan(Math.hypot(disc[11]![0], disc[11]![1]));
+  });
+
+  it('keeps a wide stream within the uniform', () => {
+    expect(discOffsets(0.2, SPACING)).toHaveLength(MAX_DISC);
+  });
+});
+
+describe('Nozzle', () => {
+  it('emits one layer for each spacing that the stream has travelled', () => {
+    const nozzle = new Nozzle();
+    const ring = new SlotRing(65536);
+    let particles = 0;
+    for (let substep = 0; substep < 120; substep++) particles += emit(nozzle, ring).count;
+    // One second at 1.2 units/s is 96 layers, but for the one that rounding may hold back.
+    expect(particles / 12).toBeGreaterThanOrEqual(95);
+    expect(particles / 12).toBeLessThanOrEqual(96);
+  });
+
+  it('emits nothing until a layer is due', () => {
+    expect(emit(new Nozzle(), new SlotRing(65536), 1 / 1000)).toMatchObject({ groups: 0 });
+  });
+});
+
+describe('SlotRing', () => {
+  it('replaces the oldest particles once the budget is used', () => {
+    const ring = new SlotRing(100);
+    expect([ring.take(60), ring.take(60), ring.take(10)]).toEqual([0, 60, 20]);
+    expect(ring.used).toBe(100);
+  });
+
+  it('hands back the slots that fall out of a smaller budget', () => {
+    const ring = new SlotRing(100);
+    ring.take(80);
+    expect(ring.resize(50)).toEqual([50, 80]);
+    expect(ring.used).toBe(50);
+    expect(ring.take(10)).toBeLessThan(50);
+    expect(ring.resize(100)).toBeNull();
+  });
+
+  it('starts from the first slot after a clear', () => {
+    const ring = new SlotRing(100);
+    ring.take(30);
+    ring.clear();
+    expect([ring.used, ring.take(5)]).toEqual([0, 0]);
+  });
+});

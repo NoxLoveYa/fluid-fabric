@@ -61,14 +61,14 @@ One tick is 1/120 s. High and Medium use two substeps per tick, and Low uses one
 1. Apply gravity, tools and air; clamp the speed to 1.2 particle spacings per substep; predict positions.
 2. Hash the particles into cells of one kernel radius (2.2 spacings) with a counting sort, and copy the data in sorted order.
 3. Update the springs.
-4. Run two iterations of density constraint, spring correction and contact correction.
+4. Run two iterations of density constraint, spring correction and contact correction. The density correction also pushes apart two particles closer than 0.85 spacings, or cohesion squeezes a falling rope of ink to a hair.
 5. Derive the velocity, with adhesion and friction against surfaces. Near a surface, the corrections of a substep may raise the speed by at most 0.02 units/s, so that drags fling little fluid. Then apply viscosity (XSPH) and cohesion.
 
 Slots are a ring: a new particle overwrites the oldest slot, so no free list is needed. An 8-bit generation number in each slot lets springs notice that their partner was replaced.
 
 ### Springs
 
-Each particle owns up to eight springs, stored as partner slot, generation and rest length. A spring forms when two particles of the same fluid come close, its rest length drifts toward the current length (plastic flow), and it breaks when it is stretched too far. The method follows [Clavet et al. 2005](https://diglib.eg.org/items/7cad7994-b781-40ce-ad04-0bf61dc94279/full). It gives glue its strings and jelly its bounce.
+Each particle owns up to eight springs, stored as partner slot, generation and rest length. A spring forms when two particles of the same fluid come close, its rest length drifts toward the current length (plastic flow), and it breaks when it is stretched too far. A rest length is never shorter than the spacing, or springs made in an impact hold a lump of jelly compressed (G7 then read 4.8 to 5.0 % against its 5 %). A spring pushes and pulls with the stiffness from `elasticity`; a stretched one also pulls with a stiffness from `stringiness`, so `stringiness` alone gives longer strings. The method follows [Clavet et al. 2005](https://diglib.eg.org/items/7cad7994-b781-40ce-ad04-0bf61dc94279/full). It gives glue its strings and jelly its bounce.
 
 ### One solver, four fluids
 
@@ -76,15 +76,19 @@ Every fluid runs the same kernels. Only these numbers differ, and `src/sim/fluid
 
 | Setting (0 to 1) | Physical value |
 |---|---|
-| `viscosity` v | XSPH rate `0.5 + 600 v³` per second, applied as `1 - exp(-rate * dt)` |
-| `stickiness` | Adhesion acceleration 0 to 60 units/s² within two particle spacings of a surface (a narrower band let a hanging drop of glue fall off whole); tangential friction 0 to 0.95 |
-| `stringiness` | A spring breaks at a stretch of 1.1 to 4 |
-| `elasticity` | Spring stiffness 0 to full; the plastic flow time runs exponentially from 0.03 s to 60 s |
+| `viscosity` v | XSPH rate `4 + 600 v³` per second, applied as `1 - exp(-rate * dt)` |
+| `stickiness` | Adhesion acceleration 0 to 60 units/s² within two particle spacings of a surface (a narrower band let a hanging drop of glue fall off whole); tangential friction 0 to 0.95 per 1/30 s; elasticity raises it, so that a lump holds on where it lands |
+| `stringiness` s | A stretched spring pulls with at least stiffness `0.06 s²`; a spring breaks at a stretch of `1.1 + 2.9 s + elasticity` |
+| `elasticity` e | Spring stiffness `0.35 e^0.75` per iteration; the plastic flow time runs exponentially from 0.03 s to 60 s |
 | `surfaceTension` | Strength 0 to 1.2 of the [Akinci cohesion kernel](https://cg.informatik.uni-freiburg.de/publications/2013_SIGGRAPHASIA_surfaceTensionAdhesion.pdf) |
 | `density` | Particle mass relative to the fabric mass |
 | `dryingSpeed` | Film and moisture half-life, exponentially from 120 s to 4 s |
 
-Springs are skipped when both `stringiness` and `elasticity` are below 0.05, so water does not pay for them. A particle keeps its fluid index, so several fluids can be in the scene at once and a changed setting affects fluid that is already there.
+Springs are skipped when both `stringiness` and `elasticity` are below 0.05, so water does not pay for them. A particle keeps its fluid index, so several fluids can be in the scene at once and a changed setting affects fluid that is already there. All fluids share the density solve. Between two fluids, viscosity takes the harmonic mean and cohesion half of the smaller one, and springs join only particles of one fluid.
+
+A thin fluid that hits hard throws off specks. A string is drawn for a spring of at least 1.6 spacings in a thin place (one end has 10 neighbours or fewer) whose ends are not both on a surface.
+
+The nozzle sits over the nearest stretch of the pointer ray from which the fall is about `pour.height`; a ray that meets the object pours from just in front of it.
 
 ### Film and stain maps
 
@@ -261,7 +265,7 @@ WebGL2 has no compute shaders. `WebGPURenderer` runs the same TSL materials ther
 | G2 No leaks | On closed latex, at most 0.1% of 20,000 particles are inside after 10 s of pouring while a point is dragged at 3 units/s. | Clamp the speed to 0.8 spacings and add a substep. |
 | G3 Net | With net size 0.085, 30% to 90% of the fluid reaches the object. With 0.01, less than 1% passes as particles. | Tune the pass radius; then test the clearance at three points instead of one. |
 | G4 Two-way | 5,000 particles of ink resting on a stretched span move it down by 0.02 to 0.2 units, and it returns to within 0.005 after a fluid reset. | Average the impulses over the ring of neighbouring vertices. |
-| G5 Rope | Over the middle 60% of a 0.45 unit fall, the width on screen varies by at most 15% (standard deviation divided by mean) for ink and glue, and the rope has no gap in 60 consecutive frames. | Draw the falling part as a swept tube through the emitted particles. |
+| G5 Rope | Over the middle 60% of a 0.45 unit fall (in the app: of the fall from the nozzle to the top of the pile), the width on screen varies by at most 15% (standard deviation divided by mean) for ink and glue, and the rope has no gap in 60 consecutive frames. | Draw the falling part as a swept tube through the emitted particles. |
 | G6 Range | A jelly ball keeps at least 70% of its height after 2 s on a flat patch, and a water ball keeps at most 15%. A glue string reaches at least 0.3 units before it breaks. | Raise the spring count from 8 to 12. |
 | G7 Stable | In 60 s of scripted pouring and dragging there is no NaN, at most 3% of the emitted particles are removed at the sides of the scene, and the mean compression is at most 5%. | Limit the speed that contact and density corrections add. Adding a substep makes it worse, because the speed clamp is per substep (measured in P1). |
 
@@ -274,15 +278,17 @@ N is `maxParticles` and V is the number of simulation vertices, `cells[0] * cell
 | Buffer | Element | Count | Content |
 |---|---|---|---|
 | `particlePosition` | `vec4f` | N | position, mass share (0 is dead) |
-| `particlePredicted` | `vec4f` | N | predicted position, bits: fluid index 2 (0-1, always 0 in the prototype), side 2 (2-3), contact and alive flags (4-11), generation 8 (16-23) |
-| `particleVelocity` | `vec4f` | N | velocity, density multiplier |
+| `particleFlags` | `u32` | N, by slot | fluid index 2 (bits 0-1), side 2 (2-3), contact and alive flags (4-12), generation 8 (16-23), neighbour count (24-31) |
+| `particlePredicted` | `vec4f` | N | in cell order: predicted position and a copy of the flags |
+| `particleVelocity` | `vec4f` | N | velocity |
+| `particleLambda` | `f32` | N | density multiplier, in cell order |
 | `particleContact` | `vec4f` | N | cell index (bits), position in the cell, signed distance |
 | `particleSpring` | `vec2u` | 8 N, by slot | partner slot (bits 0-15), its generation (16-23), used (31); rest length (bits). The lower slot of a pair owns the spring |
 | `sortedPosition`, `sortedVelocity` | `vec4f` | N each | copies in cell order |
 | `sortedSlot`, `slotSorted` | `u32` | N each | slot of each sorted entry, and sorted entry of each slot |
 | `particleNeighbours` | `u32` | 65 N | count and up to 64 indices, row by row (all first entries, then all second). A fluid at rest density has about 44 |
 | `particleAxis` | `vec4f` | N, by slot | ellipsoid axis and stretch for drawing |
-| `particleCellStart` | `u32` | 131,073 | counting sort table |
+| `particleCellStart` | `u32` | 131,072 | counting sort table: the end of each cell |
 | `particleDelta` | `atomic<i32>` | 4 N | fixed-point position correction; springs add to both ends |
 | `fabricPosition`, `fabricPrevious` | `vec4f` | V each | position, inverse mass; previous position, wet mass |
 | `fabricAnchor` | `vec4f` | V | place on the object, anchor stiffness |

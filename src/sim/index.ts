@@ -1,5 +1,5 @@
-// The WebGPU simulation. The fluid, the coupling, the stains and tearing are still to come (parts S3 to S6): their
-// outputs are empty, and their tools and commands do nothing.
+// The WebGPU simulation. The coupling of fluid and fabric, the stains and tearing are still to come (parts S4 to S6):
+// their outputs are empty, and their tools and commands do nothing.
 
 import { StorageInstancedBufferAttribute } from 'three/webgpu';
 import type { ObjectMeshData } from '../contracts/geometry';
@@ -7,7 +7,7 @@ import { TIER_SPECS, type TierSpec } from '../contracts/quality';
 import type { SettingKey, Settings, TierId } from '../contracts/settings';
 import type {
   FrameInput, ReadbackSource, SimBudget, SimCapabilities, SimCommand, SimEvents, SimGpuMs, SimOutputs, SimStats,
-  Simulation, SimulationFactory, SimulationOptions,
+  Simulation, SimulationFactory, SimulationOptions, Vec3,
 } from '../contracts/simulation';
 import { buildRestState } from '../geometry/restState';
 import { HALF_EXTENT } from '../geometry/distanceField';
@@ -17,15 +17,20 @@ import { sharedTexture, type SharedTexture } from '../gpu/threeBridge';
 import { PassTimer, type FrameTime } from '../gpu/timing';
 import { compileFabricModules, createFabric, type Fabric, type FabricContext } from './fabric/fabric';
 import { MAX_RAYS } from './fabric/picking';
-import { pointerHit } from './fabric/pointerHit';
+import { pointerHit, raycastField } from './fabric/pointerHit';
 import { FABRIC_TOOLS, FabricTools } from './fabric/tools';
+import type { Stream } from './fluid/emission';
+import { compileFluidModules, createFluid, kindOf, type Fluid, type FluidModules } from './fluid/fluid';
+import { findNozzle } from './fluid/nozzle';
+import { substepSeconds, type Blow, type Wipe } from './fluid/params';
+import { FLUID_TOOLS, FluidPointers } from './fluid/pointers';
 import { innerStep, recordFrame, TickClock } from './frame';
 
 const STATS_INTERVAL = 0.25;
 /** Ticks that a new fabric runs without anchors before its shape becomes the rest shape. */
 const SETTLE_TICKS = 960;
 const SETTLE_TICKS_PER_SUBMIT = 30;
-/** More vertices than this put back by the NaN guard within one second raise 'unstable'. */
+/** More vertices and particles than this caught by the NaN guards within one second raise 'unstable'. */
 const UNSTABLE_LIMIT = 100;
 const MAX_ITERATIONS = 8;
 
@@ -34,13 +39,15 @@ export const createSimulation: SimulationFactory = async (options) => GpuSimulat
 class GpuSimulation implements Simulation {
   readonly kind = 'gpu';
   readonly capabilities: SimCapabilities = {
-    tools: FABRIC_TOOLS, tearing: false, undoTear: false, strings: false, looseThreads: false,
+    tools: new Set([...FABRIC_TOOLS, ...FLUID_TOOLS]), tearing: false, undoTear: false, strings: true, looseThreads: false,
   };
-  readonly nozzle = null;
+  nozzle: Simulation['nozzle'] = null;
   outputs!: SimOutputs;
   stats: SimStats = { liveParticles: 0, tornCells: 0, ticksLastFrame: 0, gpuMsPerTick: null };
 
   private fabric!: Fabric;
+  private fluid!: Fluid;
+  private budget: number;
   private settings: Readonly<Settings>;
   private iterations: number;
   private previousInner: number;
@@ -55,8 +62,9 @@ class GpuSimulation implements Simulation {
   private readonly listeners = new Map<keyof SimEvents, Set<(payload: never) => void>>();
   private readonly clock = new TickClock();
   private readonly tools = new FabricTools();
+  private readonly pointers = new FluidPointers();
   private readonly timer: PassTimer;
-  private readonly empty: ReturnType<typeof createEmptyFluid>;
+  private readonly empty: ReturnType<typeof createEmptyOutputs>;
 
   static async create(options: SimulationOptions): Promise<Simulation> {
     const { renderer, device } = options.context;
@@ -66,23 +74,32 @@ class GpuSimulation implements Simulation {
     const context: FabricContext = {
       renderer, pool, factory: new KernelFactory(device), modules: await compileFabricModules(device), tier: spec,
     };
-    const simulation = new GpuSimulation(device, context, options.tier, spec, options.settings);
+    const fluidModules = await compileFluidModules(device);
+    const simulation = new GpuSimulation(device, context, fluidModules, options);
     await simulation.swap(options.object);
     return simulation;
   }
 
+  private readonly tier: TierId;
+  private readonly spec: TierSpec;
+  private readonly seed: number;
+
   private constructor(
     private readonly device: GPUDevice,
     private readonly context: FabricContext,
-    private readonly tier: TierId,
-    private readonly spec: TierSpec,
-    settings: Readonly<Settings>,
+    private readonly fluidModules: FluidModules,
+    { tier, settings, seed }: SimulationOptions,
   ) {
+    const spec = TIER_SPECS[tier];
+    this.tier = tier;
+    this.spec = spec;
+    this.seed = seed;
     this.settings = { ...settings };
+    this.budget = spec.maxParticles;
     this.iterations = spec.fabricIterations;
     this.previousInner = innerStep(1, spec.substepsPerTick, spec.fabricIterations);
     this.timer = new PassTimer(device);
-    this.empty = createEmptyFluid(context.pool);
+    this.empty = createEmptyOutputs(context.pool);
     void device.lost.then(({ reason, message }) => {
       if (!this.disposed && reason !== 'destroyed') this.emit('error', { code: 'device-lost', message, fatal: true });
     });
@@ -99,11 +116,19 @@ class GpuSimulation implements Simulation {
 
   setBudget(budget: SimBudget): void {
     this.iterations = Math.min(MAX_ITERATIONS, Math.max(1, Math.round(budget.fabricIterations)));
+    this.budget = budget.maxLiveParticles;
+    if (!this.disposed) this.fluid.setBudget(this.budget);
   }
 
   dispatch(command: SimCommand): void {
-    // Tears belong to part S6, fluid to S3 and stains to S5.
-    if (this.disposed || command.type !== 'reset' || (command.scope !== 'all' && command.scope !== 'fabric')) return;
+    // Tears belong to part S6 and stains to S5.
+    if (this.disposed || command.type !== 'reset' || command.scope === 'stains') return;
+    if (command.scope !== 'fabric') {
+      this.pointers.clear();
+      this.fluid.clear();
+      this.nozzle = null;
+    }
+    if (command.scope === 'fluid') return;
     this.tools.clear();
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
@@ -118,8 +143,9 @@ class GpuSimulation implements Simulation {
     if (this.disposed) return;
     for (const hit of this.pendingHits.splice(0)) this.emit('pointerHit', hit);
 
-    const { fabric, device, timer } = this;
+    const { fabric, fluid, device, timer } = this;
     this.tools.handle(input.pointers, input.cameraForward);
+    this.pointers.handle(input.pointers);
     const ticks = this.clock.advance(input.deltaSeconds, input.timeScale);
     const substeps = this.spec.substepsPerTick;
     const inner = ticks > 0 ? innerStep(input.timeScale, substeps, this.iterations) : this.previousInner;
@@ -132,9 +158,17 @@ class GpuSimulation implements Simulation {
       released: this.tools.freeFor(ticks * substeps * this.iterations * inner),
     }, this.tools.uniforms(this.settings));
     this.previousInner = inner;
+    const pour = this.pourStream(input.gravity);
+    this.nozzle = pour && { position: pour.position, fluid: pour.fluid };
+    fluid.plan({
+      substeps: ticks * substeps, dt: substepSeconds(input.timeScale, substeps), gravity: input.gravity,
+      settings: this.settings, pour, blow: this.blow(), wipe: this.wipe(),
+    });
 
     const encoder = device.createCommandEncoder();
-    recordFrame(encoder, timer, fabric, { ticks, substeps, iterations: this.iterations, rescale, refresh: this.refresh });
+    const readFluid = recordFrame(
+      encoder, timer, fabric, fluid, { ticks, substeps, iterations: this.iterations, rescale, refresh: this.refresh },
+    );
     this.refresh = false;
 
     const requests = this.tools.takeRequests(MAX_RAYS);
@@ -145,6 +179,7 @@ class GpuSimulation implements Simulation {
 
     const readTime = timer.finish(encoder);
     device.queue.submit([encoder.finish()]);
+    void readFluid?.();
     void device.popErrorScope().then((error) => {
       if (error && !this.disposed) this.emit('error', { code: 'shader', message: error.message, fatal: true });
     });
@@ -160,12 +195,12 @@ class GpuSimulation implements Simulation {
       });
     });
 
-    this.stats = { liveParticles: 0, tornCells: 0, ticksLastFrame: ticks, gpuMsPerTick: this.gpuMs };
+    this.stats = { liveParticles: fluid.live, tornCells: 0, ticksLastFrame: ticks, gpuMsPerTick: this.gpuMs };
     this.sinceStats += Math.max(0, input.deltaSeconds);
     if (this.sinceStats >= STATS_INTERVAL) {
       this.sinceStats = 0;
       this.emit('stats', this.stats);
-      void this.watchGuard(fabric);
+      void this.watchGuard(fabric, fluid);
     }
   }
 
@@ -197,7 +232,7 @@ class GpuSimulation implements Simulation {
       case 'fluid.position':
       case 'fluid.axis':
       case 'fluid.velocity':
-      case 'fluid.contact': return new Float32Array(0);
+      case 'fluid.contact': return this.fluid.read(source);
     }
   }
 
@@ -206,36 +241,80 @@ class GpuSimulation implements Simulation {
     this.disposed = true;
     this.listeners.clear();
     this.tools.clear();
+    this.pointers.clear();
     this.fabric.destroy();
+    this.fluid.destroy();
     this.context.pool.destroy();
     this.timer.destroy();
   }
 
-  /** Builds the fabric of an object, lets it settle, and replaces the present one with it. */
+  /** The stream of the held pour pointer. */
+  private pourStream(gravity: Vec3): Stream | null {
+    const sample = this.pointers.of('pour');
+    if (!sample) return null;
+    const length = Math.hypot(...gravity);
+    const down = (length > 0 ? gravity.map((g) => g / length) : [0, -1, 0]) as unknown as Vec3;
+    const fluid = this.settings['pour.fluid'];
+    return {
+      ...findNozzle(this.fabric.field, sample, down, this.settings['pour.height']),
+      fluid, kind: kindOf(fluid), radius: this.settings['pour.radius'], speed: this.settings['pour.speed'],
+    };
+  }
+
+  /** The air of the blow tool pushes the fluid as it pushes the fabric. */
+  private blow(): Blow | null {
+    const tool = this.tools.uniforms(this.settings).find((each) => each.kind === 'blow');
+    return tool ? { origin: tool.centre, direction: tool.vector, radius: tool.radius, strength: tool.strength } : null;
+  }
+
+  /** Under the brush: along the pointer ray up to just behind the object, or through the whole scene beside it. */
+  private wipe(): Wipe | null {
+    const sample = this.pointers.of('wipe');
+    if (!sample) return null;
+    const { origin, direction } = sample;
+    const radius = this.settings['tool.radius'];
+    const hit = raycastField(this.fabric.field, origin, direction);
+    return { origin, direction, radius, reach: (hit ?? Math.hypot(...origin) + HALF_EXTENT) + radius };
+  }
+
+  /** Builds the fabric and the fluid of an object, and replaces the present ones with them. */
   private async swap(object: ObjectMeshData): Promise<void> {
     const cells = object.topology.kind === 'tube' ? this.spec.tubeGrid : this.spec.sleeveGrid;
     const state = await buildRestState({ object, cells, resolution: this.spec.sdfResolution });
     if (this.disposed) return;
 
     this.device.pushErrorScope('out-of-memory');
-    const [made] = await Promise.allSettled([createFabric(this.context, state)]);
+    const [made, poured] = await Promise.allSettled([
+      createFabric(this.context, state),
+      createFluid({ ...this.context, modules: this.fluidModules }, state.field, this.seed),
+    ]);
     const full = await this.device.popErrorScope();
-    if (made.status === 'rejected') throw made.reason;
-    const fabric = made.value;
-    if (full) {
-      fabric.destroy();
-      throw new Error(`Out of graphics memory: ${full.message}`);
+    const discard = () => {
+      if (made.status === 'fulfilled') made.value.destroy();
+      if (poured.status === 'fulfilled') poured.value.destroy();
+    };
+    if (made.status === 'rejected' || poured.status === 'rejected' || full) {
+      discard();
+      if (made.status === 'rejected') throw made.reason;
+      if (poured.status === 'rejected') throw poured.reason;
+      throw new Error(`Out of graphics memory: ${full!.message}`);
     }
+    const fabric = made.value;
     this.settle(fabric);
     await this.device.queue.onSubmittedWorkDone();
     if (this.disposed) {
-      fabric.destroy();
+      discard();
       return;
     }
 
     const old = this.fabric as Fabric | undefined;
+    const oldFluid = this.fluid as Fluid | undefined;
     this.fabric = fabric;
+    this.fluid = poured.value;
+    this.fluid.setBudget(this.budget);
+    this.nozzle = null;
     this.tools.clear();
+    this.pointers.clear();
     this.pendingHits = [];
     this.badSeen = 0;
     this.badInIntervals.length = 0;
@@ -243,8 +322,8 @@ class GpuSimulation implements Simulation {
       generation: (this.outputs?.generation ?? 0) + 1,
       tier: this.tier,
       fabric: fabric.outputs,
-      fluid: this.empty.fluid,
-      strings: this.empty.strings,
+      fluid: this.fluid.outputs.fluid,
+      strings: this.fluid.outputs.strings,
       threads: this.empty.threads,
       objectFilm: { map: this.empty.film.texture, halfExtent: HALF_EXTENT },
     };
@@ -253,6 +332,7 @@ class GpuSimulation implements Simulation {
     this.emit('outputsChanged', this.outputs);
     this.emit('undoDepth', 0);
     old.destroy();
+    oldFluid?.destroy();
   }
 
   private settle(fabric: Fabric): void {
@@ -282,10 +362,10 @@ class GpuSimulation implements Simulation {
     this.previousInner = innerStep(1, substeps, iterations);
   }
 
-  private async watchGuard(fabric: Fabric): Promise<void> {
+  private async watchGuard(fabric: Fabric, fluid: Fluid): Promise<void> {
     let count: number;
     try {
-      count = new Uint32Array(await readBuffer(this.device, fabric.state.bad))[0]!;
+      count = new Uint32Array(await readBuffer(this.device, fabric.state.bad))[0]! + fluid.bad;
     } catch {
       return; // destroyed with its object, or the device is lost
     }
@@ -295,7 +375,7 @@ class GpuSimulation implements Simulation {
     if (this.badInIntervals.length > 1 / STATS_INTERVAL) this.badInIntervals.shift();
     if (this.badInIntervals.reduce((sum, n) => sum + n, 0) <= UNSTABLE_LIMIT) return;
     this.badInIntervals.length = 0;
-    this.emit('error', { code: 'unstable', message: 'The fabric simulation became unstable', fatal: false });
+    this.emit('error', { code: 'unstable', message: 'The simulation became unstable', fatal: false });
   }
 
   private emit<K extends keyof SimEvents>(event: K, payload: SimEvents[K]): void {
@@ -311,19 +391,13 @@ function perTick({ total, parts }: FrameTime, ticks: number): SimGpuMs {
   };
 }
 
-/** No particles, strings or threads, and an empty object film, until parts S3, S5 and S6. */
-function createEmptyFluid(pool: GpuPool) {
+/** No threads and an empty object film, until parts S5 and S6. */
+function createEmptyOutputs(pool: GpuPool) {
   const vectors = () => {
     const attribute = new StorageInstancedBufferAttribute(1, 4);
     pool.own(() => attribute.dispose());
     return attribute;
   };
-  const none = { maxCount: 0, count: 0, drawArgs: null };
   const film: SharedTexture = sharedTexture(pool, { label: 'objectFilm', format: 'rgba8unorm', size: [4, 4, 4] });
-  return {
-    fluid: { ...none, position: vectors(), axis: vectors(), velocity: vectors() },
-    strings: { ...none, a: vectors(), b: vectors() },
-    threads: { ...none, a: vectors(), b: vectors() },
-    film,
-  };
+  return { threads: { maxCount: 0, count: 0, drawArgs: null, a: vectors(), b: vectors() }, film };
 }
