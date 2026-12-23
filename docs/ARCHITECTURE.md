@@ -104,6 +104,8 @@ Environments are small procedural scenes of glowing panels and gradients, conver
 
 Ticks are fixed at 120 per real second, and slow motion shortens the time step instead of skipping ticks, so it stays smooth. When a frame takes too long, the simulation drops ticks and slows down; it never tries to catch up.
 
+On WebGPU, `stage.render()` holds all its passes back and submits them once (`src/render/frameBatch.ts`). So during a frame, never destroy a texture or buffer that the frame already uses, do not map one, and do not give a data texture `flipY`: three.js flips it through a temporary texture that it destroys at once.
+
 ### GPU budget in milliseconds
 
 High is for the RTX 5080 at 2560 × 1440. Medium is for a mid-range laptop at 1920 × 1080. The plan assumes that this laptop is four times slower than the RTX 5080, so Medium must measure a quarter of its budget on the development machine. The factor must be checked on a real laptop.

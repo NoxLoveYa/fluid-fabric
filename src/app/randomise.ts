@@ -62,6 +62,21 @@ export function contrast(a: string, b: string): number {
   return (high! + 0.05) / (low! + 0.05);
 }
 
+/** How different two colours look: the distance in OKLab, where black and white are 1 apart. */
+export function difference(a: string, b: string): number {
+  const [one, two] = [a, b].map((hex) => {
+    const [r, g, blue] = [1, 3, 5].map((at) => {
+      const value = parseInt(hex.slice(at, at + 2), 16) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    }) as [number, number, number];
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * blue);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * blue);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * blue);
+    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+  }) as [number[], number[]];
+  return Math.hypot(...one.map((value, i) => value - two[i]!));
+}
+
 // ---------- ideas ----------
 
 type Range = readonly [number, number];
@@ -151,12 +166,20 @@ const PIGMENTS: readonly Pigment[] = [
 /** The poured colour is the accent, so it keeps this distance from the wall, in degrees of hue. */
 const ACCENT_DISTANCE = 80;
 const distance = (a: number, b: number) => 180 - Math.abs((Math.abs(a - b) % 360) - 180);
+/** How far the poured colour stays from the fabric and from the object below it. */
+export const MIN_DIFFERENCE = 0.24;
 /** Peach, tan and brown look like skin under a sheer fabric, so an object turns to pink or yellow there. */
 const offSkin = (hue: number) => (hue % 360 < 5 || hue % 360 > 90 ? hue : hue % 360 < 50 ? 350 : 98);
-/** Glue is milky and water nearly clear, whatever their hue is. Warm water looks dirty, so it stays between aqua and blue. */
-const FLUID_COLOURS: Readonly<Record<FluidId, (pigment: Pigment) => HexColor>> = {
+/**
+ * Glue is milky and water nearly clear, whatever their hue is. Warm water looks dirty, so it stays between aqua and blue.
+ * On something light or on lace only its colour shows, so there it is deeper. On dark cloth a colour would turn grey.
+ */
+const FLUID_COLOURS: Readonly<Record<FluidId, (pigment: Pigment, deep: boolean) => HexColor>> = {
   ink: ({ hue, light, chroma }) => oklch(light, chroma, hue),
-  water: ({ hue }) => oklch(0.94, 0.035, hue > 180 && hue < 270 ? hue : 220),
+  water: ({ hue }, deep) => {
+    const cool = hue > 180 && hue < 270 ? hue : 220;
+    return deep ? oklch(0.82, 0.1, cool) : oklch(0.95, 0.025, cool);
+  },
   glue: ({ hue, chroma }) => oklch(0.88, chroma * 0.45, hue),
   jelly: ({ hue, light, chroma }) => oklch(light + 0.08, chroma, hue),
 };
@@ -200,7 +223,14 @@ export function createRandomiser(random: Random): () => SettingsPatch {
     const fabric = isClosed ? apart(CLOSED, deepHue, [colorA, colorB, body])
       : apart(idea.fabric, idea.fabric.chroma[0] > 0.1 ? offSkin(hue + pick([0, 0, 30])) : hue + pick([0, 0, 30]), [colorA, colorB, body]);
     const wall = hue;
-    const pigment = pick(PIGMENTS.filter((one) => distance(one.hue, wall) >= ACCENT_DISTANCE));
+    /** What the fluid lies on: closed fabric hides the object. */
+    const ground = type === 'knit' || type === 'latex' ? fabric : body;
+    const deep = type === 'lace' || luminance(ground) > 0.3;
+    // Neon light turns everything pale to violet.
+    const free = PIGMENTS.filter((one) => distance(one.hue, wall) >= ACCENT_DISTANCE && !(environment === 'neon' && one.hue === 296));
+    const stands = (one: Pigment) => Math.min(...[fabric, ground].map((other) => difference(FLUID_COLOURS.ink(one, deep), other)));
+    const clear = free.filter((one) => stands(one) >= MIN_DIFFERENCE);
+    const pigment = clear.length > 0 ? pick(clear) : [...PIGMENTS].sort((a, b) => stands(b) - stands(a))[0]!;
     const fluidHue = pigment.hue;
     // At most one decal. Two patterns and a weave are too many.
     const decal = random() < 0.3 ? pick(['object', 'object', 'fabric'] as const) : null;
@@ -212,7 +242,7 @@ export function createRandomiser(random: Random): () => SettingsPatch {
         return Object.entries({
           viscosity: near(of.viscosity, 0.08), stickiness: near(of.stickiness, 0.12), stringiness: near(of.stringiness, 0.08),
           elasticity: near(of.elasticity, 0.05), surfaceTension: near(of.surfaceTension, 0.08), density: near(of.density, 0.05, 0.5, 2),
-          color: FLUID_COLOURS[id](pigment), gloss: near(of.gloss, 0.05), transparency: near(of.transparency, 0.1),
+          color: FLUID_COLOURS[id](pigment, deep), gloss: near(of.gloss, 0.05), transparency: near(of.transparency, 0.1),
           stainStrength: near(of.stainStrength, 0.05), dryingSpeed: near(of.dryingSpeed, 0.05),
         }).map(([key, value]) => [`fluid.${id}.${key}`, value]);
       })),

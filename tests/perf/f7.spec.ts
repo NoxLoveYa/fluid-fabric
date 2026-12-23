@@ -1,4 +1,4 @@
-// Part F7a: what each part of the object pass costs at Medium, by leaving it out in turns. It must be the only GPU work on the machine.
+// Parts F7a and F7c: what a frame and each part of the object pass cost at Medium, by leaving it out in turns. It must be the only GPU work on the machine.
 
 import { expect, test } from '@playwright/test';
 import { advance, open, show, type TestServer } from '../e2e/f3/page';
@@ -15,7 +15,7 @@ const TURNS = 6;
 const PARTS = ['nothing', 'object', 'backdrop', 'fabric-fishnet-contact'] as const;
 const at = (values: readonly number[], share: number) => [...values].sort((a, b) => a - b)[Math.floor(values.length * share)] ?? 0;
 
-test('the object pass at medium, 1920x1080, takes at most 0.5 ms', async ({ page }) => {
+test('at medium, 1920x1080, a frame takes at most 1.5 ms and the object pass 0.5', async ({ page }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1920, height: 1080 });
   const { adapter, noErrors } = await open(page, server, 'webgpu', 'medium');
@@ -41,4 +41,6 @@ test('the object pass at medium, 1920x1080, takes at most 0.5 ms', async ({ page
     + `\n  everything drawn: ${at(frames, 0).toFixed(3)} at best, ${at(frames, 0.25).toFixed(3)} lower quarter, ${at(frames, 0.5).toFixed(3)} median`);
   await noErrors();
   expect(whole).toBeLessThanOrEqual(0.5);
+  // A frame is one submit, so only other work on the GPU can stretch it.
+  expect(at(frames, 0.25)).toBeLessThanOrEqual(1.5);
 });

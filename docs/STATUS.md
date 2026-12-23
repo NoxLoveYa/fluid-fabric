@@ -38,8 +38,9 @@ Updated 2026-12-23. Work is in progress.
 - S7g: the CPU tick went from 8.3 to 7.6 ms (10th percentile, machine at 96% load), so the limit of 6 is still missed under load; an earlier state of this part took 5.0 (median 5.7) at 57%.
 - S7f: the rules of S8a on the CPU: a rip leaves a clear hole that faces the camera, and ink holds on a flung net. Known: the size of a hole varies with the exact place of the grab; at some places a flick takes a quarter of the ink off; holes in net, knit and lace are wider than on the GPU, where the same pull hardly tears knit.
 - S7h: the CPU worker lowers its own number of particles when it falls behind, its net holds ink and water about as long as on the GPU (10 s after the start of a pour 49% of the ink is under the net, GPU 47%), and a wipe leaves no gaps and clears the film on the object on both backends. Known: a quick flick thins a trace but does not remove it; the budget is tested with a simulated clock only; the time of the wipe pass on the GPU is not measured.
-- F7a: water that shows, reworked presets, rules for random looks, real pictures in the library (`node scripts/look-pictures.mjs [id]` after changing a preset or how a layer is drawn), and an opening: the view glides in, and on a first visit the app pours once by itself (`src/app/openingPour.ts`). Known: drawing on Medium 2.82 ms on a busy machine (best frame 0.98, limit 1.5); the production build opens in 5.4 to 7.7 s with other programs on the CPU (limit 5), of which about 3 s are pipelines of the simulation that are built one after another (22 times `await kernel(...)`); water is still faint on open nets; 5 of 24 random looks are weak (seeds 1, 2, 3, 7, 11).
+- F7a: water that shows, reworked presets, rules for random looks, real pictures in the library (`node scripts/look-pictures.mjs [id]` after changing a preset or how a layer is drawn), and an opening: the view glides in, and on a first visit the app pours once by itself (`src/app/openingPour.ts`). Known: the production build opens in 5.4 to 7.7 s with other programs on the CPU (limit 5), of which about 3 s are pipelines of the simulation that are built one after another (22 times `await kernel(...)`).
 - S8b and S8c: jelly lands as one lump, stays on the strand (92 to 97% after 4 s), quivers after a pull and dents under a poke; the tiers pour the same volume; the simulation takes 0.84 ms on High, 0.72 on Medium and 0.39 on Low with a jelly pour of ordinary size (limits 4.5, 2.0, 1.0). Known: the quiver is drawn only, and nothing collides with it; a poke dents softly; other objects, other places and cutting a quivering lump are not tested; on the CPU jelly still slides off.
+- F7c: a frame is one submit to the GPU, so drawing takes 0.87 ms on Medium at 1920x1080 (limit 1.5; 2.07 before, GPU 40 to 44% busy) and 1.94 on High at 2560x1440 (lowest quarter; limit 3.5). Water with a dark rim and a stronger lens, a clean edge for the trace on the object, smooth borders between jelly strands, rules that keep the poured colour of a random look away from the fabric. Known: on WebGL2 one level cut stays where two jelly strands overlap, already in the depth of the particles; water in the Rain on Chrome picture is hard to see; seed 11 is the weakest random look.
 
 ## Running
 
@@ -47,7 +48,6 @@ Updated 2026-12-23. Work is in progress.
 |---|---|---|
 | S8f: firm jelly on the CPU | `C:\bs\bs-projects\wt\ff-ui` | `s8f-cpu-jelly` |
 | S8d: shared distance field, soak, `changeTier`, full particle count, Low. Contains S8b | `C:\bs\bs-projects\wt\ff-sim` | `s8d-soak` |
-| F7c: drawing time on Medium, jelly patches, smudges near drips, water on open nets | `C:\bs\bs-projects\wt\ff-render` | `f7c-finish` |
 | S8e: straight edges of stains | `C:\bs\bs-projects\wt\ff-p1` | `s8e-stains` |
 
 After these: F7b (both backends checked together), then one audit and one round of fixes. The full end-to-end set last passed on `main` before S6b and S7a were merged (222 passed, 2 skipped); F7b runs it again.
@@ -57,8 +57,6 @@ After these: F7b (both backends checked together), then one audit and one round 
 For S8: the fluid keeps its own copy of the object distance field (16.8 MB on High); `src/sim/fabric/fabric.ts` could hand out its texture.
 
 For the final audit: a setting that changes while a new simulation is being built reaches only the old one (`changeTier` in `src/main.ts`). Binding the stage twice to the same outputs destroys the buffers of the simulation.
-
-For F7b: jelly shows small rectangular patches where two of its surfaces meet at different depths. The cause is the `range` threshold of `smoothing` in `src/render/fluid/filter.ts`, applied in a horizontal and then a vertical pass.
 
 For F7b: browser tests on automatic quality may get fewer CPU particles on a loaded machine, because the worker does not see `tier=` or `test=1`.
 

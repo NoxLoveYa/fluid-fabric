@@ -32,7 +32,7 @@ export interface FluidShade {
 }
 
 /** The least depth that the tint of clear fluid counts with. */
-const FILM_DEPTH = 0.056;
+const FILM_DEPTH = 0.075;
 
 export function shadeFluid(look: FluidLook, environment: Texture, openness: Openness, point: FluidPoint): FluidShade {
   const { position, normal, ray, way, bend, glassy, border } = point;
@@ -74,13 +74,13 @@ export function shadeFluid(look: FluidLook, environment: Texture, openness: Open
 
   // Reflections: the panels of the environment, and the key light as a small bright spot.
   const mirrored = ray.reflect(normal).toVar();
-  const fresnel = facing.oneMinus().pow(5).mul(0.9).add(glassy.mul(0.015).add(0.045)).mul(roughness.mul(-0.6).add(1)).toVar();
+  const fresnel = facing.oneMinus().pow(5).mul(glassy.mul(-0.2).add(0.9)).add(glassy.mul(0.015).add(0.045)).mul(roughness.mul(-0.6).add(1)).toVar();
   const seen = openness.toward(position, normal, mirrored).mul(0.9).add(0.1);
   const mirror = soft(mirrored, roughness).mul(seen).mul(fresnel);
   const half = normalize(look.toLight.sub(ray));
   const alpha = max(roughness, 0.22).pow(2).toVar();
   const spread = dot(normal, half).max(0).pow(2).mul(alpha.mul(alpha).sub(1)).add(1);
-  const spot = alpha.mul(alpha).div(spread.mul(spread).mul(4 * Math.PI)).min(60).mul(glassy.mul(0.2).add(0.13));
+  const spot = alpha.mul(alpha).div(spread.mul(spread).mul(4 * Math.PI)).min(60).mul(glassy.mul(0.4).add(0.13));
   // A thick glossy liquid has a soft glow around the crisp highlight.
   const sheen = dot(normal, half).max(0).pow(22).mul(0.08);
   const highlight = look.keyColor.mul(spot.add(sheen)).mul(smoothstep(0, 0.15, dot(normal, look.toLight))).mul(lit);
@@ -89,15 +89,21 @@ export function shadeFluid(look: FluidLook, environment: Texture, openness: Open
   const across = (v: Vec3) => v.sub(ray.mul(dot(v, ray)));
   const gather = dot(normalize(across(normal).add(1e-5)), normalize(across(look.toLight).add(1e-5))).negate();
   const lens = smoothstep(0.35, 1, gather).mul(smoothstep(0.1, 0.45, facing.oneMinus())).mul(smoothstep(0.95, 0.6, facing.oneMinus()));
-  const caustic = look.keyColor.mul(tint).mul(lens.mul(lit).mul(glassy.mul(0.14).add(0.16))).mul(hides.oneMinus());
+  // Clear fluid brightens what lies behind it. Light of its own would make it look like metal on dark cloth.
+  const focus = lens.mul(lit).mul(glassy).mul(1.3).add(1);
+  const caustic = look.keyColor.mul(tint).mul(lens.mul(lit).mul(glassy.mul(-0.11).add(0.16))).mul(hides.oneMinus());
   // Light that enters near the outline leaves to the side, which draws the edge of clear fluid.
   const edge = facing.oneMinus().pow(3).mul(0.5);
   // So a drop is dark on the side of the light, bright on the other, and ends in a thin dark line.
-  const dim = smoothstep(-0.1, 0.9, gather.negate()).mul(smoothstep(0.03, 0.4, facing.oneMinus())).mul(0.55).add(smoothstep(0.45, 1, border).mul(0.45)).mul(glassy).toVar();
+  const dim = smoothstep(-0.1, 0.9, gather.negate()).mul(smoothstep(0.03, 0.4, facing.oneMinus())).mul(0.6).add(smoothstep(0.4, 0.95, border).mul(0.8)).min(1).mul(glassy).toVar();
+
+  // Inside the dark line runs a thin bright one, away from the light. It shows clear fluid in front of anything, polished metal too.
+  const line = smoothstep(0.02, 0.3, border).mul(smoothstep(0.75, 0.4, border)).mul(smoothstep(-0.3, 0.6, gather)).mul(glassy).toVar();
+  const bright = soft(normal, 0.6).add(look.keyColor.mul(0.12)).mul(open).mul(line).mul(0.55);
 
   return {
-    light: body.add(glow).add(rim).mul(hides).add(mirror).add(highlight).add(caustic).toVar(),
+    light: body.add(glow).add(rim).mul(hides).add(mirror).add(highlight).add(caustic).add(bright).toVar(),
     // The dark parts are deep in the colour of the fluid, or water would look like quicksilver. Too deep, blue water on red turns grey.
-    passes: tint.mul(max(tint, 0.74).pow(vec3(dim.mul(4)))).mul(dim.mul(0.3).oneMinus()).mul(hides.oneMinus()).mul(min(fresnel, 1).oneMinus()).mul(mix(1, 0.35, edge.mul(glassy.mul(-1.2).add(2)))).toVar(),
+    passes: tint.mul(focus).mul(max(tint, 0.74).pow(vec3(dim.mul(4)))).mul(dim.mul(0.3).oneMinus()).mul(hides.oneMinus()).mul(min(fresnel, 1).oneMinus()).mul(mix(1, 0.35, edge.mul(glassy.mul(-1.2).add(2)))).toVar(),
   };
 }

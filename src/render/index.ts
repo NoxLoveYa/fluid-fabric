@@ -14,6 +14,7 @@ import type { Stage } from '../contracts/stage';
 import { createComposite } from './composite';
 import { createFabricLayer } from './fabric';
 import { createFluidLayer } from './fluid';
+import { createFrameBatch } from './frameBatch';
 import { setFluidCamera } from './fluid/look';
 import { createPost } from './post';
 import { createBackdrop } from './scene/backdrop';
@@ -97,6 +98,7 @@ export function createStage(context: GpuContext): Stage {
 
   const clearColor = new Color();
   const timer = new GPUTimer(renderer);
+  const batch = createFrameBatch(context.device);
   const times: Promise<number | null>[] = [];
 
   function release(): void {
@@ -185,7 +187,7 @@ export function createStage(context: GpuContext): Stage {
       fluid.resize([Math.max(1, Math.round(across * fluidScale)), Math.max(1, Math.round(down * fluidScale))], [across, down]);
     },
 
-    render() {
+    render: () => batch.run(() => {
       fabric.update();
       // Also without fluid, or the shadow of the last fluid stays.
       fluid.update();
@@ -213,7 +215,7 @@ export function createStage(context: GpuContext): Stage {
       post.render(simulation?.stats.ticksLastFrame ?? 0);
       times.push(timer.end().then((result) => result?.delta ?? null));
       if (times.length > TIMED_FRAMES) times.shift();
-    },
+    }),
 
     async measure() {
       const known = (await Promise.all(times)).filter((time) => time !== null);
@@ -223,6 +225,7 @@ export function createStage(context: GpuContext): Stage {
     // The renderer belongs to the context, so whoever made that ends it.
     dispose() {
       release();
+      batch.dispose();
       occlusion?.baked.dispose();
       openness.dispose();
       object.dispose();

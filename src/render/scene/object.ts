@@ -19,8 +19,8 @@ import { drawnObjectMaterial } from '../toon/object';
 const FILM_LEAN = 0.38;
 /** The film is averaged over this distance, about one of its voxels, or their corners would show. */
 const FILM_BLUR = 0.03;
-/** Amount of film where it begins, and where it is whole. A clear fluid never leaves more than about 0.25. */
-const FILM = [0.025, 0.15] as const;
+/** Amount of film where it begins, and where it is whole. A clear fluid never leaves more than about 0.25. Any wider apart, a thin trace is a blurred smudge. */
+const FILM = [0.045, 0.1] as const;
 const COAT_ROUGHNESS = 0.045;
 
 export interface ObjectLayer {
@@ -125,15 +125,15 @@ export function createObjectLayer(decal: Decal, openness: Openness, toon: ToonLo
   const spread = dot(dFdx(filmNormal), dFdx(filmNormal)).add(dot(dFdy(filmNormal), dFdy(filmNormal))).mul(0.5).min(0.3).mul(bank).mul(cover);
   const base = mix(color, mark.rgb, printed);
   const pigment = wet.rgb.div(max(wet.a, 0.004)).toVar();
-  // Thin film is a coloured glass over the paint, so its edge fades in the colour of the fluid. Where it is thick, an
+  // Thin film is a coloured glass over the paint. It dries from its edge, where most of the colour stays. Where it is thick, an
   // opaque fluid hides the paint.
   const opacity = opacityOf(fluids, pigment).toVar();
   const hue = pigment.div(max(max(pigment.x, pigment.y), max(pigment.z, 0.02))).max(0.03);
   // A pale fluid on pale paint must not get darker than both.
   // Clear water leaves a wet place: a little deeper in colour, with a dark line where it ends.
   const clear = smoothstep(0.25, 0.05, opacity).toVar();
-  const glass = max(base.mul(hue.pow(vec3(cover.mul(max(opacity.mul(1.6).min(1), clear.mul(0.7))).mul(0.75)))), min(base, pigment))
-    .mul(cover.mul(0.1).add(bank.mul(0.22)).mul(clear).oneMinus());
+  const glass = max(base.mul(hue.pow(vec3(cover.mul(0.5).add(bank.mul(0.32)).mul(max(opacity.mul(1.6).min(1), clear.mul(0.7)))))), min(base, pigment))
+    .mul(cover.mul(0.14).add(bank.mul(0.36)).mul(clear).oneMinus());
   const hides = cover.mul(cover).mul(smoothstep(0.15, 0.7, opacity)).mul(0.96).toVar();
   const colored = mix(glass, pigment, hides);
   const mirrored = positionWorldDirection.reflect(normalWorld);

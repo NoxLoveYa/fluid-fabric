@@ -50,6 +50,8 @@ export function notify(message: string, { stays, seconds = MESSAGE_SECONDS, acti
 function hideNotice(): void {
   clearTimeout(hideTimer);
   notice.hidden = true;
+  // Whoever looks for a message must not find one that is over: the loading message would come back after every quick task.
+  notice.replaceChildren();
 }
 
 // ---------- full screens ----------
