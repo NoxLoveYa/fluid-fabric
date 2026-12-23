@@ -3,6 +3,7 @@
 // thin shell.
 
 import { inspect, type TriangleMesh } from './mesh/mesh';
+import { outerSurface } from './mesh/outer';
 
 /** The field covers the cube from -HALF_EXTENT to HALF_EXTENT. */
 export const HALF_EXTENT = 1.6;
@@ -21,7 +22,8 @@ export interface DistanceField {
 export const voxelSize = (resolution: number) => (2 * HALF_EXTENT) / resolution;
 
 export function buildDistanceField(mesh: TriangleMesh, resolution: number): DistanceField {
-  const squared = nearSurface(mesh, resolution);
+  const surface = outerSurface(mesh);
+  const squared = nearSurface(surface, resolution);
   propagate(squared, resolution);
   const outside = flood(blockedEdges(mesh, resolution), resolution);
 

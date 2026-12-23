@@ -4,12 +4,38 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { collectErrors } from '../helpers/errors';
-import type { AppServer } from '../helpers/server';
+import { startProductionServer, type AppServer } from '../helpers/server';
 import { startViewerServer } from './s1/server';
 import type { Shown, View } from './s1/viewer';
 import { openObj, watertightGlb } from '../unit/s1/testFiles';
 
 const SHOTS = fileURLToPath(new URL('../../artifacts/shots/s1/', import.meta.url));
+
+test.describe('app with the stub simulation', () => {
+  let server: AppServer;
+  test.beforeAll(async () => {
+    server = await startProductionServer();
+  });
+  test.afterAll(async () => {
+    await server?.close();
+  });
+
+  test('loads every object without errors', async ({ page }) => {
+    const errors = collectErrors(page);
+    await page.goto(`${server.url}?test=1&sim=stub`);
+    await page.waitForFunction(() => window.__fluidFabric !== undefined);
+    await page.evaluate(() => window.__fluidFabric!.ready);
+    // The knot comes last, so that it is loaded anew and not only kept from the start.
+    for (const kind of ['sphere', 'vase', 'balloonDog', 'statue', 'knot'] as const) {
+      await page.evaluate(async (k) => {
+        window.__fluidFabric!.patchSettings({ 'object.kind': k });
+        await window.__fluidFabric!.advance(3);
+      }, kind);
+      expect([...errors, ...(await page.evaluate(() => window.__fluidFabric!.errors))], kind).toEqual([]);
+      await expect(page.locator('#notice'), kind).toBeHidden();
+    }
+  });
+});
 
 test.describe('viewer', () => {
   let server: AppServer;
@@ -45,6 +71,23 @@ test.describe('viewer', () => {
     expect(errors).toEqual([]);
   });
 
+  test('wraps every object in fabric, built in the worker', async ({ page }) => {
+    const errors = await open(page);
+    const times: string[] = [];
+    for (const [name, object] of objects) {
+      for (const view of ['front', 'side'] as View[]) {
+        await page.evaluate(([o, v]) => window.s1!.show(o, v), [object, view] as const);
+        for (const tier of view === 'front' ? (['lite', 'high'] as const) : (['high'] as const)) {
+          const built = await page.evaluate((t) => window.s1!.wrap(t), tier);
+          if (view === 'front') times.push(`TIME ${name} ${tier}: field ${built.field.toFixed(0)} ms, grid ${built.grid.toFixed(0)} ms, ${built.vertices} vertices`);
+        }
+        await shoot(page, view === 'front' ? `fabric/${name}` : `fabric/${name}-side`);
+      }
+    }
+    console.log(times.join('\n'));
+    expect(errors).toEqual([]);
+  });
+
   test('shows the five weave tiles', async ({ page }) => {
     const errors = await open(page);
     await save('weave-tiles', await page.evaluate(() => window.s1!.tiles()));
@@ -59,6 +102,7 @@ test.describe('viewer', () => {
     const png = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1280, 720]);
     await mkdir(`${SHOTS}extra`, { recursive: true });
+    await mkdir(`${SHOTS}fabric`, { recursive: true });
     await writeFile(`${SHOTS}${name}.png`, png);
   }
 });
