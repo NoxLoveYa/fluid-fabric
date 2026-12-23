@@ -1,6 +1,6 @@
 // Breakable springs with plastic flow, as src/sim/fluid/shaders/springs.wgsl has them. A particle owns up to eight,
-// kept by slot, so they outlive the sorting. The particle in the lower slot owns the spring of a pair. Each substep
-// lists the springs by the cell order of their ends, and the iterations run over that list.
+// kept by slot, so they outlive the sorting. The particle in the lower slot owns the spring of a pair. One pass per
+// substep looks after the springs and applies their corrections.
 
 import type { FluidNumbers } from '../../sim/fluid/fluidParams';
 import type { Neighbours } from './neighbours';
@@ -29,20 +29,12 @@ export class Springs {
   private readonly partner: Int32Array;
   private readonly rest: Float64Array;
   private readonly held: Uint8Array;
-  /** The springs of the substep: their two ends in cell order and their rest length. */
-  private readonly from: Int32Array;
-  private readonly to: Int32Array;
-  private readonly length: Float64Array;
-  private links = 0;
 
   constructor(capacity: number) {
     const size = capacity * PER_PARTICLE;
     this.partner = new Int32Array(size);
     this.rest = new Float64Array(size);
     this.held = new Uint8Array(capacity);
-    this.from = new Int32Array(size);
-    this.to = new Int32Array(size);
-    this.length = new Float64Array(size);
   }
 
   drop(slot: number): void {
@@ -51,20 +43,18 @@ export class Springs {
 
   clear(): void {
     this.partner.fill(0);
-    this.links = 0;
   }
 
   /**
    * Once per substep: drop dead and overstretched springs, let rest lengths flow, and, when `create`, fill the free
-   * places.
+   * places. Each spring moves both ends half of its correction, added to `particles.delta`.
    */
-  update(
+  step(
     particles: Particles, neighbours: Neighbours, fluids: readonly FluidNumbers[], spacing: number, create: boolean,
   ): void {
-    const { partner, rest, held, from, to, length } = this;
-    const { x, bits, slot, velocity, sorted, live } = particles;
+    const { partner, rest, held } = this;
+    const { x, delta, bits, slot, velocity, sorted, live } = particles;
     const longest = 2.2 * spacing;
-    let links = 0;
     let wanted = false;
     for (let i = 0; i < live; i++) {
       const s = slot[i]!;
@@ -74,13 +64,17 @@ export class Springs {
       let count = 0;
       if (fluid.springs && !(flags & SPLATTER)) {
         wanted = true;
+        const stiff = fluid.springStiffness;
+        const pull = Math.max(fluid.stringStiffness, stiff);
+        const px = x[i * 3]!, py = x[i * 3 + 1]!, pz = x[i * 3 + 2]!;
+        let sx = 0, sy = 0, sz = 0;
         for (let k = first; k < first + PER_PARTICLE; k++) {
           const name = partner[k]!;
           if (name === 0) break;
           const j = sorted[name & 0xffff]!;
           // The partner has died, or its slot was taken again.
           if (j < 0 || (bits[j]! & GENERATION_MASK) !== (name & GENERATION_MASK) || apart(flags, bits[j]!)) continue;
-          const dx = x[i * 3]! - x[j * 3]!, dy = x[i * 3 + 1]! - x[j * 3 + 1]!, dz = x[i * 3 + 2]! - x[j * 3 + 2]!;
+          const dx = x[j * 3]! - px, dy = x[j * 3 + 1]! - py, dz = x[j * 3 + 2]! - pz;
           const r = Math.sqrt(dx * dx + dy * dy + dz * dz);
           const old = rest[k]!;
           if (r > fluid.springBreak * old) continue;
@@ -89,84 +83,84 @@ export class Springs {
           const next = flowed > longest ? longest : flowed < spacing ? spacing : flowed;
           partner[first + count] = name;
           rest[first + count] = next;
-          from[links] = i;
-          to[links] = j;
-          length[links++] = next;
           count++;
+          if (r < 1e-7) continue;
+          // Elasticity pushes and pulls; stringiness only pulls, so it makes strings without bounce.
+          const error = r - next;
+          const half = (0.5 * (error > 0 ? pull : stiff) * error) / r;
+          sx += dx * half;
+          sy += dy * half;
+          sz += dz * half;
+          delta[j * 3] = delta[j * 3]! - dx * half;
+          delta[j * 3 + 1] = delta[j * 3 + 1]! - dy * half;
+          delta[j * 3 + 2] = delta[j * 3 + 2]! - dz * half;
         }
+        delta[i * 3] = delta[i * 3]! + sx;
+        delta[i * 3 + 1] = delta[i * 3 + 1]! + sy;
+        delta[i * 3 + 2] = delta[i * 3 + 2]! + sz;
       }
-      for (let k = first + count; k < first + PER_PARTICLE; k++) partner[k] = 0;
+      // The used places come first, so the first free one ends the list.
+      for (let k = first + count; k < first + PER_PARTICLE && partner[k] !== 0; k++) partner[k] = 0;
       held[s] = count;
     }
-
-    if (create && wanted) {
-      const { start, other } = neighbours;
-      const near = (1.5 * spacing) ** 2;
-      const close = (0.3 * spacing) ** 2;
-      for (let i = 0; i < live; i++) {
-        const flags = bits[i]!;
-        if (!fluids[flags & FLUID_MASK]!.springs || flags & SPLATTER) continue;
-        next: for (let p = start[i]!, end = start[i + 1]!; p < end; p++) {
-          const j = other[p]!;
-          const own = slot[i]! < slot[j]! ? i : j;
-          const s = slot[own]!;
-          const count = held[s]!;
-          if (count >= PER_PARTICLE) continue;
-          const dx = x[i * 3]! - x[j * 3]!, dy = x[i * 3 + 1]! - x[j * 3 + 1]!, dz = x[i * 3 + 2]! - x[j * 3 + 2]!;
-          const r2 = dx * dx + dy * dy + dz * dz;
-          if (r2 > near || r2 < close) continue;
-          const theirs = bits[j]!;
-          if (theirs & SPLATTER || apart(flags, theirs)) continue;
-          const far = own === i ? j : i;
-          const t = slot[far]!;
-          const name = t | (bits[far]! & GENERATION_MASK) | USED;
-          for (let k = s * PER_PARTICLE, last = k + count; k < last; k++) if (partner[k] === name) continue next;
-          const a = s * 3;
-          const b = t * 3;
-          const ax = velocity[a]!, ay = velocity[a + 1]!, az = velocity[a + 2]!;
-          const bx = velocity[b]!, by = velocity[b + 1]!, bz = velocity[b + 2]!;
-          if (!(flags & LANDED) && !(theirs & LANDED)
-            && ax * ax + ay * ay + az * az > IN_FLIGHT_SPEED ** 2 && bx * bx + by * by + bz * bz > IN_FLIGHT_SPEED ** 2) {
-            continue;
-          }
-          // Nor do two that rush past each other.
-          if ((ax - bx) ** 2 + (ay - by) ** 2 + (az - bz) ** 2 > JOINING_SPEED ** 2) continue;
-          const r = Math.sqrt(r2);
-          const made = r > spacing ? r : spacing;
-          partner[s * PER_PARTICLE + count] = name;
-          rest[s * PER_PARTICLE + count] = made;
-          held[s] = count + 1;
-          from[links] = own;
-          to[links] = far;
-          length[links++] = made;
-        }
-      }
-    }
-    this.links = links;
+    if (create && wanted) this.join(particles, neighbours, fluids, spacing, velocity);
   }
 
-  /** Each spring moves both ends half of its correction, added to `particles.delta`. */
-  solve(particles: Particles, fluids: readonly FluidNumbers[]): void {
-    const { from, to, length, links } = this;
-    const { x, bits, delta } = particles;
-    for (let k = 0; k < links; k++) {
-      const i = from[k]!;
-      const j = to[k]!;
-      const dx = x[j * 3]! - x[i * 3]!, dy = x[j * 3 + 1]! - x[i * 3 + 1]!, dz = x[j * 3 + 2]! - x[i * 3 + 2]!;
-      const r = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      if (r < 1e-7) continue;
-      const fluid = fluids[bits[i]! & FLUID_MASK]!;
-      // Elasticity pushes and pulls; stringiness only pulls, so it makes strings without bounce.
-      const error = r - length[k]!;
-      const stiffness = error > 0 && fluid.stringStiffness > fluid.springStiffness
-        ? fluid.stringStiffness : fluid.springStiffness;
-      const half = (0.5 * stiffness * error) / r;
-      delta[i * 3] = delta[i * 3]! + dx * half;
-      delta[i * 3 + 1] = delta[i * 3 + 1]! + dy * half;
-      delta[i * 3 + 2] = delta[i * 3 + 2]! + dz * half;
-      delta[j * 3] = delta[j * 3]! - dx * half;
-      delta[j * 3 + 1] = delta[j * 3 + 1]! - dy * half;
-      delta[j * 3 + 2] = delta[j * 3 + 2]! - dz * half;
+  private join(
+    particles: Particles, neighbours: Neighbours, fluids: readonly FluidNumbers[], spacing: number,
+    velocity: Float64Array,
+  ): void {
+    const { partner, rest, held } = this;
+    const { x, delta, bits, slot, live } = particles;
+    const { start, other, offset } = neighbours;
+    const near = 1.5 * spacing;
+    const close = 0.3 * spacing;
+    for (let i = 0; i < live; i++) {
+      const flags = bits[i]!;
+      const fluid = fluids[flags & FLUID_MASK]!;
+      if (!fluid.springs || flags & SPLATTER) continue;
+      next: for (let p = start[i]!, end = start[i + 1]!; p < end; p++) {
+        const r = offset[p * 4 + 3]!;
+        if (r > near || r < close) continue;
+        const j = other[p]!;
+        const own = slot[i]! < slot[j]! ? i : j;
+        const s = slot[own]!;
+        const count = held[s]!;
+        if (count >= PER_PARTICLE) continue;
+        const theirs = bits[j]!;
+        if (theirs & SPLATTER || apart(flags, theirs)) continue;
+        const far = own === i ? j : i;
+        const t = slot[far]!;
+        const name = t | (bits[far]! & GENERATION_MASK) | USED;
+        for (let k = s * PER_PARTICLE, last = k + count; k < last; k++) if (partner[k] === name) continue next;
+        const a = s * 3;
+        const b = t * 3;
+        const ax = velocity[a]!, ay = velocity[a + 1]!, az = velocity[a + 2]!;
+        const bx = velocity[b]!, by = velocity[b + 1]!, bz = velocity[b + 2]!;
+        if (!(flags & LANDED) && !(theirs & LANDED)
+          && ax * ax + ay * ay + az * az > IN_FLIGHT_SPEED ** 2 && bx * bx + by * by + bz * bz > IN_FLIGHT_SPEED ** 2) {
+          continue;
+        }
+        // Nor do two that rush past each other.
+        if ((ax - bx) ** 2 + (ay - by) ** 2 + (az - bz) ** 2 > JOINING_SPEED ** 2) continue;
+        const made = r > spacing ? r : spacing;
+        partner[s * PER_PARTICLE + count] = name;
+        rest[s * PER_PARTICLE + count] = made;
+        held[s] = count + 1;
+        if (r < 1e-7) continue;
+        const error = r - made;
+        const stiff = error > 0 && fluid.stringStiffness > fluid.springStiffness
+          ? fluid.stringStiffness : fluid.springStiffness;
+        const half = (0.5 * stiff * error) / r;
+        const u = own * 3, w = far * 3;
+        const dx = x[w]! - x[u]!, dy = x[w + 1]! - x[u + 1]!, dz = x[w + 2]! - x[u + 2]!;
+        delta[u] = delta[u]! + dx * half;
+        delta[u + 1] = delta[u + 1]! + dy * half;
+        delta[u + 2] = delta[u + 2]! + dz * half;
+        delta[w] = delta[w]! - dx * half;
+        delta[w + 1] = delta[w + 1]! - dy * half;
+        delta[w + 2] = delta[w + 2]! - dz * half;
+      }
     }
   }
 }

@@ -32,6 +32,8 @@ export class NearestFabric {
   private readonly rows: number;
   private readonly cellRows: number;
   private readonly closed: boolean;
+  /** By cell, the vertex at each corner: (i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1). The grid never changes. */
+  private readonly corners: Int32Array;
 
   constructor(private readonly fabric: FabricSolver) {
     this.columns = fabric.columns;
@@ -42,6 +44,14 @@ export class NearestFabric {
     this.key = new Int32Array(fabric.count);
     this.normals = new Float64Array(fabric.count * 3);
     this.stamps = new Int32Array(fabric.count);
+    this.corners = new Int32Array(this.columns * this.cellRows * 4);
+    for (let cell = 0; cell < this.columns * this.cellRows; cell++) {
+      const i = cell % this.columns;
+      const j = (cell - i) / this.columns;
+      this.corners.set(
+        [this.vertexAt(i, j), this.vertexAt(i + 1, j), this.vertexAt(i + 1, j + 1), this.vertexAt(i, j + 1)], cell * 4,
+      );
+    }
   }
 
   /** The fabric has moved. `size` is the reach of a search. */
@@ -125,13 +135,16 @@ export class NearestFabric {
         let j = row + dj;
         if (closed) j = (j + cellRows) % cellRows;
         else if (j < 0 || j >= cellRows) continue;
-        const a = this.vertexAt(i, j) * 4;
-        const far = this.vertexAt(i + 1, j + 1) * 4;
+        const cell = j * columns + i;
+        const a = this.corners[cell * 4]! * 4;
+        const east = this.corners[cell * 4 + 1]! * 4;
+        const far = this.corners[cell * 4 + 2]! * 4;
+        const north = this.corners[cell * 4 + 3]! * 4;
         // The triangle below the diagonal of the cell, then the one above it.
-        this.project(x, y, z, a, this.vertexAt(i + 1, j) * 4, far);
-        this.keep(x, y, z, a, this.vertexAt(i + 1, j) * 4, far, j * columns + i, bary[1]! + bary[2]!, bary[2]!);
-        this.project(x, y, z, a, far, this.vertexAt(i, j + 1) * 4);
-        this.keep(x, y, z, a, far, this.vertexAt(i, j + 1) * 4, j * columns + i, bary[1]!, bary[1]! + bary[2]!);
+        this.project(x, y, z, a, east, far);
+        this.keep(x, y, z, a, east, far, cell, bary[1]! + bary[2]!, bary[2]!);
+        this.project(x, y, z, a, far, north);
+        this.keep(x, y, z, a, far, north, cell, bary[1]!, bary[1]! + bary[2]!);
       }
     }
   }
@@ -144,11 +157,11 @@ export class NearestFabric {
     const p = this.fabric.position;
     const cell = triangle >> 1;
     const upper = triangle & 1;
-    const i = cell % this.columns;
-    const j = (cell - i) / this.columns;
-    const a = this.vertexAt(i, j) * 4;
-    const b = this.vertexAt(i + 1, upper ? j + 1 : j) * 4;
-    const c = this.vertexAt(upper ? i : i + 1, j + 1) * 4;
+    const { corners } = this;
+    const k = cell * 4 + upper;
+    const a = corners[cell * 4]! * 4;
+    const b = corners[k + 1]! * 4;
+    const c = corners[k + 2]! * 4;
     const ax = p[a]!, ay = p[a + 1]!, az = p[a + 2]!;
     const abx = p[b]! - ax, aby = p[b + 1]! - ay, abz = p[b + 2]! - az;
     const acx = p[c]! - ax, acy = p[c + 1]! - ay, acz = p[c + 2]! - az;
@@ -173,20 +186,20 @@ export class NearestFabric {
 
   /** The corners, weights, point and normal of a place in a cell. */
   triangle(cell: number, u: number, v: number): void {
-    const { columns, corner, weight, point, normal, normals } = this;
+    const { corner, weight, point, normal, normals } = this;
     const p = this.fabric.position;
-    const i = cell % columns;
-    const j = (cell - i) / columns;
-    corner[0] = this.vertexAt(i, j);
+    const { corners } = this;
+    const k = cell * 4;
+    corner[0] = corners[k]!;
     if (v <= u) {
-      corner[1] = this.vertexAt(i + 1, j);
-      corner[2] = this.vertexAt(i + 1, j + 1);
+      corner[1] = corners[k + 1]!;
+      corner[2] = corners[k + 2]!;
       weight[0] = 1 - u;
       weight[1] = u - v;
       weight[2] = v;
     } else {
-      corner[1] = this.vertexAt(i + 1, j + 1);
-      corner[2] = this.vertexAt(i, j + 1);
+      corner[1] = corners[k + 2]!;
+      corner[2] = corners[k + 3]!;
       weight[0] = 1 - v;
       weight[1] = u;
       weight[2] = v - u;

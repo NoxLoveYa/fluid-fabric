@@ -32,9 +32,10 @@ Updated 2026-12-23. Work is in progress.
 - S7c: the ripping rules of S6b on the CPU, without loose threads, and tests of all tools and objects. Known: the nylon ladder is coarser than on High; a latex rip varies with the frame rate (31, 21 and
   30 cells).
 - S8a: a rip starts and runs on the side that faces the camera and leaves a clear hole, and ink stays on a net that is flung about. Known: a cut gapes about the same on tight and loose fabric; a fast net drag can still vary 1.4 times between frame rates; jelly sheds beads through the net and drops off it; water is hard to see.
-- S7d: stain, moisture and film maps, wet weight, the film on the object and Wipe on the CPU. Known: a tick with a full pour takes 6.95 to 9.45 ms on a machine at 91 to 94% load (limit 6; the version before the maps took 7.5 to 8.35); a wipe hardly shows on dark knit.
+- S7d: stain, moisture and film maps, wet weight, the film on the object and Wipe on the CPU. Known: a tick with a full pour takes 6.95 to 9.45 ms on a machine at 91 to 94% load (limit 6; the version before the maps took 7.5 to 8.35).
 - F10: smooth loose threads, cone-shaped glue strands, solid specks, clean ink at a flat angle, soft near blur, clean edges of film and latex, steady toon lines, and a focus frame for the keyboard only. It adds about 0.04 ms; the fluid takes 1.36 to 1.44 ms on High (limit 1.5). Known: drawing on Medium took 2.12 to 2.66 ms on a busy GPU (limit 1.5; the version before took 1.49 to 2.32).
 - S7e: the net stays over the ears and feet of the balloon dog on the CPU. Known: a small point of thread sticks out beside one ear, and after a poke one spot stays 0.04 from home.
+- S7g: the CPU tick went from 8.3 to 7.6 ms (10th percentile, machine at 96% load), so the limit of 6 is still missed under load; an earlier state of this part took 5.0 (median 5.7) at 57%. A wipe on the CPU also clears the film on the object; on the GPU it does not. A very fast wipe can leave gaps between pointer samples on both.
 
 ## Running
 
@@ -43,7 +44,7 @@ Updated 2026-12-23. Work is in progress.
 | S8b: jelly lumps, budgets, tiers, soak, on the GPU | `C:\bs\bs-projects\wt\ff-ui` | `s8b-tiers` |
 | F7a: water, presets, thumbnails, drawing time on Medium | `C:\bs\bs-projects\wt\ff-render` | `f7a-finish` |
 | S7f: the rip and grip rules of S8a on the CPU | `C:\bs\bs-projects\wt\ff-p1` | `s7f-cpu-feel` |
-| S7g: speed of the CPU fluid, wipe, water and jelly | `C:\bs\bs-projects\wt\ff-sim` | `s7g-cpu-speed` |
+| S7h: particle budget by worker time, ink through the net, jelly patches, on the CPU | `C:\bs\bs-projects\wt\ff-sim` | `s7h-cpu-budget` |
 
 After these: F7b (both backends checked together), then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
 

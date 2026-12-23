@@ -20,8 +20,6 @@ import { ALIVE, FLUID_MASK, KERNEL, Particles } from './particles';
 import { PourPointer } from './pour';
 import { Springs } from './springs';
 
-/** Density iterations of a substep, one fewer than on the GPU: the budget of a tick does not hold two. */
-const ITERATIONS = 1;
 /**
  * Poly6 sum and squared spiky gradients of a particle in a cubic lattice at rest spacing (latticeSums of
  * src/sim/fluid/params.ts, with the kernel radius of this solver).
@@ -240,17 +238,15 @@ export class CpuFluid {
     const { particles, neighbours, density, springs, object, fluids, spacing, dt } = this;
     const h = KERNEL * spacing;
     neighbours.find(particles, h);
-    // Springs are made every other substep; both ends stay near each other for longer than that.
-    springs.update(particles, neighbours, fluids, spacing, (this.done & 1) === 0);
     contact?.find(particles);
     const rest = this.lattice.density;
     const relaxation = (0.2 * this.lattice.gradients) / rest ** 2;
-    for (let iteration = 0; iteration < ITERATIONS; iteration++) {
-      density.solve(particles, neighbours, spacing, rest, relaxation);
-      springs.solve(particles, fluids);
-      object.apply(particles);
-      contact?.apply(particles);
-    }
+    // One density iteration, one fewer than on the GPU: the budget of a tick does not hold two.
+    density.solve(particles, neighbours, spacing, rest, relaxation);
+    // Springs are made every other substep; both ends stay near each other for longer than that.
+    springs.step(particles, neighbours, fluids, spacing, (this.done & 1) === 0);
+    object.apply(particles);
+    contact?.apply(particles);
     object.velocity(particles, fluids, dt, (1.2 * spacing) / dt, Math.imul(this.seed + 1, 0x9e3779b1) + this.done);
     contact?.velocity(particles, fluids, dt);
     const last = this.substep === this.substeps;

@@ -1,6 +1,8 @@
 // Part S7d: what the fluid of the CPU simulation leaves on the fabric and the object, and the wipe that takes it away.
 
 import { describe, expect, it } from 'vitest';
+import { FILM_SIZE } from '../../../src/simCpu/coupling/objectFilm';
+import { HALF_EXTENT } from '../../../src/geometry/distanceField';
 import type { Vec3 } from '../../../src/contracts/simulation';
 import { type CpuMaps, NUMBERS, STAIN_FULL } from '../../../src/simCpu/coupling/maps/maps';
 import { DEAD } from '../../../src/simCpu/fabric/solver';
@@ -153,6 +155,20 @@ describe('CPU maps', () => {
       }
       return sum;
     };
+    // The trace on the object shows through the weave, so it has to go as well.
+    const onObject = () => {
+      const { data } = scene.world.traces.film;
+      const step = (2 * HALF_EXTENT) / FILM_SIZE;
+      let sum = 0;
+      for (let i = 0; i < data.length / 4; i++) {
+        const at = [i % FILM_SIZE, Math.floor(i / FILM_SIZE) % FILM_SIZE, Math.floor(i / FILM_SIZE ** 2)];
+        const [x, y, z] = at.map((k) => (k + 0.5) * step - HALF_EXTENT) as [number, number, number];
+        if (near(x, y, z)) sum += data[i * 4 + 3]!;
+      }
+      return sum;
+    };
+    const coveredObject = onObject();
+    expect(coveredObject).toBeGreaterThan(0);
     const covered = underBrush(maps.moisture, 2, 0);
     const coveredStain = underBrush(maps.stain, 4, 3);
     expect(covered).toBeGreaterThan(0);
@@ -162,6 +178,7 @@ describe('CPU maps', () => {
     let under = 0;
     for (let i = 0; i < p.length; i += 4) if (near(p[i]!, p[i + 1]!, p[i + 2]!)) under++;
     expect(under).toBe(0);
+    expect(onObject()).toBeLessThan(coveredObject * 0.05);
     expect(underBrush(maps.moisture, 2, 0)).toBeLessThan(covered * 0.05);
     expect(underBrush(maps.stain, 4, 3)).toBeLessThan(coveredStain * 0.3);
     expect(scene.last.liveParticles).toBeGreaterThan(0);

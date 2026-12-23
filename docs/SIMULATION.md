@@ -65,7 +65,7 @@ Each tick, what particles give up is drawn as soft discs, added into all three m
 
 The object has no usable uv for an arbitrary upload. Its wetness lives in `objectFilm`, an RGBA8 volume of the SDF's resolution. Particles that touch write the voxels there, and a 32nd of it dries each tick.
 
-The WebGL2 fallback keeps the same maps in the worker (`src/simCpu/coupling/`), spreads them in 16 strips, keeps an object film of 48 voxels a side, and hands one changed map to the main thread per frame. A readback can therefore lag a few frames.
+The WebGL2 fallback keeps the same maps in the worker (`src/simCpu/coupling/`), spreads them in 16 strips, keeps an object film of 48 voxels a side, and hands one changed map to the main thread per frame. A readback can therefore lag a few frames. Its density and spring passes share the pair distances of the neighbour search; the last pass measures them again. `node tests/perf/s7-bench.mjs --old <worktree>` times each pass against another checkout.
 
 ## 2. Fabric method
 

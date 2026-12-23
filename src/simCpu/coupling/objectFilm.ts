@@ -3,9 +3,12 @@
 
 import type { Settings } from '../../contracts/settings';
 import { FLUID_IDS } from '../../contracts/settings';
-import { HALF_EXTENT, sampleField, type DistanceField } from '../../geometry/distanceField';
+import { HALF_EXTENT, type DistanceField } from '../../geometry/distanceField';
 import { linearColor } from '../../sim/coupling/maps/params';
-import { FLUID_MASK, type Particles, random } from '../fluid/particles';
+import type { Wipe } from '../../sim/fluid/params';
+import { smoothstep } from '../fabric/solver';
+import { ADHERES, FLUID_MASK, type Particles, random } from '../fluid/particles';
+import { readField } from './object';
 
 /** Voxels on a side. */
 export const FILM_SIZE = 48;
@@ -30,6 +33,7 @@ export class ObjectFilm {
   private strength: number[] = [];
   private drying: number[] = [];
   private ticks = 0;
+  private readonly sample = new Float64Array(4);
 
   constructor(private readonly field: DistanceField, private readonly reach: number) {}
 
@@ -58,18 +62,42 @@ export class ObjectFilm {
     this.dry(dt);
   }
 
+  /** One tick under the brush, as fast as the film of the fabric goes (maps/maps.ts). */
+  wipe({ origin: [ox, oy, oz], direction: [dx, dy, dz], radius, reach }: Wipe): void {
+    const { voxels, held } = this;
+    const step = (2 * HALF_EXTENT) / FILM_SIZE;
+    const perSlice = Math.ceil(FILM_SIZE / SLICES) * FILM_SIZE ** 2;
+    for (let slice = 0; slice < SLICES; slice++) {
+      if (held[slice] === 0) continue;
+      for (let voxel = slice * perSlice, end = voxel + perSlice; voxel < end; voxel++) {
+        const word = voxels[voxel]!;
+        if (word === 0) continue;
+        const ax = ((voxel % FILM_SIZE) + 0.5) * step - HALF_EXTENT - ox;
+        const ay = ((Math.floor(voxel / FILM_SIZE) % FILM_SIZE) + 0.5) * step - HALF_EXTENT - oy;
+        const az = (Math.floor(voxel / FILM_SIZE ** 2) + 0.5) * step - HALF_EXTENT - oz;
+        const along = Math.min(reach, Math.max(0, ax * dx + ay * dy + az * dz));
+        const away = Math.hypot(ax - dx * along, ay - dy * along, az - dz * along);
+        const under = 1 - smoothstep(0.6, 1, away / Math.max(radius, 1e-6));
+        if (under <= 0) continue;
+        const left = Math.floor((word >>> 2) * (1 - 0.25 * under));
+        if (left === 0) held[slice]!--;
+        this.store(voxel, left, word & 3);
+      }
+    }
+  }
+
   private trace({ x, bits, share, live }: Particles): void {
-    const { field, voxels, reach } = this;
+    const { field, voxels, reach, sample } = this;
     const size = FILM_SIZE;
     for (let i = this.ticks % TRACE_EVERY; i < live; i += TRACE_EVERY) {
       const mass = share[i]!;
-      if (!(mass > 0)) continue;
+      // Only what a contact has marked as near a surface can be within the reach of the object.
+      if (!(mass > 0) || !(bits[i]! & ADHERES)) continue;
       let px = x[i * 3]!, py = x[i * 3 + 1]!, pz = x[i * 3 + 2]!;
-      const distance = sampleField(field, px, py, pz);
+      readField(field, px, py, pz, sample);
+      const distance = sample[3]!;
       if (distance >= reach) continue;
-      const gx = sampleField(field, px, py, pz, 0);
-      const gy = sampleField(field, px, py, pz, 1);
-      const gz = sampleField(field, px, py, pz, 2);
+      const gx = sample[0]!, gy = sample[1]!, gz = sample[2]!;
       const back = distance / Math.max(Math.sqrt(gx * gx + gy * gy + gz * gz), 1e-6);
       px -= gx * back;
       py -= gy * back;

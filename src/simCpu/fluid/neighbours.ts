@@ -1,5 +1,6 @@
 // The counting sort of the particles into cells of one kernel radius, and the pairs that are closer than that. The grid
-// wraps every 32 cells, so the 27 cells around a point never share a bucket. Each pair is listed once.
+// wraps every 32 cells, so the 27 cells around a point never share a bucket. Each pair is listed once, with its offset
+// and distance, which the density and the springs read: the particles move only when the corrections are applied.
 
 import type { Particles } from './particles';
 
@@ -11,6 +12,8 @@ export class Neighbours {
   /** The pairs of particle i are pairs start[i] up to start[i + 1]; their other particle is `other`. */
   readonly start: Int32Array;
   readonly other: Int32Array;
+  /** By pair: from the other particle to particle i (three), and the distance. */
+  readonly offset: Float32Array;
   /** Partners of each particle, both ways. */
   readonly count: Int32Array;
   private readonly end = new Int32Array(CELLS);
@@ -21,6 +24,7 @@ export class Neighbours {
   constructor(capacity: number) {
     this.start = new Int32Array(capacity + 1);
     this.other = new Int32Array(capacity * MOST);
+    this.offset = new Float32Array(capacity * MOST * 4);
     this.count = new Int32Array(capacity);
     this.key = new Int32Array(capacity);
     this.keys = new Int32Array(capacity);
@@ -72,9 +76,9 @@ export class Neighbours {
     particles.live = sum;
   }
 
-  /** Lists the pairs of the sorted particles that are closer than `h`. */
+  /** Lists the pairs of the sorted particles that are closer than `h`, the size of the cells of the sort. */
   find(particles: Particles, h: number): void {
-    const { start, other, count, end, keys, ranges } = this;
+    const { start, other, offset, count, end, keys, ranges } = this;
     const { x, live } = particles;
     const reach = h * h;
     count.fill(0, 0, live);
@@ -85,6 +89,7 @@ export class Neighbours {
       const cx = cell & 31;
       const cy = (cell >> 5) & 31;
       const cz = (cell >> 10) & 31;
+      const px = x[i * 3]!, py = x[i * 3 + 1]!, pz = x[i * 3 + 2]!;
       // The own cell behind this particle and the next one along x, then half of the rows around.
       let used = 0;
       ranges[used++] = i + 1;
@@ -111,13 +116,18 @@ export class Neighbours {
           }
         }
       }
-      const px = x[i * 3]!, py = x[i * 3 + 1]!, pz = x[i * 3 + 2]!;
       const last = pairs + MOST;
       let near = 0;
       for (let r = 0; r < used; r += 2) {
-        for (let j = ranges[r]!, to = ranges[r + 1]!; j < to && pairs < last; j++) {
-          const dx = x[j * 3]! - px, dy = x[j * 3 + 1]! - py, dz = x[j * 3 + 2]! - pz;
-          if (dx * dx + dy * dy + dz * dz >= reach) continue;
+        for (let j = ranges[r]!, to = ranges[r + 1]!; j < to; j++) {
+          const dx = px - x[j * 3]!, dy = py - x[j * 3 + 1]!, dz = pz - x[j * 3 + 2]!;
+          const r2 = dx * dx + dy * dy + dz * dz;
+          if (r2 >= reach || pairs >= last) continue;
+          const at = pairs * 4;
+          offset[at] = dx;
+          offset[at + 1] = dy;
+          offset[at + 2] = dz;
+          offset[at + 3] = Math.sqrt(r2);
           other[pairs++] = j;
           count[j] = count[j]! + 1;
           near++;
