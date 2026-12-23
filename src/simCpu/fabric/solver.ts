@@ -56,6 +56,8 @@ export function smoothstep(low: number, high: number, x: number): number {
 export class FabricSolver {
   /** Share of the guide of a pull that broken threads leave. */
   tearGuide = 1;
+  /** True while cells are gone, set by tearing.ts. */
+  torn = false;
   /** Vertices around, vertex rows and cell rows. */
   readonly columns: number;
   readonly rows: number;
@@ -204,7 +206,9 @@ export class FabricSolver {
     const { tearGuide, closedV } = this;
     const curl = params[28]!;
     const upright = Math.hypot(gx, gz) <= 0.01 * Math.abs(gy);
-    const homing = released > FREE_FROM && released < FREE_UNTIL
+    // A tear unbalances the pull of the net, and with this one pass the anchors do not hold the rest of it as they do on
+    // the GPU: it would slide off its place. So the whole cloth of a torn net stays homed for as long as no tool is at work.
+    const homing = released > FREE_FROM && (released < FREE_UNTIL || this.torn)
       ? HOMING * smoothstep(FREE_FROM, FREE_FROM + 0.5, released) * dt : 0;
 
     const { loaded } = this;
@@ -410,6 +414,7 @@ export class FabricSolver {
     const alpha = params[12]!;
     const alphas = [alpha, alpha, params[13]!, params[13]!, params[14]!, params[14]!];
     const shrink = params[29]!;
+    const draw = params[30]!;
     for (let c = 0; c < from.length; c++) {
       const v = from[c]!;
       const word = state[v]!;
@@ -421,6 +426,8 @@ export class FabricSolver {
       let rest = length[c]!;
       // The threads of a torn rim draw in.
       if (((word | state[u]!) & OPEN) !== 0) rest *= 1 - shrink * Math.min(age(word), age(state[u]!));
+      // Around a tear the cloth draws back, so that the hole gapes.
+      if (((word | state[u]!) & FREE) === 0) rest *= 1 - (draw * Math.max(word >>> 25, state[u]! >>> 25)) / 127;
       // The threads across a fresh cut start at their length and stretch ever more, so that the slit is drawn open.
       if ((word & YOUNG) !== 0) rest *= 1 + YIELD * age(word) * age(word);
       if ((word & RUN) !== 0) {

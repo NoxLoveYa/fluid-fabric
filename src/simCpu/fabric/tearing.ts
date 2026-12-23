@@ -24,8 +24,12 @@ const HAULS = [0.55, 1.6] as const;
 const PUSH = 0.1;
 const DRAGGED = 0.7;
 const GOING_HOME = 2.5;
+const SEEN_START = 0.35;
+const SEEN_RUN = -0.1;
 const OUT_OF_SIGHT = -2.2;
-const RING = 32;
+// Cells of the lite grid are about three times as wide as on High, where the character was tuned. Its counts of threads
+// and rings are scaled by that, so that a rip runs and the cloth comes loose about as far as there. `draw` is a share.
+const WIDER = 3;
 const GUIDE_LOSS = 0.7;
 const GUIDE_BROKEN = 8;
 const RUN_LENGTH = [0.1, 0.35] as const;
@@ -98,8 +102,8 @@ export class CpuTearing {
   }
 
   /** What the solver does with torn fabric. */
-  solver(): { curl: number; shrink: number } {
-    return { curl: this.character.curl, shrink: this.character.shrink };
+  solver(): { curl: number; shrink: number; draw: number } {
+    return { curl: this.character.curl, shrink: this.character.shrink, draw: this.character.draw };
   }
 
   /** A tool went down: what it tears from here on is one undo step. */
@@ -190,6 +194,7 @@ export class CpuTearing {
     }
     this.forget();
     this.torn = this.tornAt[from]!;
+    this.fabric.torn = this.torn > 0;
     this.damaged = state.some((word) => word !== 0);
     return true;
   }
@@ -199,6 +204,7 @@ export class CpuTearing {
     this.forget();
     this.history.clear();
     this.torn = 0;
+    this.fabric.torn = false;
     this.damaged = false;
   }
 
@@ -296,6 +302,15 @@ export class CpuTearing {
     return [du, dv];
   }
 
+  /** Whether the cloth at a vertex faces the camera of every grab by more than `least` (tear.wgsl). */
+  private seen(v: number, tools: readonly ToolUniform[], least: number): boolean {
+    return tools.every(({ kind, eye }) => {
+      if (kind !== 'grab' || !eye) return true;
+      const [x, y, z] = this.fabric.homeNormal(v);
+      return x * eye[0] + y * eye[1] + z * eye[2] > least;
+    });
+  }
+
   /** Under a grab, one rip starts on a flank of the tent, in the threads that run from the tip (tear.wgsl). */
   private mayStart(i: number, j: number, family: number, tools: readonly ToolUniform[], released: number, spacingV: number): boolean {
     const { anchor, rest } = this.fabric;
@@ -312,7 +327,7 @@ export class CpuTearing {
       const far = Math.hypot(u, v);
       if (far < START[0] || far > START[1]) return false;
       if (this.character.ladder && family !== 0) return false;
-      return Math.abs(family === 0 ? u : v) > FLANK * far;
+      return Math.abs(family === 0 ? u : v) > FLANK * far && this.seen(this.vertexAt(i, j), tools, SEEN_START);
     }
     // No tool holds: a new rip may start, unless the fabric is on its way home.
     return released <= 0 || released >= GOING_HOME;
@@ -325,7 +340,7 @@ export class CpuTearing {
     if (this.runFrom !== 0) return;
     const { columns, count, rest, state, position, anchor } = this.fabric;
     const { limit: whole, carry: low, stop } = this.limits;
-    const { ragged, reach } = this.character;
+    const ragged = this.character.ragged, reach = this.character.reach / WIDER;
     const pulled = 1 + HAUL * smoothstep(HAULS[0], HAULS[1], pull);
     const carry = low + (stop - low) * Math.min(1, before / reach);
     const rip = this.rip;
@@ -354,8 +369,10 @@ export class CpuTearing {
           | this.bitsAt(i - 1, j + 1)) & bit) !== 0;
         const flaw = this.hash(v, family) * 2 - 1;
         let limit = whole * (1 + FLAWS * flaw);
-        if (beside || near) limit = carry * (1 + ragged * flaw) * (beside ? 1 : 1.2);
-        else if (ratio <= limit || rip !== 0 || !this.mayStart(i, j, family, tools, released, spacingV)) continue;
+        if (beside || near) {
+          if (!this.seen(v, tools, SEEN_RUN)) continue;
+          limit = carry * (1 + ragged * flaw) * (beside ? 1 : 1.2);
+        } else if (ratio <= limit || rip !== 0 || !this.mayStart(i, j, family, tools, released, spacingV)) continue;
         const excess = ratio / limit - 1;
         if (excess > worst) {
           worst = excess;
@@ -430,10 +447,12 @@ export class CpuTearing {
       dead++;
     }
     this.torn = dead;
+    this.fabric.torn = dead > 0;
 
     const isDead = (i: number, j: number) => hasCell(j) && (this.bitsAt(i, j) & DEAD) !== 0;
     // A cell is gone when it is dead and its threads have given way, or beyond the border of an open grid.
     const gone = (i: number, j: number) => !hasCell(j) || (this.bitsAt(i, j) & (DEAD | YOUNG)) === DEAD;
+    const fall = this.character.ring * WIDER;
     const looseness = (i: number, j: number) => {
       const word = this.bitsAt(i, j);
       return (word & FREE) !== 0 ? 0 : word >>> 25;
@@ -468,8 +487,8 @@ export class CpuTearing {
       if ((word & FREE) !== 0) upper = Math.min(127, upper + fade);
       else if (open) upper = 127;
       else {
-        const ring = Math.max(looseness(i - 1, j), looseness(i + 1, j), looseness(i, j - 1), looseness(i, j + 1), RING);
-        upper = Math.max(upper, ring - RING);
+        const ring = Math.max(looseness(i - 1, j), looseness(i + 1, j), looseness(i, j - 1), looseness(i, j + 1), fall);
+        upper = Math.max(upper, ring - fall);
       }
       if (open) {
         damage = 255;

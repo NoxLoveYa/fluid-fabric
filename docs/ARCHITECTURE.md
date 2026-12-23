@@ -150,6 +150,8 @@ Ripping follows the order and state bits of the GPU, without loose threads. On t
 
 A net under tension slides off thin ends on this grid. `src/simCpu/fabric/thinEnds.ts` marks the vertices over them: they resist sliding away from home while no fabric tool is held, and they and their neighbours rest 0.012 farther out.
 
+The `reach` and `ring` of a rip are scaled for the coarse grid (`WIDER` in `src/simCpu/fabric/tearing.ts`). Holes are about as large as on WebGPU for latex and nylon, larger for fishnet, knit and lace, and have smoother edges. A torn net is taken home for as long as no tool is at work, not only until 2.5 s after a release: with one solver pass the anchors do not hold the rest of it.
+
 | Kept | Dropped |
 |---|---|
 | Pour, grab, poke, cut, blow, wipe, tilt, tearing, undo | High particle counts: 4,096 particles and 4,096 fabric vertices |

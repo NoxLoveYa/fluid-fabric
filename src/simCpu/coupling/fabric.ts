@@ -258,21 +258,21 @@ export class FabricContact implements FluidContact, Contacts {
       const rx = vx - sx, ry = vy - sy, rz = vz - sz;
       const away = s * (rx * nx + ry * ny + rz * nz);
       const pace = Math.sqrt(sx * sx + sy * sy + sz * sz);
+      // A pulled surface drags the film along with it. A surface that is flung about shears it off instead, or the fluid
+      // would fly off with it.
+      const shear = numbers[fluid + SHEAR_OFF]!;
+      const friction = numbers[fluid + FRICTION]!;
+      const grip = friction + (numbers[fluid + GRIP]! - friction)
+        * smoothstep(0.05, 0.3, pace) * (1 - smoothstep(shear, shear + 1, pace));
       if (flags & ON_FABRIC) {
-        // A pulled surface drags the film along with it. A surface that is flung about shears it off instead, or the
-        // fluid would fly off with it.
-        const shear = numbers[fluid + SHEAR_OFF]!;
-        const friction = numbers[fluid + FRICTION]!;
-        const grip = friction + (numbers[fluid + GRIP]! - friction)
-          * smoothstep(0.05, 0.3, pace) * (1 - smoothstep(shear, shear + 1, pace));
         const along = rx * nx + ry * ny + rz * nz;
         vx -= (rx - nx * along) * grip;
         vy -= (ry - ny * along) * grip;
         vz -= (rz - nz * along) * grip;
       }
-      // What is sticky does not lift off as fast as it arrived.
+      // What is sticky does not lift off as fast as it arrived, nor when the surface is pulled out from under it.
       if (away > 0) {
-        const held = s * away * numbers[fluid + FRICTION]!;
+        const held = s * away * grip;
         vx -= nx * held;
         vy -= ny * held;
         vz -= nz * held;
