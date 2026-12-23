@@ -100,12 +100,17 @@ const measureRope = (page: Page) => page.evaluate(async () => {
   return { rows: rows.length, wave: (stray(rows.map((r) => r.left)) + stray(rows.map((r) => r.right))) / 2, bumps: mean(rows.map((r) => r.bumps)) };
 });
 
+/** How far the outline may stray, in pixels. Before: ink 0.29 to 3.5, jelly 0.24, glue 0.28. Now: ink 0.20 to 0.46, jelly and glue 0.18. */
+const STRAY = { ink: 0.5, jelly: 0.22, glue: 0.23 } as const;
 for (const fluid of ['ink', 'jelly', 'glue'] as const) test(`a falling rope of ${fluid} is one smooth round body`, async ({ page }) => {
   await pour(page, fluid, 45);
   await shoot(page, `rope-${fluid}`, ROPE);
   const rope = await measureRope(page);
   console.log(`rope ${fluid}: outline strays ${rope.wave.toFixed(3)} px, normal turns back by ${rope.bumps.toFixed(4)}`);
   expect(rope.rows).toBeGreaterThan(150);
+  expect(rope.wave).toBeLessThan(STRAY[fluid]);
+  // Before: 0.22 to 0.57. Now: 0.02 to 0.07.
+  expect(rope.bumps).toBeLessThan(0.1);
 });
 
 /**
@@ -115,47 +120,62 @@ for (const fluid of ['ink', 'jelly', 'glue'] as const) test(`a falling rope of $
 const measurePool = (page: Page) => page.evaluate(async () => {
   const { width, height, data } = await window.passes!.read('fluid surface');
   const top = Math.round(height * 0.47);
-  const share = (x: number, y: number) => data[(y * width + x) * 4 + 2]!;
-  // Two outlines: the drawn one, and that of the shape blurred over 12 pixels, a bit more than one particle.
+  // Two outlines: the drawn one, and that of the shape blurred over 5 pixels, half a particle. A wider blur would measure the corners of the pool.
   const shape = new Float32Array(width * height);
-  for (let i = 0; i < shape.length; i++) shape[i] = data[i * 4 + 2]! > 0.5 ? 1 : 0;
-  const blurred = (from: Float32Array, step: number) => from.map((_, i) => {
+  // Only the pool itself, from its middle outwards: loose drops beside it have an outline of their own.
+  const open = [Math.round(height * 0.6) * width + Math.round(width * 0.47)];
+  while (open.length > 0) {
+    const i = open.pop()!;
+    if (shape[i] === 1 || !(data[i * 4 + 2]! > 0.5)) continue;
+    shape[i] = 1;
+    open.push(i - 1, i + 1, i - width, i + width);
+  }
+  const blurred = (from: Float32Array, step: number, sigma: number) => from.map((_, i) => {
     let [sum, all] = [0, 0];
-    for (let k = -30; k <= 30; k++) {
-      const w = Math.exp(-(k * k) / 288);
+    for (let k = -3 * sigma; k <= 3 * sigma; k++) {
+      const w = Math.exp(-(k * k) / (2 * sigma * sigma));
       sum += (from[i + k * step] ?? 0) * w;
       all += w;
     }
     return sum / all;
   });
-  const soft = blurred(blurred(shape, 1), width);
+  const soft = blurred(blurred(shape, 1, 5), width, 5);
+  // Well inside of the rounded rim.
+  const deep = blurred(blurred(shape, 1, 12), width, 12);
   const inPool = (x: number, y: number) => y > top && y < height * 0.85 && x > width * 0.3 && x < width * 0.65;
-  let [moved, edge, pattern, inside] = [0, 0, 0, 0];
+  let [moved, edge] = [0, 0];
+  const pattern: number[] = [];
   for (let y = 4; y < height - 4; y++) for (let x = 4; x < width - 4; x++) {
     if (!inPool(x, y)) continue;
     const i = y * width + x;
     if (shape[i] !== shape[i + 1] || shape[i] !== shape[i + width]) edge++;
     if ((shape[i]! > 0.5) !== (soft[i]! > 0.5)) moved++;
-    if (soft[i]! < 0.995) continue;
-    inside++;
-    for (const k of [0, 1]) {
+    if (deep[i]! < 0.995) continue;
+    const off = (k: number) => {
       const at = (dx: number, dy: number) => data[((y + dy) * width + x + dx) * 4 + k]!;
-      pattern += (at(0, 0) - (at(3, 0) + at(-3, 0) + at(0, 3) + at(0, -3)) / 4) ** 2;
-    }
+      return at(0, 0) - (at(3, 0) + at(-3, 0) + at(0, 3) + at(0, -3)) / 4;
+    };
+    pattern.push(Math.hypot(off(0), off(1)));
   }
-  return { rough: moved / edge, pattern: Math.sqrt(pattern / inside), inside, holes: share(0, 0) };
+  // Drops that lie on the pool are no pattern, so most of the surface counts and not the few places that differ most.
+  return { rough: moved / edge, pattern: pattern.sort((a, b) => a - b)[Math.floor(pattern.length * 0.8)]!, inside: pattern.length };
 });
 
-test('a landed pool has a smooth outline and no pattern in its surface', async ({ page }) => {
-  await pour(page, 'ink', 100);
-  await shoot(page, 'landed-ink', POOL);
+for (const fluid of ['ink', 'glue'] as const) test(`a landed pool of ${fluid} has a smooth outline and no pattern in its surface`, async ({ page }) => {
+  await pour(page, fluid, 100);
+  await shoot(page, `landed-${fluid}`, POOL);
   const pool = await measurePool(page);
-  console.log(`pool: outline moves ${pool.rough.toFixed(3)} px when smoothed, pattern of the normal ${pool.pattern.toFixed(5)}`);
+  console.log(`pool ${fluid}: outline moves ${pool.rough.toFixed(3)} px when smoothed, pattern of the normal ${pool.pattern.toFixed(5)}`);
   expect(pool.inside).toBeGreaterThan(10_000);
+  // Five runs each, as every pour lands a little differently. Before: ink 0.24 to 0.41, glue 0.17 to 0.20. Now: ink 0.15
+  // to 0.23, glue 0.08 to 0.12.
+  expect(pool.rough).toBeLessThan({ ink: 0.27, glue: 0.15 }[fluid]);
+  // Before: 0.0045 to 0.0106. Now: 0.0017 to 0.0029.
+  expect(pool.pattern).toBeLessThan(0.0035);
 });
 
-test('the surface does not flicker while the camera turns slowly', async ({ page }) => {
-  await pour(page, 'ink', 100);
+test('a pool does not flicker while the camera turns slowly', async ({ page }) => {
+  await pour(page, 'glue', 100);
   // The second difference over three frames is what does not follow the steady turn.
   const change = await page.evaluate(async () => {
     const frames: Float32Array[] = [];
@@ -167,26 +187,26 @@ test('the surface does not flicker while the camera turns slowly', async ({ page
       frames.push(data);
       size = [width, height];
     }
-    let [sum, count] = [0, 0];
+    const changes: number[] = [];
     for (let f = 1; f < 5; f++) for (let i = 0; i < size[0]! * size[1]!; i++) {
       const [p, q, r] = [frames[f - 1]!, frames[f]!, frames[f + 1]!];
       if (Math.min(p[i * 4 + 2]!, q[i * 4 + 2]!, r[i * 4 + 2]!) < 0.9) continue;
-      for (const k of [0, 1]) sum += (p[i * 4 + k]! - 2 * q[i * 4 + k]! + r[i * 4 + k]!) ** 2;
-      count++;
+      changes.push(Math.hypot(p[i * 4]! - 2 * q[i * 4]! + r[i * 4]!, p[i * 4 + 1]! - 2 * q[i * 4 + 1]! + r[i * 4 + 1]!));
     }
-    return Math.sqrt(sum / count);
+    // The edge of a tiny drop moves by a whole pixel at a time, so a mean would only measure how many drops there are.
+    return changes.sort((x, y) => x - y)[Math.floor(changes.length * 0.99)]!;
   });
   console.log(`turning: normal flickers by ${change.toFixed(5)}`);
+  // Before: 0.017 to 0.032. Now: 0.003 to 0.010.
+  expect(change).toBeLessThan(0.013);
 });
 
 test('the other pictures', async ({ page }) => {
   test.setTimeout(120_000);
   const again = () => page.evaluate(() => window.s3!.reset('fluid'));
-  for (const fluid of ['water', 'glue']) {
-    await pour(page, fluid, 100);
-    await shoot(page, `landed-${fluid}`, POOL);
-    await again();
-  }
+  await pour(page, 'water', 100);
+  await shoot(page, 'landed-water', POOL);
+  await again();
   await pour(page, 'glue', 60, 0.31);
   await pour(page, 'ink', 45, 0.39);
   await shoot(page, 'two-fluids', POOL);
