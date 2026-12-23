@@ -2,8 +2,8 @@
 
 import { BufferAttribute, BufferGeometry, Color, Data3DTexture, Mesh, MeshPhysicalNodeMaterial, Vector4, type Node } from 'three/webgpu';
 import {
-  atan, dot, float, fract, length, max, mix, normalize, normalLocal, positionLocal, smoothstep, texture3D, transformNormalToView,
-  uniform, vec2, vec3, vec4,
+  atan, dot, float, fract, length, max, mix, normalize, normalLocal, normalWorld, positionLocal, positionWorldDirection,
+  smoothstep, texture3D, transformNormalToView, uniform, vec2, vec3, vec4,
 } from 'three/tsl';
 import type { ObjectMeshData } from '../../contracts/geometry';
 import type { Settings } from '../../contracts/settings';
@@ -23,18 +23,30 @@ export interface ObjectLayer {
   dispose(): void;
 }
 
-/** Share of the environment light that reaches a surface near the object. Fabric and fluid can use it as well. */
-export type Openness = (position: Node<'vec3'>, normal: Node<'vec3'>) => Node<'float'>;
+/** What the object leaves of the environment light, at any place near it. Fabric and fluid can use it as well. */
+export interface Openness {
+  /** Share of the soft light that reaches a surface. */
+  diffuse(position: Node<'vec3'>, normal: Node<'vec3'>): Node<'float'>;
+  /** Share of the light that comes from one direction, which is what a glossy surface mirrors. */
+  toward(position: Node<'vec3'>, normal: Node<'vec3'>, direction: Node<'vec3'>): Node<'float'>;
+  bind(occlusion: Occlusion): void;
+  dispose(): void;
+}
 
-export function createOpenness(): { readonly openness: Openness; bind(occlusion: Occlusion): void; dispose(): void } {
+export function createOpenness(): Openness {
   const empty = new Data3DTexture(new Uint8Array(4), 1, 1, 1);
   const volume = texture3D(empty);
+  // Half a voxel outward, away from the inside of the object, where the volume knows nothing.
+  const hidden = (position: Node<'vec3'>, normal: Node<'vec3'>) =>
+    volume.sample(position.add(normal.mul(0.04)).div(2 * VOLUME_EXTENT).add(0.5));
   return {
-    openness(position, normal) {
-      // Half a voxel outward, away from the inside of the object, where the volume knows nothing.
-      const at = position.add(normal.mul(0.04)).div(2 * VOLUME_EXTENT).add(0.5);
-      const hidden = volume.sample(at);
-      return hidden.x.add(dot(hidden.yzw, normal).mul(2)).oneMinus().clamp(0.04, 1);
+    diffuse(position, normal) {
+      const at = hidden(position, normal);
+      return at.x.add(dot(at.yzw, normal).mul(2)).oneMinus().clamp(0.03, 1);
+    },
+    toward(position, normal, direction) {
+      const at = hidden(position, normal);
+      return smoothstep(0.85, 0.35, at.x.add(dot(at.yzw, direction).mul(3)));
     },
     bind: ({ volume: next }) => void (volume.value = next),
     dispose: () => empty.dispose(),
@@ -83,14 +95,19 @@ export function createObjectLayer(decal: Decal, openness: Openness): ObjectLayer
   const pigment = wet.rgb.div(max(wet.a, 0.004));
   // A thin edge lets the paint through, a full film shows its own colour.
   const colored = mix(base, pigment.mul(mix(base, vec3(1), 0.72)), cover.mul(0.96));
-  material.colorNode = vec4(colored, 1);
+  const mirrored = positionWorldDirection.reflect(normalWorld);
+  const open = openness.toward(positionLocal, normal, mirrored).toVar();
+  // The colour of a metal is its reflection.
+  const metal = metalness.mul(printed.mul(0.85).oneMinus()).mul(cover.oneMinus()).toVar();
+  material.colorNode = vec4(colored.mul(mix(1, open.mul(0.8).add(0.2), metal)), 1);
   material.roughnessNode = mix(mix(roughness, max(roughness, 0.3), printed), 0.12, cover);
-  material.metalnessNode = metalness.mul(printed.mul(0.85).oneMinus()).mul(cover.oneMinus());
-  material.clearcoatNode = max(clearcoat, cover);
+  material.metalnessNode = metal;
+  material.specularIntensityNode = open;
+  material.clearcoatNode = max(clearcoat, cover).mul(open);
   material.clearcoatRoughnessNode = float(COAT_ROUGHNESS);
   material.normalNode = filmNormal;
   material.clearcoatNormalNode = filmNormal;
-  material.aoNode = openness(positionLocal, normal);
+  material.aoNode = openness.diffuse(positionLocal, normal);
 
   const mesh = new Mesh(new BufferGeometry(), material);
   mesh.name = 'object';

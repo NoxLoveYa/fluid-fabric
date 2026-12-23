@@ -6,7 +6,7 @@ import {
   type NodeBuilder,
 } from 'three/webgpu';
 import {
-  cameraPosition, dot, float, Fn, fwidth, length, max, mix, normalize, positionWorld, screenSize, screenUV, smoothstep,
+  cameraPosition, dot, float, Fn, fwidth, interleavedGradientNoise, length, max, mix, normalize, positionWorld, screenCoordinate, screenSize, screenUV, smoothstep,
   texture, uniform, vec2, vec3,
 } from 'three/tsl';
 import type { Settings } from '../../contracts/settings';
@@ -20,24 +20,32 @@ const WALL_TOP = 9;
 /** Grid lines per unit of length. Every fourth one is stronger. */
 const LINES = 5;
 
-/** Hands the shadow of the key light to the colour, which does the rest of the lighting itself. */
+type Shade = (keyLight: Node<'vec3'>, shadow: Node<'float'>) => Node<'vec3'>;
+type Sum = { addAssign(value: Node): void };
+type Product = { mulAssign(value: Node): void };
+
+/** Hands the key light and its shadow to the colour, which does the rest of the lighting itself. */
 class BackdropLighting extends LightingModel {
-  constructor(private readonly shade: (shadow: Node<'float'>) => Node<'vec3'>) {
+  constructor(private readonly shade: Shade) {
     super();
   }
   private shadow: Node<'float'> = float(1);
+  private light: Node<'vec3'> = vec3(0);
 
   override start(builder: NodeBuilder): void {
     this.shadow = float(1).toVar('keyShadow');
+    this.light = vec3(0).toVar('keyLight');
     super.start(builder);
   }
-  override direct({ lightNode }: Parameters<LightingModel['direct']>[0]): void {
+  /** The colour of the light has the shadow in it already. */
+  override direct({ lightNode, lightColor }: Parameters<LightingModel['direct']>[0]): void {
+    (this.light as unknown as Sum).addAssign(lightColor);
     const { shadowNode } = lightNode as Node & { shadowNode: Node<'float'> | null };
-    if (shadowNode) (this.shadow as ReturnType<typeof float> & { mulAssign(value: Node): void }).mulAssign(shadowNode);
+    if (shadowNode) (this.shadow as unknown as Product).mulAssign(shadowNode);
   }
   override finish(builder: NodeBuilder): void {
     const { outgoingLight } = (builder as NodeBuilder & { context: { outgoingLight: { assign(value: Node): void } } }).context;
-    outgoingLight.assign(this.shade(this.shadow));
+    outgoingLight.assign(this.shade(this.light, this.shadow));
   }
   override isRequired(_lights: LightsNode): boolean {
     return true;
@@ -45,7 +53,7 @@ class BackdropLighting extends LightingModel {
 }
 
 class BackdropMaterial extends NodeMaterial {
-  constructor(private readonly shade: (shadow: Node<'float'>) => Node<'vec3'>) {
+  constructor(private readonly shade: Shade) {
     super();
     this.lights = true;
     // The profile runs outward and up, which makes the inside of the paper the back.
@@ -81,13 +89,12 @@ export function createBackdrop(): Backdrop {
   const pool = uniform(new Vector3());
   const glows = [0, 1].map(() => ({ toward: uniform(new Vector3(0, 0, -1)), sharp: uniform(1), color: uniform(new Vector3()) }));
   const keyToward = uniform(new Vector3(0, 1, 0));
-  const keyColor = uniform(new Vector3());
   let hasImage = false;
   let chosen: Settings['background.mode'] = 'gradient';
   // A link can ask for an image that did not come with it. The gradient stands in for it.
   const update = () => void (mode.value = MODES.indexOf(chosen === 'image' && !hasImage ? 'gradient' : chosen));
 
-  const shade = Fn(([shadow]: [Node<'float'>]) => {
+  const shade = Fn(([keyLight, shadow]: [Node<'vec3'>, Node<'float'>]) => {
     const aspect = screenSize.x.div(screenSize.y);
     const onScreen = screenUV.sub(0.5).mul(vec2(aspect, 1));
     const flat = positionWorld.xz;
@@ -110,7 +117,8 @@ export function createBackdrop(): Backdrop {
     const fade = smoothstep(FLOOR_RADIUS + CURVE_RADIUS * 0.75, FLOOR_RADIUS * 0.45, away);
     const lines = max(line(LINES, 0.1).mul(0.42), line(LINES / 4, 0.35).mul(0.95)).mul(fade);
     const grid = mix(colorA, colorB, lines);
-    const paper = vec3(mode.equal(0).select(colorA, mode.equal(2).select(grid, gradient))).toVar();
+    const printed = mode.equal(0).select(colorA, mode.equal(2).select(grid, gradient));
+    const paper = (printed as unknown as Node<'vec3'>).toVar();
 
     // Its light: everywhere, in a pool behind the object, and in the two glows of the environment.
     const view = normalize(positionWorld.sub(cameraPosition));
@@ -121,18 +129,21 @@ export function createBackdrop(): Backdrop {
     const inside = smoothstep(FLOOR_EXTENT, FLOOR_EXTENT * 0.7, max(flat.x.abs(), flat.y.abs()));
     const hidden = contact.sample(inMap).r.mul(inside).mul(bent.oneMinus()).toVar();
     light.mulAssign(hidden.oneMinus().pow(1.35));
-    const lit = max(dot(normal, keyToward), 0).mul(shadow);
-    light.addAssign(keyColor.mul(lit).mul(hidden.mul(0.45).oneMinus()));
+    // Paper scatters, so the light ends softly where the wall turns away from it.
+    const slant = dot(normal, keyToward).add(0.6).max(0).div(1.6).pow(1.7).div(Math.PI);
+    light.addAssign(keyLight.mul(slant).mul(hidden.mul(0.45).oneMinus()));
 
     // A picture keeps its own light. Only the shadows fall on it.
     const covering = vec2(aspect.div(imageAspect).min(1), imageAspect.div(aspect).min(1));
     const picture = image.sample(screenUV.sub(0.5).mul(covering).add(0.5)).rgb;
     const onFloor = bent.oneMinus();
     const dark = hidden.mul(0.85).oneMinus().mul(mix(1, shadow.mul(0.45).add(0.55), onFloor));
-    return mode.equal(3).select(picture.mul(dark), paper.mul(light));
+    // Long dark gradients would show steps of 8 bits.
+    const grain = interleavedGradientNoise(screenCoordinate.xy).sub(0.5).mul(0.02).add(1);
+    return mode.equal(3).select(picture.mul(dark), paper.mul(light).mul(grain));
   });
 
-  const material = new BackdropMaterial((shadow) => shade(shadow) as unknown as Node<'vec3'>);
+  const material = new BackdropMaterial((keyLight, shadow) => shade(keyLight, shadow) as unknown as Node<'vec3'>);
   const mesh = new Mesh(sweepGeometry(), material);
   mesh.name = 'backdrop';
   mesh.receiveShadow = true;
@@ -161,7 +172,6 @@ export function createBackdrop(): Backdrop {
         color.value.set(...glow.color).multiplyScalar(strength);
       });
       keyToward.value.set(...directionOf(key.azimuth + rotation, key.elevation));
-      keyColor.value.set(...key.color).multiplyScalar(settings['light.key'] / Math.PI);
     },
     setImage(bitmap) {
       const old = image.value;

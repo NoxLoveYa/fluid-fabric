@@ -26,7 +26,7 @@ const TIMED_FRAMES = 60;
 /** Texels on one side of a reflection cube face. Clear coat and polished metal show every one of them. */
 const REFLECTION_SIZE = { webgpu: 512, webgl2: 256 } as const;
 /** Share of the light on the paper that comes back up to the object. */
-const BOUNCE = 0.5;
+const BOUNCE = 0.3;
 const TONE_MAPPING: Readonly<Record<Settings['post.toneMapping'], ToneMapping>> = {
   neutral: NeutralToneMapping, agx: AgXToneMapping, aces: ACESFilmicToneMapping, none: NoToneMapping,
 };
@@ -46,8 +46,8 @@ export function createStage(context: GpuContext): Stage {
   const bounce = new HemisphereLight('#000000');
   const backdrop = createBackdrop();
   const objectDecal = createDecal();
-  const occluded = createOpenness();
-  const object = createObjectLayer(objectDecal, occluded.openness);
+  const openness = createOpenness();
+  const object = createObjectLayer(objectDecal, openness);
 
   const layers = { object: new Group(), fabric: new Group(), fluid: new Group() };
   layers.object.add(object.mesh, backdrop.mesh);
@@ -111,7 +111,7 @@ export function createStage(context: GpuContext): Stage {
       release();
       const { fabric, fluid, strings, threads, objectFilm } = outputs;
       const baked = occlusionOf(mesh);
-      occluded.bind(baked);
+      openness.bind(baked);
       backdrop.bind(baked);
       object.bind(mesh, objectFilm, baked);
 
@@ -198,7 +198,7 @@ export function createStage(context: GpuContext): Stage {
     dispose() {
       release();
       occlusion?.baked.dispose();
-      occluded.dispose();
+      openness.dispose();
       object.dispose();
       objectDecal.dispose();
       backdrop.dispose();

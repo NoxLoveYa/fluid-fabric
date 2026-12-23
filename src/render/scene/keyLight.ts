@@ -1,17 +1,21 @@
 // The key light: a directional light whose shadow is sharp at the contact and gets softer with the distance.
 
-import { DirectionalLight, type Node, type Texture } from 'three/webgpu';
-import { float, Fn, If, int, interleavedGradientNoise, ivec2, Loop, max, min, screenCoordinate, texture, uniform, vogelDiskSample } from 'three/tsl';
+import { DirectionalLight, Vector3, Vector4, type Node, type Texture } from 'three/webgpu';
+import {
+  dot, float, Fn, If, int, interleavedGradientNoise, ivec2, Loop, max, min, mix, positionWorld, screenCoordinate, smoothstep,
+  texture, uniform, vec2, vogelDiskSample,
+} from 'three/tsl';
 import type { GpuContext } from '../../contracts/simulation';
 import { directionOf, type Rig } from './rigs';
 
 /** The shadow map covers this distance to each side of the origin, seen from the light. */
 const REACH = 1.7;
 const DISTANCE = 4;
-const DEPTH_RANGE = 2 * DISTANCE;
+/** Far enough for the long shadow of a low sun to reach the wall. */
+const DEPTH_RANGE = 14;
 const MAP_SIZE = 2048;
-const SEARCH_SAMPLES = 10;
-const SAMPLES = 18;
+const SEARCH_SAMPLES = 16;
+const SAMPLES = 24;
 const TURN = 2 * Math.PI;
 
 export interface KeyLight {
@@ -30,17 +34,41 @@ export function createKeyLight(backend: GpuContext['backend']): KeyLight {
   shadow.normalBias = 0.006;
   shadow.bias = -0.0006;
   const softness = uniform(0.1);
+  const color = uniform(new Vector3());
+  const across = uniform(new Vector3(1, 0, 0));
+  const upward = uniform(new Vector3(0, 1, 0));
+  /** Half of the opening and half of the distance between two windows, then the panes across and up. No panes, no window. */
+  const window = uniform(new Vector4(1, 1, 0, 0));
+  // The type declarations of three.js leave this property out.
+  Object.assign(light, { colorNode: color.mul(windowLight(across, upward, window)) });
   shadow.filterNode = ({ depthTexture, shadowCoord }) => softShadow(depthTexture, shadowCoord, softness, backend === 'webgpu');
 
   return {
     light,
     set({ key }, rotation, strength) {
       light.position.set(...directionOf(key.azimuth + rotation, key.elevation)).multiplyScalar(DISTANCE);
-      light.color.setRGB(...key.color);
-      light.intensity = strength;
+      color.value.set(...key.color).multiplyScalar(strength);
       softness.value = key.softness;
+      across.value.set(0, 1, 0).cross(light.position).normalize();
+      upward.value.copy(light.position).cross(across.value).normalize();
+      const { opening, distance, panes } = key.windows ?? { opening: 1, distance: 1, panes: [0, 0] };
+      window.value.set(opening / 2, distance / 2, ...panes);
     },
   };
+}
+
+/** The light falls through a row of tall windows with bars, so its pattern lies on the object and on the backdrop alike. */
+function windowLight(across: Node<'vec3'>, upward: Node<'vec3'>, window: Node<'vec4'>): Node<'float'> {
+  const blur = 0.022;
+  const bar = 0.032;
+  const at = vec2(dot(positionWorld, across), dot(positionWorld, upward));
+  const period = window.y.mul(2);
+  const x = at.x.div(period).add(0.5).fract().sub(0.5).mul(period);
+  const inside = smoothstep(blur, -blur, x.abs().sub(window.x)).mul(smoothstep(blur, -blur, at.y.abs().sub(1.7)));
+  const pane = vec2(window.x.mul(2), 3.4).div(window.zw.max(1));
+  const toBar = vec2(x, at.y).div(pane).add(window.zw.mul(0.5)).fract().sub(0.5).abs().oneMinus().sub(0.5).mul(pane);
+  const open = smoothstep(bar - blur, bar + blur, min(toBar.x, toBar.y));
+  return mix(1, inside.mul(open), min(window.z, 1));
 }
 
 /** WebGL2 cannot read the plain depth of a texture that it also compares, so there the width of the blur is fixed. */
@@ -50,15 +78,17 @@ function softShadow(depth: Texture, coord: Node<'vec3'>, softness: Node<'float'>
     /** Penumbra in map units for one unit of depth. */
     const spread = softness.mul(DEPTH_RANGE / (2 * REACH));
     const blur = spread.mul(0.35 / DEPTH_RANGE).toVar();
+    /** Nothing farther away than this can be found, so the blur ends there as well. */
+    const search = float(0.12).toVar();
     const blocked = float(1).toVar();
     if (measured) {
-      const search = max(spread.mul(1.2 / DEPTH_RANGE), 4 / MAP_SIZE).toVar();
+      search.assign(max(spread.mul(2 / DEPTH_RANGE), 4 / MAP_SIZE));
       const total = float(0).toVar();
       const found = float(0).toVar();
       Loop(SEARCH_SAMPLES, ({ i }) => {
         const at = coord.xy.add(vogelDiskSample(int(i), int(SEARCH_SAMPLES), angle).mul(search)).clamp(0, 1);
         const other = texture(depth).load(ivec2(at.mul(MAP_SIZE - 1))).r;
-        If(other.lessThan(coord.z.sub(search.mul(0.06))), () => {
+        If(other.lessThan(coord.z.sub(search.mul(0.04))), () => {
           total.addAssign(other);
           found.addAssign(1);
         });
@@ -68,7 +98,7 @@ function softShadow(depth: Texture, coord: Node<'vec3'>, softness: Node<'float'>
     }
     const lit = float(1).toVar();
     If(blocked.greaterThan(0), () => {
-      const radius = min(max(blur, 1.5 / MAP_SIZE), 0.12).toVar();
+      const radius = min(max(blur, 1.5 / MAP_SIZE), search).toVar();
       const sum = float(0).toVar();
       Loop(SAMPLES, ({ i }) => {
         const at = coord.xy.add(vogelDiskSample(int(i), int(SAMPLES), angle).mul(radius));
