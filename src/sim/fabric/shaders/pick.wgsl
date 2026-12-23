@@ -91,7 +91,8 @@ fn winner(@builtin(global_invocation_id) id: vec3u) {
   for (var r = 0u; r < rays.count.x; r++) {
     if (passes(rays.list[r], id.x)) { continue; }
     let t = intersect(rays.list[r], corners).x;
-    if (t > 0.0 && u32(t * SCALE) == atomicLoad(&best[r])) { atomicMin(&best[8u + r], id.x); }
+    // Within one step: a driver may round the same distance differently in the two kernels.
+    if (t > 0.0 && u32(t * SCALE) <= atomicLoad(&best[r]) + 1u) { atomicMin(&best[8u + r], id.x); }
   }
 }
 
