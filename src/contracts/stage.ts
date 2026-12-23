@@ -14,7 +14,7 @@ export interface Stage {
   setWeaveTile(tile: WeaveTile): void;
   setAsset(slot: Exclude<AssetSlot, 'objectModel'>, image: ImageBitmap | null): void;
   applySettings(settings: Readonly<Settings>, changed: ReadonlySet<SettingKey>): void;
-  /** Cursor ring and autofocus. Null hides the ring. */
+  /** Cursor ring and autofocus. Null hides the ring and lets go of the focus. A radius of 0 hides only the ring. */
   setPointerHit(hit: PointerHit | null, toolRadius: number): void;
   setResolution(width: number, height: number, pixelRatio: number, fluidScale: number): void;
   render(): void;

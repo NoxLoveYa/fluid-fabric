@@ -10,9 +10,10 @@ Updated 2026-12-23. Work is in progress.
 - C0: contracts, stub simulation and shell. `npm run dev`, then open `/?sim=stub`.
 - S1: five objects, GLB and OBJ upload, fabric grid, distance field in a worker and five weave tiles. Known: on an open uploaded shell, such as a bowl, the fabric has jagged steps at the rim and touches the shell.
 - S2: GPU base and the real fabric on every object. Without `sim=stub` the app now runs it on WebGPU, still without fluid. The fabric takes 0.14 ms per tick on High (limit 0.45). A pull makes a broad tent, and hooked fabric is home 2 s after a release. Open: in an open bowl the fabric still enters the thin wall during a drag, up to 0.021 on Medium (1 of 16 drags) and 0.036 on Low (all 16), limit 0.005.
-- F1: stage, six environments, object material, decals and backgrounds. Shadow and object took 1.12 to 1.15 ms at 2560 x 1440 with the placeholder layers of that time, above the 1.0 ms budget; F4 measures again and brings it down.
+- F1: stage, six environments, object material, decals and backgrounds. Shadow and object took 1.12 to 1.15 ms at 2560 x 1440 with the placeholder layers of that time, above the 1.0 ms budget. After F4 the two take about 0.46 ms on High.
 - F2: the look of five fabrics, with strain, torn edges, stains, film and decal. The whole frame takes 0.79 to 0.97 ms at 2560 x 1440 with the coarse mesh of the stub; measure again with the real fabric. F3 corrected the nylon and the knit.
 - F3: one smooth, glossy surface for all four fluids, sorted with the fabric at every pixel, on both backends. Its passes and the composite take 0.89 to 1.20 ms on High (limit 1.5); one run on a busy GPU took 1.60 ms. Tested with hand-made fluid, not yet with real particles.
+- F4: depth of field, bloom, tone mapping, vignette, grain, cursor ring, and softer shadows that also fall from hanging fabric. Drawing takes 2.14 to 2.27 ms on High (limit 3.5). Medium takes 1.55 to 1.62 ms, above its limit of 1.5, although its passes add up to 0.84 ms; other programs used the GPU in every run. Measure again on a quiet machine. If it still misses, start with the object pass and the fabric pass.
 - F5: tools, settings panel, input, shortcuts and screen states.
 - F6: eight presets, randomise, share link, saves, uploads, PNG and WebM export, automatic quality. Open until S2, S3 and F3 are merged: the presets and thumbnails against the real drape and fluid, and automatic quality under real load. An upload slot keeps only its latest file, so an older save can show a newer one.
 
@@ -21,7 +22,7 @@ Updated 2026-12-23. Work is in progress.
 | Part | Worktree | Branch |
 |---|---|---|
 | S3 | `C:\bs\bs-projects\wt\ff-sim` | `s3-fluid` |
-| F4 | `C:\bs\bs-projects\wt\ff-render` | `f4-post` |
+| F8 | `C:\bs\bs-projects\wt\ff-render` | `f8-toon` |
 
 For S5: `moistureMap` is `rg16float`, which a compute shader cannot write without an optional feature. Use a render pass or another format.
 
@@ -31,7 +32,7 @@ For S6: in a pull the highest edge stretch lies 0.12 to 0.24 from the grabbed po
 
 For S7: the CPU version needs the cone guide, the way home, the pass-through mark and the two collision pushes.
 
-For F4: with the real fabric, the wall shows faint straight lines and the soft shadow on the floor shows speckles next to the object (`s2/tent-front.png`). Fabric that hangs away from the object casts no shadow, because the shadow camera does not know that distance.
+For F7: with depth of field, a blurred near part ends in a hard edge against a sharp part behind it (`f4/post-dof.png`, left). Faint dots show on the object near drips at 2x zoom. An export draws one extra frame, so set `post.grain` to 0 when comparing pictures. The CSS cursor ring stays for tilt and orbit, which have no hit.
 
 For F8: `shadeFluid` in `src/render/fluid/shading.ts` is the place for the toon look of the fluid; normal, outline and thickness are there.
 
