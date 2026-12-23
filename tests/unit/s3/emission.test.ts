@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  discOffsets, EMISSION_FLOATS, MAX_DISC, Nozzle, SlotRing, type Stream,
+  between, discOffsets, EMISSION_FLOATS, MAX_DISC, Nozzle, SlotRing, type Stream,
 } from '../../../src/sim/fluid/emission';
 
 const SPACING = 0.0125;
@@ -19,8 +19,25 @@ describe('discOffsets', () => {
     expect(Math.hypot(disc[0]![0], disc[0]![1])).toBeLessThan(Math.hypot(disc[11]![0], disc[11]![1]));
   });
 
+  it('spreads the particles of a layer evenly along it, so that the falling stream makes no rings', () => {
+    const ahead = discOffsets(0.02, SPACING).map((offset) => offset[2]).sort((a, b) => a - b);
+    const gaps = ahead.map((a, i) => (i ? a - ahead[i - 1]! : a + 1 - ahead.at(-1)!));
+    expect(ahead[0]).toBeGreaterThanOrEqual(0);
+    expect(ahead.at(-1)).toBeLessThan(1);
+    expect(Math.max(...gaps)).toBeLessThan(2 / ahead.length);
+  });
+
   it('keeps a wide stream within the uniform', () => {
     expect(discOffsets(0.2, SPACING)).toHaveLength(MAX_DISC);
+  });
+});
+
+describe('between', () => {
+  it('moves and turns the stream by a share of the way', () => {
+    const half = between(stream, { ...stream, position: [1, 1, 0], direction: [1, 0, 0], speed: 2.2 }, 0.5);
+    expect(half.position).toEqual([0.5, 1, 0]);
+    expect(half.direction).toEqual([Math.SQRT1_2, -Math.SQRT1_2, 0].map((d) => expect.closeTo(d, 9)));
+    expect(half.speed).toBeCloseTo(1.7, 9);
   });
 });
 

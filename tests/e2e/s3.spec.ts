@@ -129,7 +129,16 @@ test('live particles stay within the budget, and none are left below the scene',
   expect(result).toMatchObject({ left: 0, live: 0 });
 });
 
-for (const fluid of ['ink', 'glue'] as const) {
+/** How far the widths stray from the straight line through them, as a share of their mean. */
+function ripple(widths: number[]): number {
+  const middle = (widths.length - 1) / 2;
+  const mean = widths.reduce((a, b) => a + b, 0) / widths.length;
+  const slope = widths.reduce((a, w, i) => a + (i - middle) * (w - mean), 0)
+    / widths.reduce((a, _, i) => a + (i - middle) ** 2, 0);
+  return Math.sqrt(widths.reduce((a, w, i) => a + (w - mean - slope * (i - middle)) ** 2, 0) / widths.length) / mean;
+}
+
+for (const fluid of ['ink', 'glue', 'jelly'] as const) {
   test(`G5 a falling rope, ${fluid}`, async () => {
     const result = await page.evaluate(async ({ id, slab }) => {
       const s3 = window.s3!;
@@ -155,7 +164,7 @@ for (const fluid of ['ink', 'glue'] as const) {
       const beside: number[] = [];
       for (let i = 0; i < count; i++) {
         const [x, y, z] = [position[i * 4]!, position[i * 4 + 1]! - top, position[i * 4 + 2]!];
-        if (Math.hypot(x - nozzle.position[0], z - nozzle.position[2]) > 0.04 && y > 0 && y < 0.3) beside.push(y);
+        if (Math.hypot(x - nozzle.position[0], z - nozzle.position[2]) > 0.03 && y > 0 && y < 0.3) beside.push(y);
       }
       beside.sort((a, b) => a - b);
       return { nozzle, pile: beside[Math.floor(0.98 * (beside.length - 1))] ?? 0, frames };
@@ -166,9 +175,14 @@ for (const fluid of ['ink', 'glue'] as const) {
     const fall = 0.45 - result.pile;
     const cut = result.frames.map((frame) => frame.slice(row(result.pile + 0.8 * fall), row(result.pile + 0.2 * fall)));
     const widths = cut.map((w) => ({
-      variation: variation(w), narrowest: Math.min(...w), mean: w.reduce((a, b) => a + b, 0) / w.length,
+      variation: variation(w), ripple: ripple(w), narrowest: Math.min(...w), mean: w.reduce((a, b) => a + b, 0) / w.length,
     }));
+    const third = Math.floor(cut[0]!.length / 3);
+    const sum = (rows: (w: number[]) => number[]) => cut.reduce((a, w) => a + rows(w).reduce((b, c) => b + c, 0), 0);
     const measured = {
+      // A rope that thins as it speeds up varies by its taper alone; the ripple is what is left without it.
+      worstRipple: Math.max(...widths.map((w) => w.ripple)),
+      bottomOverTop: sum((w) => w.slice(-third)) / sum((w) => w.slice(0, third)),
       pile: result.pile,
       rows: cut[0]!.length,
       worstVariation: Math.max(...widths.map((w) => w.variation)),
@@ -182,6 +196,8 @@ for (const fluid of ['ink', 'glue'] as const) {
     expect(measured.meanWidthPixels).toBeLessThan(120);
     expect(measured.narrowestRowPixels, 'a gap in the rope').toBeGreaterThan(0);
     expect(measured.worstVariation).toBeLessThanOrEqual(0.15);
+    expect(measured.worstRipple, 'lumps in the rope').toBeLessThanOrEqual(0.05);
+    expect(measured.bottomOverTop, 'the rope thins as it falls').toBeLessThan(0.95);
   });
 }
 

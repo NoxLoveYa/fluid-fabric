@@ -22,11 +22,13 @@ export function discOffsets(radius: number, spacing: number): [across: number, o
   for (let i = -side; i < side; i++) {
     for (let j = -side; j < side; j++) {
       const [x, z] = [i + 0.5, j + 0.5];
-      if (Math.hypot(x, z) < reach) offsets.push([x, z, (i + j) & 1 ? 0.5 : 0]);
+      if (Math.hypot(x, z) < reach) offsets.push([x, z, 0]);
     }
   }
   // The middle ones, when the stream is too wide for the uniform.
-  return offsets.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1])).slice(0, MAX_DISC);
+  offsets.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]) || Math.atan2(a[1], a[0]) - Math.atan2(b[1], b[0]));
+  offsets.forEach((offset, k) => { offset[2] = (k * 0.618034) % 1; });
+  return offsets.slice(0, MAX_DISC);
 }
 
 /** The slots of the particles, filled in a circle of the size of the budget: new particles replace the oldest. */

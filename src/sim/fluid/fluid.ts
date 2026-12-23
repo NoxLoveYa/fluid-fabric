@@ -158,7 +158,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
     0: p, 5: predicted, 9: cells, 10: neighbourList, 11: lambda, 12: delta,
   });
   const updateSprings = await kernel('springs', 'updateSprings', {
-    0: p, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells, 10: neighbourList, 13: springs,
+    0: p, 2: velocity, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells, 10: neighbourList, 13: springs,
   });
   const solveSprings = await kernel('springs', 'solveSprings', {
     0: p, 5: predicted, 7: sortedSlot, 8: slotSorted, 9: cells, 12: delta, 13: springs,
