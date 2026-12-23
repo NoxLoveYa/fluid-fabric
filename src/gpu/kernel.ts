@@ -6,14 +6,23 @@ const STORAGE = 0x80 | 0x4 | 0x8; // GPUBufferUsage.STORAGE | COPY_SRC | COPY_DS
 export class GpuPool {
   private disposals: (() => void)[] = [];
 
-  constructor(readonly device: GPUDevice, private readonly counter = { buffers: 0 }) {}
+  constructor(
+    readonly device: GPUDevice, private readonly counter = { buffers: 0 }, private readonly release = () => {},
+  ) {}
 
   get liveBuffers(): number {
     return this.counter.buffers;
   }
 
+  /** A part of this pool that can be destroyed on its own; what is left of it goes with this pool. */
   scope(): GpuPool {
-    return new GpuPool(this.device, this.counter);
+    const destroy = (): void => child.destroy();
+    const child = new GpuPool(this.device, this.counter, () => {
+      const at = this.disposals.indexOf(destroy);
+      if (at >= 0) this.disposals.splice(at, 1);
+    });
+    this.own(destroy);
+    return child;
   }
 
   /** `content` is a size in bytes, or the data that the buffer starts with. */
@@ -39,6 +48,7 @@ export class GpuPool {
   }
 
   destroy(): void {
+    this.release();
     for (const dispose of this.disposals.splice(0)) dispose();
   }
 }
@@ -51,10 +61,10 @@ export interface Kernel {
 export async function compileModule(device: GPUDevice, label: string, code: string): Promise<GPUShaderModule> {
   const module = device.createShaderModule({ label, code });
   const { messages } = await module.getCompilationInfo();
-  const failures = messages.filter((message) => message.type !== 'info');
-  if (failures.length > 0) {
-    throw new Error(failures.map((m) => `${label}:${m.lineNum}:${m.linePos} ${m.message}`).join('\n'));
-  }
+  const place = (m: GPUCompilationMessage) => `${label}:${m.lineNum}:${m.linePos} ${m.message}`;
+  const failures = messages.filter((message) => message.type === 'error');
+  if (failures.length > 0) throw new Error(failures.map(place).join('\n'));
+  for (const warning of messages.filter((message) => message.type === 'warning')) console.warn(place(warning));
   return module;
 }
 

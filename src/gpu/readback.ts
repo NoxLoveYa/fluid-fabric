@@ -5,10 +5,12 @@ export async function readBuffer(device: GPUDevice, source: GPUBuffer, size = so
   const encoder = device.createCommandEncoder();
   encoder.copyBufferToBuffer(source, 0, staging, 0, size);
   device.queue.submit([encoder.finish()]);
-  await staging.mapAsync(GPUMapMode.READ);
-  const copy = staging.getMappedRange().slice(0);
-  staging.destroy();
-  return copy;
+  try {
+    await staging.mapAsync(GPUMapMode.READ);
+    return staging.getMappedRange().slice(0);
+  } finally {
+    staging.destroy();
+  }
 }
 
 const TEXELS = {
@@ -28,16 +30,19 @@ export async function readTexture(device: GPUDevice, source: GPUTexture): Promis
   const encoder = device.createCommandEncoder();
   encoder.copyTextureToBuffer({ texture: source }, { buffer: staging, bytesPerRow: stride, rowsPerImage: height }, [width, height, depth]);
   device.queue.submit([encoder.finish()]);
-  await staging.mapAsync(GPUMapMode.READ);
-  const mapped = staging.getMappedRange();
-  const result = new Float32Array(width * height * depth * texel.channels);
-  const bytes = source.format === 'rgba8unorm';
-  for (let line = 0; line < height * depth; line++) {
-    const values = bytes ? new Uint8Array(mapped, line * stride, row) : new Float16Array(mapped, line * stride, row / 2);
-    const at = line * width * texel.channels;
-    if (bytes) for (let i = 0; i < values.length; i++) result[at + i] = values[i]! / 255;
-    else result.set(values, at);
+  try {
+    await staging.mapAsync(GPUMapMode.READ);
+    const mapped = staging.getMappedRange();
+    const result = new Float32Array(width * height * depth * texel.channels);
+    const bytes = source.format === 'rgba8unorm';
+    for (let line = 0; line < height * depth; line++) {
+      const values = bytes ? new Uint8Array(mapped, line * stride, row) : new Float16Array(mapped, line * stride, row / 2);
+      const at = line * width * texel.channels;
+      if (bytes) for (let i = 0; i < values.length; i++) result[at + i] = values[i]! / 255;
+      else result.set(values, at);
+    }
+    return result;
+  } finally {
+    staging.destroy();
   }
-  staging.destroy();
-  return result;
 }
