@@ -86,7 +86,7 @@ function contactShadow({ look, thickness, coarse }: FluidLayer, position: Node<'
     const seen = look.cameraView.mul(vec4(position.add(look.toLight.mul(look.spacing.mul(height))), 1)).toVar();
     const distance = seen.z.negate();
     const at = seen.xy.div(distance).div(look.tangent).mul(vec2(0.5, -0.5)).add(0.5).toVar();
-    const way = texture(thickness, at).level(look.level.add(height * 0.4 - 0.7).max(0.5)).toVar();
+    const way = texture(thickness, at).level(look.level.add(height * 0.4 - 0.2).max(0.5)).toVar();
     const thick = way.x.mul(dark[0]!).add(way.y.mul(dark[1]!)).add(way.z.mul(dark[2]!)).add(way.w.mul(dark[3]!));
     const above = texture(coarse, at).level(look.level).toVar();
     const near = smoothstep(9, 4, above.x.div(max(above.w, 1e-6)).sub(distance).abs().div(look.spacing));
@@ -157,7 +157,7 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
     const softness = max(fwidth(outline).mul(0.75), 0.015).toVar();
     const inkInside = float(0).toVar();
     // A line and a bright edge would leave nothing of a small drop but a ring.
-    const large = drawn ? smoothstep(0.24, 0.4, texture(fluid.coarse, screenUV).level(look.level.add(2)).w).toVar() : float(1);
+    const large = drawn ? smoothstep(0.34, 0.48, texture(fluid.coarse, screenUV).level(look.level.add(2)).w).toVar() : float(1);
 
     if (drawn) {
       // A line where fluid ends within its width: the fluid may end in front of the scene or in front of other fluid.
@@ -217,12 +217,13 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
           const there = texture(fluid.surface).load(within(ivec2(at.mul(look.size)), last)).toVar();
           const step = there.w.sub(surface.w).div(min(look.spacing.mul(2.5), SAME_STRAND)).toVar();
           const alike = exp(step.mul(step).negate()).mul(there.z.greaterThan(0.05).select(1, 0)).add(1e-3).toVar();
-          around.addAssign(texture(fluid.thickness, at).level(look.level.mul(drawn ? 0.15 : 0.5)).mul(alike));
+          around.addAssign(texture(fluid.thickness, at).level(look.level.mul(drawn ? 0.15 : 0.25)).mul(alike));
           counted.addAssign(alike);
           // Large shapes need a surface without the small bumps.
           if (drawn) calm.addAssign(there.xy.mul(alike));
         }
-        around.divAssign(counted);
+        // Around a small drop in front of other fluid hardly any place is on the same strand, so only its own middle counts.
+        around.assign(mix(texture(fluid.thickness, screenUV).level(float(0)), around.div(counted), smoothstep(0.2, 0.45, counted.div(WAY_TAPS.length))));
         if (drawn) {
           for (const [x, y] of WAY_TAPS) {
             const there = texture(fluid.surface).load(within(ivec2(screenUV.add(reachOut.mul(2.4).mul(vec2(x, y))).mul(look.size)), last)).toVar();

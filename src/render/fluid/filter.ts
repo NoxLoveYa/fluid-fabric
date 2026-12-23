@@ -9,7 +9,7 @@
 import { type Node, type Texture } from 'three/webgpu';
 import { abs, exp, float, Fn, If, int, ivec2, Loop, max, min, mix, screenCoordinate, screenUV, select, smoothstep, texture, vec2, vec3, vec4 } from 'three/tsl';
 import type { FluidLook } from './look';
-import { bodyOf, within } from './shapes';
+import { blurredOf, exactOf, within } from './shapes';
 
 type Float = Node<'float'>;
 
@@ -23,10 +23,14 @@ const REACH = 2.2;
  */
 const ROUNDS = [0.72, 0.55, 0.42] as const;
 /** Two surfaces are different strands when they are this many radii apart, and at least this distance in the scene. */
-const RANGE = 4;
-const APART = 0.08;
+const RANGE = 3;
+const APART = 0.06;
+/** How much a strand behind counts as more of the one in front. Below 1 the one in front stays round at its edge, and at one half its edge would open. */
+const BEHIND = 0.6;
 /** Width of the blur over the radius of a particle: for a drop or a thin run, which a wide blur would remove, and for a broad body. */
 const SPREAD = { narrow: 0.75, broad: 2.5 } as const;
+/** The widest blur in the scene, so that the large particles of the lower tiers do not cost a body its corners. */
+const WIDEST = 0.036;
 
 export interface Maps {
   readonly coarse: Texture;
@@ -40,26 +44,43 @@ export function surroundings(coarse: Texture, look: FluidLook) {
   return { any: sum.w.greaterThan(1e-7), distance: sum.x.div(weight), radius: sum.y.div(weight), body: sum.z.div(weight) };
 }
 
-/** 1 in the middle of a body about five radii wide or wider, which the wide blur cannot remove. Its mipmaps tell how near that is. */
-export const broadness = (coarse: Texture, look: FluidLook): Node<'vec4'> => vec4(smoothstep(0.8, 0.97, texture(coarse, screenUV).level(look.level.add(1.1)).w), 0, 0, 1);
+/**
+ * 1 in the middle of a body about five radii wide or wider, which the wide blur cannot remove. Its mipmaps tell how near
+ * that is. Two thin strands that cross in the picture fill it as well, but their distances differ.
+ */
+export const broadness = (coarse: Texture, look: FluidLook): Node<'vec4'> => Fn(() => {
+  const full = smoothstep(0.8, 0.97, texture(coarse, screenUV).level(look.level.add(1.1)).w).toVar();
+  If(full.greaterThan(0), () => {
+    const middle = surroundings(coarse, look).distance.toVar();
+    const reach = look.level.exp2().mul(1.2 * 4).div(look.size).toVar();
+    const spread = vec2(0).toVar();
+    for (let k = 0; k < 8; k++) {
+      const tap = texture(coarse, screenUV.add(reach.mul(vec2(Math.cos((k * Math.PI) / 4), Math.sin((k * Math.PI) / 4))))).level(look.level.sub(1).max(0)).toVar();
+      const off = tap.x.div(max(tap.w, 1e-6)).sub(middle);
+      spread.addAssign(vec2(off.mul(off), 1).mul(tap.w));
+    }
+    full.mulAssign(smoothstep(APART * APART * 0.3, APART * APART * 0.12, spread.x.div(max(spread.y, 1e-6))));
+  });
+  return vec4(full, 0, 0, 1);
+})();
 
 /** Width of the blur in pixels of the passes that smooth. */
 export function blurOf({ broad }: Maps, look: FluidLook, around: ReturnType<typeof surroundings>): Float {
   const near = smoothstep(0.02, 0.3, texture(broad, screenUV).level(look.level.add(1.5)).x);
-  const world = around.radius.mul(mix(SPREAD.narrow, SPREAD.broad, near));
+  const world = min(around.radius.mul(mix(SPREAD.narrow, SPREAD.broad, near)), float(WIDEST));
   return world.mul(look.small.y).div(look.tangent.y.mul(2).mul(max(around.distance, 0.05))).clamp(0.6, 60);
 }
 
 /**
  * The raw picture at half its size: four pixels make the mean of the nearest surface among them, and the share that is
- * fluid. Threads and specks are left out, and `surfaceOf` adds them again. Without fluid, R is the distance of the object.
+ * fluid. Specks are left out, and `surfaceOf` adds them again. Without fluid, R is the distance of the object.
  */
 export function halved(raw: Texture, look: FluidLook): Node<'vec4'> {
   return Fn(() => {
     const at = ivec2(screenCoordinate.xy).mul(2).toVar();
     const last = ivec2(look.size).sub(1);
     const texels = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => texture(raw).load(within(at.add(ivec2(x!, y!)), last)).rg.toVar());
-    const parts = texels.map((texel) => select(texel.y.greaterThan(0), bodyOf(texel.y), 0).toVar());
+    const parts = texels.map((texel) => select(texel.y.greaterThan(0), blurredOf(texel.y), 0).toVar());
     const nearest = texels.map((texel, i) => select(parts[i]!.greaterThan(0), texel.x, 1e6)).reduce((a, b) => min(a, b)).toVar();
     const object = texels.map((texel) => select(texel.y.greaterThan(0), 1e6, texel.x)).reduce((a, b) => min(a, b)).toVar();
     const [sum, count] = [vec2(0).toVar(), float(0).toVar()];
@@ -100,6 +121,8 @@ export function smoothing(source: Texture, maps: Maps, look: FluidLook, along: r
       const far = vec2(0).toVar();
       const own = here.y.toVar();
       const cover = here.y.toVar();
+      // More than one round would otherwise add up to a web between the strands.
+      const inside = smoothstep(0.3, 0.7, here.y).toVar();
       const weight = fluid.toVar();
       const bell = (offset: Float) => exp(offset.mul(offset).div(sigma.mul(sigma).mul(-2)));
       // The weights end at zero. Otherwise another strand would leave a mark where it enters the reach of the blur.
@@ -117,7 +140,7 @@ export function smoothing(source: Texture, maps: Maps, look: FluidLook, along: r
         const counts = (s: Node<'vec2'>) => s.y.greaterThan(0).or(s.x.greaterThan(layer.sub(range))).select(w, 0);
         // Another strand looks like more of the same to this one, and like nothing to a place beside both. Otherwise the
         // corners where two strands cross would fill up.
-        const covers = (s: Node<'vec2'>) => select(layer.greaterThan(0).and(abs(s.x.sub(layer)).greaterThan(range)), min(s.y, here.y), s.y);
+        const covers = (s: Node<'vec2'>) => select(layer.greaterThan(0).and(abs(s.x.sub(layer)).greaterThan(range)), min(s.y, here.y).mul(inside).mul(select(s.x.greaterThan(layer), BEHIND, 1)), s.y);
         cover.addAssign(covers(a).add(covers(b)).mul(w));
         weight.addAssign(counts(a).add(counts(b)));
         // A nearer strand is left out together with the sample on the other side, so that it never bends this surface.
@@ -221,21 +244,25 @@ export function surfaceOf(bodies: Texture, raw: Texture, coarse: Texture, look: 
       const normal = vec3(mean.xy, max(mean.xy.dot(mean.xy).oneMinus(), 1e-4).sqrt()).toVar();
       const distance = mean.w.add(look.middle).toVar();
 
-      // Threads and specks, which the blur has left out, with a soft edge of one pixel.
+      // Threads and specks in their exact form, with a soft edge of one pixel. So is a drop in front of a body, which the
+      // blur has taken for a part of it.
+      const range = max(around.radius.mul(RANGE), APART).toVar();
       const [sum, slant] = [vec2(0).toVar(), vec2(0).toVar()];
       const texels = THIN_TAPS.map(([x, y, weight]) => {
         const texel = texture(raw).load(within(at.add(ivec2(x, y)), last)).rg.toVar();
-        const thin = select(texel.y.greaterThan(0), bodyOf(texel.y).oneMinus(), 0).mul(weight).toVar();
+        const lost = share.greaterThan(0.3).select(smoothstep(range.mul(0.85), range, distance.sub(texel.x)), 0);
+        const thin = select(texel.y.greaterThan(0), max(exactOf(texel.y), lost), 0).mul(weight).toVar();
         sum.addAssign(vec2(texel.x, 1).mul(thin));
         slant.addAssign(vec2(-x, y).mul(thin));
         return texel;
       });
       const total = THIN_TAPS.reduce((all, tap) => all + tap[2], 0);
-      const thin = sum.y.div(total).toVar();
+      // A line one pixel wide still has to pass one half.
+      const thin = sum.y.div(total * 0.75).min(1).toVar();
       If(thin.greaterThan(0.01), () => {
         const away = sum.x.div(sum.y).toVar();
         // One that touches a body has sunk into it.
-        const free = max(smoothstep(0.6, 0.3, share), smoothstep(around.radius.mul(-1.5), around.radius.mul(-3), away.sub(distance)));
+        const free = max(smoothstep(0.75, 0.55, share), smoothstep(around.radius.mul(-1.5), around.radius.mul(-3), away.sub(distance)));
         const shown = select(share.lessThan(0.05), 1, smoothstep(0.25, 0.6, thin).mul(free)).toVar();
         // Their raw shape is exact, so its slope is too. Just outside of it the soft edge turns away.
         const round = select(texels[0]!.y.greaterThan(0), facingOf(texels[0]!, texels.slice(1, 5), look.spacing, float(1), look.size, look), turnedAway(vec3(0, 0, 1), slant.div(sum.y).mul(2)));
@@ -249,11 +276,19 @@ export function surfaceOf(bodies: Texture, raw: Texture, coarse: Texture, look: 
   })();
 }
 
-/** Bends a normal towards the outline. */
+/**
+ * Bends a normal towards the outline, as far as it does not lean there already. Adding the two would make a flat band with
+ * a hard inner edge along the outline.
+ */
 function turnedAway(facing: Node<'vec3'>, outward: Node<'vec2'>): Node<'vec3'> {
   const steep = outward.length().toVar();
-  const turned = outward.div(max(steep, 1e-4)).mul(min(steep, 0.97)).toVar();
-  return facing.mul(turned.dot(turned).oneMinus().sqrt()).add(vec3(turned, 0)).normalize();
+  const way = outward.div(max(steep, 1e-4)).toVar();
+  const lean = max(dot2(facing.xy, way), 0).toVar();
+  const both = steep.mul(steep).mul(steep).add(lean.mul(lean).mul(lean)).add(1e-9).pow(1 / 3);
+  const flat = facing.xy.add(way.mul(both.sub(lean))).toVar();
+  const size = flat.length().toVar();
+  const kept = flat.mul(min(size, 0.97).div(max(size, 1e-4))).toVar();
+  return vec3(kept, kept.dot(kept).oneMinus().sqrt());
 }
 
 const dot2 = (a: Node<'vec2'>, b: Node<'vec2'>) => a.x.mul(b.x).add(a.y.mul(b.y));

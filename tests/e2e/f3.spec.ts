@@ -115,32 +115,36 @@ for (const backend of BACKENDS) {
       await rememberEmpty(page);
       await show(page, 'threads', INK, tierOf(backend));
       const seen: number[][] = [[], [], [], []];
+      const gaps = [0, 0, 0, 0];
       for (let frame = 0; frame < 8; frame++) {
         await advance(page, 1);
-        // The middle fifth of each thread, row by row.
+        // Each thread from drop to drop, row by row.
         const rows = await page.evaluate(async () => {
           const { width, height, data } = await window.fluidChecks!.pixels();
           const before = window.emptyPicture!;
           const scale = height / (2 * Math.tan((20 * Math.PI) / 180) * 1.15);
           return [0, 1, 2, 3].map((k) => {
             const middle = width / 2 + (k - 1.5) * 0.09 * scale;
-            return Array.from({ length: Math.floor(0.08 * scale) }, (_, row) => {
+            return Array.from({ length: Math.floor(0.4 * scale) }, (_, row) => {
               let count = 0;
               for (let x = Math.round(middle - 0.03 * scale); x < middle + 0.03 * scale; x++) {
-                const i = (Math.round(height / 2 - 0.04 * scale + row) * width + x) * 4;
+                const i = (Math.round(height / 2 - 0.2 * scale + row) * width + x) * 4;
                 if (Math.abs(data[i]! - before[i]!) + Math.abs(data[i + 1]! - before[i + 1]!) + Math.abs(data[i + 2]! - before[i + 2]!) > 60) count++;
               }
               return count;
             });
           });
         });
-        rows.forEach((widths, k) => seen[k]!.push(...widths));
+        rows.forEach((widths, k) => {
+          gaps[k]! += widths.filter((width) => width === 0).length;
+          seen[k]!.push(...widths.slice(Math.floor(widths.length * 0.4), Math.ceil(widths.length * 0.6)));
+        });
       }
       if (backend === 'webgpu') await shoot(page, 'threads');
       const widths = seen.map((rows) => ({ narrowest: Math.min(...rows), mean: rows.reduce((a, b) => a + b, 0) / rows.length, widest: Math.max(...rows) }));
-      console.log(`threads ${backend}: ${JSON.stringify(widths)}`);
+      console.log(`threads ${backend}: rows without thread ${gaps.join(' ')}, middle ${JSON.stringify(widths)}`);
       await noErrors();
-      for (const { narrowest } of widths) expect(narrowest, 'a gap').toBeGreaterThan(0);
+      expect(gaps).toEqual([0, 0, 0, 0]);
       // The thickest of them is 0.009 wide, which is 8 pixels.
       expect(widths[0]!.widest).toBeLessThanOrEqual(12);
       expect(widths[3]!.widest).toBeLessThanOrEqual(5);

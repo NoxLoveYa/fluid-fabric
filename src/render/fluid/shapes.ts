@@ -21,16 +21,23 @@ export type InstancedMesh = Mesh<InstancedBufferGeometry>;
 const SHARE = { particle: 0.42, string: 0.6 } as const;
 
 /** What lies this far behind the surface belongs to another strand. */
-const ANOTHER = [0.045, 0.08] as const;
+const ANOTHER = [0.035, 0.06] as const;
 
-/** A shape with less than this radius, over the spacing, is a thread or a speck. It keeps its exact form. */
-const THIN = [0.36, 0.5] as const;
+/** A particle with less than this radius, over the spacing, is a speck. */
+const SPECK = [0.36, 0.5] as const;
+const STRING = 0.75;
 
-/** What the raw picture holds next to the distance: 1 plus the index of the fluid, and in the fraction the radius. */
-const tagOf = (fluid: Float, radius: Float, look: FluidLook) => fluid.add(1).add(radius.div(look.spacing).mul(0.5).min(0.9));
+/**
+ * What the raw picture holds next to the distance: 1 plus the index of the fluid, and a fraction that tells what the blur
+ * may do. A particle of a body has 0.5 and a speck 0, which keeps its exact form. A string has `STRING`: it keeps its form
+ * as well, and the blur sees it too, which rounds the place where it leaves a drop.
+ */
+const tagOf = (shape: Shape, look: FluidLook) =>
+  shape.fluid.add(1).add(shape.share === SHARE.string ? float(STRING) : smoothstep(...SPECK, shape.radius.div(look.spacing)).mul(0.5));
 export const fluidOf = (tag: Float) => int(tag.floor().sub(0.5));
-/** 1 for a body of fluid, 0 for a thread or a speck. */
-export const bodyOf = (tag: Float) => smoothstep(THIN[0] / 2, THIN[1] / 2, tag.fract());
+/** How much the blur sees of a place, and how much of it keeps its exact form. */
+export const blurredOf = (tag: Float) => tag.fract().mul(2).min(1);
+export const exactOf = (tag: Float) => select(tag.fract().greaterThan(0.6), 1, tag.fract().mul(2).oneMinus());
 
 /** What the passes need from a shape. All vectors are in the scene. */
 interface Shape {
@@ -100,9 +107,9 @@ export function particleShape(): Shape {
 export function stringShape(look: FluidLook): Shape {
   const endA = attribute('endA', 'vec4');
   const endB = attribute('endB', 'vec4');
-  // Thinner than a pixel, a thread would break into dots.
+  // Thinner than this, a thread would break into dots, here or in the thickness, which has half the size.
   const pixel = length(look.eye.sub(endA.xyz)).mul(look.tangent.y).mul(2).div(look.size.y);
-  const thick = max(endA.w, pixel.mul(0.8).mul(endA.w.sign()));
+  const thick = max(endA.w, pixel.mul(endA.w.sign()));
   const [a, b, r] = [flat(endA.xyz), flat(endB.xyz), flat(thick)];
   return {
     radius: r, fluid: endB.w, share: SHARE.string,
@@ -156,7 +163,7 @@ export function depthMaterial(shape: Shape, look: FluidLook): NodeMaterial {
     return { hit, z: cameraViewMatrix.mul(vec4(positionWorld.add(ray.mul(hit.x)), 1)).z };
   };
   material.depthNode = viewZToPerspectiveDepth(away().z, cameraNear, cameraFar);
-  const tag = flat(tagOf(shape.fluid, shape.radius, look));
+  const tag = flat(tagOf(shape, look));
   material.fragmentNode = Fn(() => {
     const { hit, z } = away();
     Discard(hit.x.greaterThan(hit.y));
@@ -201,9 +208,10 @@ export function thicknessMaterial(shape: Shape, raw: Texture, look: FluidLook): 
     const { hit } = cast(shape);
     const z = cameraViewMatrix.mul(vec4(positionWorld, 1)).z.negate();
     const front = texture(raw).load(ivec2(screenUV.mul(look.size))).rg.toVar();
-    Discard(hit.x.greaterThan(hit.y).or(front.y.lessThan(0.5)));
+    // Without fluid, the picture of the depth holds the object. A thin thread may lie between two of its pixels.
+    Discard(hit.x.greaterThan(hit.y).or(front.y.lessThan(0.5).and(z.sub(look.spacing).greaterThan(front.x))));
     const opaque = look.body.element(fluidOf(front.y)).w.mul(look.spacing).mul(-2).exp().oneMinus();
-    const hidden = smoothstep(...ANOTHER, z.sub(front.x)).mul(opaque);
+    const hidden = front.y.lessThan(0.5).select(0, smoothstep(...ANOTHER, z.sub(front.x)).mul(opaque));
     return which.mul(hit.y.sub(hit.x).mul(shape.share)).mul(hidden.oneMinus());
   })();
   return material;
