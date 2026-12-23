@@ -3,9 +3,9 @@
 import { HalfFloatType, NodeMaterial, QuadMesh, RenderTarget, type Euler, type Material, type Node, type Texture, type WebGPURenderer } from 'three/webgpu';
 import { exp, float, Fn, fwidth, If, ivec2, max, min, mix, normalize, screenCoordinate, screenUV, smoothstep, texture, vec2, vec3, vec4 } from 'three/tsl';
 import type { FluidLayer } from './fluid';
-import { hidesOf, shadeOf } from './fluid/look';
+import { shadeOf } from './fluid/look';
 import { shadeFluid } from './fluid/shading';
-import { distanceAt, fluidOf, within } from './fluid/shapes';
+import { distanceAt, within } from './fluid/shapes';
 import type { Openness } from './scene/object';
 import { drawFluid } from './toon/fluid';
 import { around as ringOf, objectLines } from './toon/lines';
@@ -17,13 +17,8 @@ const WAY_TAPS: readonly (readonly [number, number])[] = [[0, 0], ...[0, 1, 2, 3
   return [Math.cos(angle) * away, Math.sin(angle) * away];
 })];
 
-/** Where to read which fluid lies in front: a spiral, dense enough that the border between two fluids has no steps. */
-const FRONT_TAPS: readonly (readonly [x: number, y: number, weight: number])[] = Array.from({ length: 14 }, (_, k) => {
-  const [away, angle] = [Math.sqrt((k + 0.3) / 14) * 1.7, k * 2.39996];
-  return [Math.cos(angle) * away, Math.sin(angle) * away, Math.exp(-away * away)];
-});
-
-const FRONT_WEIGHT = FRONT_TAPS.reduce((sum, tap) => sum + tap[2], 0);
+/** The border between two fluids is smoothed over a place this many times as wide. */
+const BORDER = 2.2;
 
 /** Surfaces this far apart hardly share their colour. */
 const SAME_STRAND = 0.035;
@@ -98,7 +93,9 @@ function contactShadow({ look, thickness, coarse }: FluidLayer, position: Node<'
     const thick = way.x.mul(dark[0]!).add(way.y.mul(dark[1]!)).add(way.z.mul(dark[2]!)).add(way.w.mul(dark[3]!));
     const above = texture(coarse, at).level(look.level).toVar();
     const near = smoothstep(9, 4, above.x.div(max(above.w, 1e-6)).sub(distance).abs().div(look.spacing));
-    return exp(thick.div(look.spacing).mul(-2.4)).oneMinus().mul(near).mul(1.1 - height * 0.3);
+    return exp(thick.div(look.spacing).mul(-2.4)).oneMinus().mul(near).mul(1.1 - height * 0.3)
+      // A speck is smaller than a texel here, and would throw a dark dot larger than itself.
+      .mul(smoothstep(0.08, 0.4, above.w));
   });
   return steps.reduce((a, b) => max(a, b)).mul(0.78);
 }
@@ -252,29 +249,20 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
         }
         const raw = max(around.x.add(around.y).add(around.z).add(around.w), 1e-6).toVar();
         const whole = max(raw.div(max(outline, 0.45)), look.spacing.mul(0.9)).toVar();
-        // Two fluids that touch have a border between them, and hardly a mixture.
-        const most = max(max(around.x, around.y), max(around.z, around.w)).max(1e-6);
-        const parted = around.mul(around.div(most).pow(vec4(3))).toVar();
-        const way = parted.mul(whole.div(max(parted.dot(vec4(1)), 1e-6))).toVar();
-        // Where a drop lies in front of a body, the thickness holds both. There the fluid in front, on the same strand, has
-        // the colour, as far as it is opaque. Something far behind the surface close by tells that it is a drop.
-        If(raw.sub(most).greaterThan(raw.mul(0.02)), () => {
-          const front = vec4(0).toVar();
-          const seen = float(1e-4).toVar();
-          const beyond = float(0).toVar();
-          for (const [x, y, weight] of FRONT_TAPS) {
-            const there = texture(fluid.raw).load(within(ivec2(screenUV.add(reachOut.mul(vec2(x, y))).mul(look.size)), last)).toVar();
-            const step = there.x.sub(distance).div(min(look.spacing.mul(2.5), SAME_STRAND)).toVar();
-            beyond.addAssign(there.y.greaterThan(0.5).and(step.greaterThan(1)).select(weight / FRONT_WEIGHT, 0));
-            const alike = exp(step.mul(step).negate()).mul(there.y.greaterThan(0.5).select(weight, 0)).toVar();
-            const index = fluidOf(max(there.y, 1)).toVar();
-            front.addAssign(vec4(index.equal(0).select(1, 0), index.equal(1).select(1, 0), index.equal(2).select(1, 0), index.equal(3).select(1, 0)).mul(alike).mul(hidesOf(look, index)));
-            seen.addAssign(alike);
+        // Two fluids that touch have a border between them, and hardly a mixture. The shares over a wide place are smooth,
+        // so a high power of them makes a border that is smooth as well, and narrow.
+        const shares = around.toVar();
+        If(raw.sub(max(max(around.x, around.y), max(around.z, around.w))).greaterThan(raw.mul(0.01)), () => {
+          for (const [x, y] of WAY_TAPS.slice(1)) {
+            const at = screenUV.add(reachOut.mul(BORDER).mul(vec2(x, y))).toVar();
+            const there = texture(fluid.surface).load(within(ivec2(at.mul(look.size)), last)).toVar();
+            const step = there.w.sub(surface.w).div(SAME_STRAND).toVar();
+            shares.addAssign(texture(fluid.thickness, at).level(look.level.mul(0.6)).mul(exp(step.mul(step).negate()).mul(there.z.greaterThan(0.05).select(1, 0))).div(WAY_TAPS.length / 2));
           }
-          front.mulAssign(smoothstep(0.04, 0.2, beyond).div(seen));
-          way.assign(way.mul(front.dot(vec4(1)).oneMinus()).add(front.mul(whole)));
         });
-
+        const most = max(max(shares.x, shares.y), max(shares.z, shares.w)).max(1e-9);
+        const strong = shares.div(most).pow(vec4(6)).toVar();
+        const way = strong.div(max(strong.dot(vec4(1)), 1e-6)).mul(whole).toVar();
         const { light, passes } = drawn
           ? drawFluid(look, toon, {
             normal: vec3(tilt, max(tilt.dot(tilt).oneMinus(), 1e-4).sqrt()), way, bend, lit: smoothstep(0.24, 0.3, openness.toward(position, normal, look.toLight)),

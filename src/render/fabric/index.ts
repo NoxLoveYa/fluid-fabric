@@ -1,9 +1,10 @@
 // The fabric layer: back faces, front faces and loose threads, plus the fine shadow that belongs on the object.
 
-import { BufferAttribute, BufferGeometry, Color, Group, InstancedBufferGeometry, Mesh, MeshBasicNodeMaterial, type Material, type Vector4 } from 'three/webgpu';
-import { FLUID_IDS, type FabricType, type Settings } from '../../contracts/settings';
+import { BufferAttribute, BufferGeometry, Group, InstancedBufferGeometry, Mesh, MeshBasicNodeMaterial, type Material } from 'three/webgpu';
+import type { FabricType, Settings } from '../../contracts/settings';
 import type { FabricOutputs, SegmentOutputs } from '../../contracts/simulation';
 import { FINENESS, weaveCells, type WeaveTile } from '../../contracts/weave';
+import { setOpacities } from '../fluid/look';
 import { createDecal } from '../scene/decal';
 import type { Openness } from '../scene/object';
 import { createFabricLook, NOISE_CELLS, TEXTILES } from './look';
@@ -27,8 +28,6 @@ export interface FabricLayer {
   release(): void;
   dispose(): void;
 }
-
-const fluidColor = new Color();
 
 export function createFabricLayer(openness: Openness, toon: ToonLook): FabricLayer {
   const look = createFabricLook();
@@ -171,10 +170,7 @@ export function createFabricLayer(openness: Openness, toon: ToonLook): FabricLay
       look.sheerness.value = settings['fabric.sheerness'];
       look.sheen.value = settings['fabric.sheen'];
       twist(settings);
-      FLUID_IDS.forEach((id, i) => {
-        const { r, g, b } = fluidColor.set(settings[`fluid.${id}.color`]);
-        (look.fluids.array![i] as Vector4).set(r, g, b, (1.02 - settings[`fluid.${id}.transparency`]) ** 1.5);
-      });
+      setOpacities(look.fluids, settings);
       look.toLight.value.set(...toLight);
       look.keyShare.value = keyShare;
       decal.set(

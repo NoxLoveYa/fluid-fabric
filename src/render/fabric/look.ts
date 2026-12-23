@@ -70,7 +70,7 @@ export function createFabricLook() {
     steepness: uniform(2),
     /** Repeats of the noise around and along, for blotches of about 0.05 in the scene. */
     blotches: uniform(new Vector2(1, 1)),
-    /** Colour of each fluid, and how strongly it absorbs light. */
+    /** Colour of each fluid, and how opaque it is. */
     fluids: uniformArray<'vec4'>(FLUID_IDS.map(() => new Vector4()), 'vec4'),
     toLight: uniform(new Vector3(0, 1, 0)),
     /** Share of the light on the object that comes from the key light. */

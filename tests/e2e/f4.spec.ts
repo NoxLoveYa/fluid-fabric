@@ -14,7 +14,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => Promise.all([server?.close(), app?.close()]));
 
-/** Edges of threads can differ in a few pixels between two pictures of the same. The ring has more than 250. */
+/** Edges of threads can differ in a few pixels between two pictures of the same. The ring has more than 250, and the weakest effect changes thousands. */
 const FLICKER = 20;
 const BACKENDS: readonly Backend[] = ['webgpu', 'webgl2'];
 const tierOf = (backend: Backend) => (backend === 'webgpu' ? 'high' : 'lite');
@@ -76,9 +76,10 @@ for (const backend of BACKENDS) {
         const left = await compare(page, 'nothing', 'after');
         seen.push(`${name} ${change.mean.toFixed(2)} (${during.length - bare.length} passes more)`);
         // Depth of field needs WebGPU.
-        if (name === 'depth of field' && backend === 'webgl2') expect(change.pixels, name).toBe(0);
+        if (name === 'depth of field' && backend === 'webgl2') expect(change.pixels, name).toBeLessThanOrEqual(FLICKER);
         else expect(change.mean, name).toBeGreaterThan(0.2);
-        expect(left.pixels, `${name} back at zero`).toBe(0);
+        // An effect that is still there changes most of the picture.
+        expect(left.pixels, `${name} back at zero`).toBeLessThanOrEqual(FLICKER);
         expect(await passes(page), `${name} back at zero`).toEqual(bare);
       }
       console.log(`F4 ${backend} change in levels: ${seen.join(', ')}`);

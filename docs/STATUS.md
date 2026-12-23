@@ -26,16 +26,18 @@ Updated 2026-12-23. Work is in progress.
 - S6, first half: rips, cuts and undo. Fabric with tearing takes 0.19 ms per tick on High during a rip (limit 0.45). Loose threads are not built. Known: nylon opens wide instead of in a ladder, a cut opens at once, dark slivers show at torn edges, and the size of a rip depends on the frame timing.
 - S7a: the fabric on the CPU for WebGL2, with its tools, tearing and undo. A tick takes 1.0 to 2.35 ms of worker time (limit 2.5). Known: on the sphere, statue and balloon dog the cloth stands off by up to 0.11, 0.15 and 0.34 at rest, not compared with the GPU; a pull stretches more than on the GPU; Pour does nothing there yet.
 - S6b: loose threads, a nylon ladder, cuts that open over about 0.5 s, and rips that hardly depend on the frame rate. Fabric with tearing takes 0.19 to 0.22 ms per tick on High (limit 0.45). Known: one slow drag on a net still varies 1.6 times between frame rates; after a release the hole in the default net is hard to see; a few threads start just off their cord.
+- F9: wet cloth, stain rims, ink on nylon, the film on the object, torn edges, borders between fluids and glue necks, in both styles. It costs about 0.04 ms. Known: the fluid took 1.56 to 2.43 ms on a busy GPU (limit 1.5), so repeat it on an idle one; the f8 test `realistic looks the same after a visit to toon` fails now and then by 2 pixels.
 
 ## Running
 
 | Part | Worktree | Branch |
 |---|---|---|
 | S7c: S6b rules on the CPU, sleeve objects, untested tools | `C:\bs\bs-projects\wt\ff-p1` | `s7c-cpu-rips` |
-| F9: faults of the fabric, object and fluid surfaces | `C:\bs\bs-projects\wt\ff-render` | `f9-surface-faults` |
+| S8a: feel of the default scene, on the GPU | `C:\bs\bs-projects\wt\ff-ui` | `s8a-feel` |
+| F10: last faults of threads, glue strands, specks and blur | `C:\bs\bs-projects\wt\ff-render` | `f10-last-faults` |
 | S7b: CPU fluid and its contact with the fabric | `C:\bs\bs-projects\wt\ff-sim` | `s7b-cpu-fluid` |
 
-After these: S7d (CPU maps, object film, wipe), S8, F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
+After these: S7d (CPU maps, object film, wipe), S8b (budgets, tiers, soak), F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
 
 ## Notes for later parts
 

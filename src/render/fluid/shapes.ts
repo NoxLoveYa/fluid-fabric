@@ -23,21 +23,25 @@ const SHARE = { particle: 0.42, string: 0.6 } as const;
 /** What lies this far behind the surface belongs to another strand. */
 const ANOTHER = [0.035, 0.06] as const;
 
+/** Another fluid this far behind the surface, in spacings, does not colour it as far as the one in front is opaque. */
+const UNDER = [0.2, 1.4] as const;
+
 /** A particle with less than this radius, over the spacing, is a speck. */
 const SPECK = [0.36, 0.5] as const;
-const STRING = 0.75;
+/** The same for a string. A thick one is the neck of a drop: its segments have one radius each, and the blur removes the steps. */
+const NECK = [0.7, 1.3] as const;
 
 /**
  * What the raw picture holds next to the distance: 1 plus the index of the fluid, and a fraction that tells what the blur
- * may do. A particle of a body has 0.5 and a speck 0, which keeps its exact form. A string has `STRING`: it keeps its form
- * as well, and the blur sees it too, which rounds the place where it leaves a drop.
+ * may do. A particle of a body has 0.5 and a speck 0, which keeps its exact form. A thin string has 0.75: it keeps its form
+ * as well, and the blur sees it too, which rounds the place where it leaves a drop. A thick string has 0.5, like a body.
  */
 const tagOf = (shape: Shape, look: FluidLook) =>
-  shape.fluid.add(1).add(shape.share === SHARE.string ? float(STRING) : smoothstep(...SPECK, shape.radius.div(look.spacing)).mul(0.5));
+  shape.fluid.add(1).add(shape.share === SHARE.string ? smoothstep(...NECK, shape.radius.div(look.spacing)).oneMinus().mul(0.25).add(0.5) : smoothstep(...SPECK, shape.radius.div(look.spacing)).mul(0.5));
 export const fluidOf = (tag: Float) => int(tag.floor().sub(0.5));
 /** How much the blur sees of a place, and how much of it keeps its exact form. */
 export const blurredOf = (tag: Float) => tag.fract().mul(2).min(1);
-export const exactOf = (tag: Float) => select(tag.fract().greaterThan(0.6), 1, tag.fract().mul(2).oneMinus());
+export const exactOf = (tag: Float) => select(tag.fract().greaterThan(0.5), tag.fract().sub(0.5).mul(4), tag.fract().mul(2).oneMinus());
 
 /** What the passes need from a shape. All vectors are in the scene. */
 interface Shape {
@@ -197,7 +201,7 @@ function adding(name: string): NodeMaterial {
 
 /**
  * Sums the way that light takes through each of the four fluids. `raw` is the picture of the depth pass. It hides what
- * is behind the object, and what is behind another strand as far as that strand is opaque.
+ * is behind the object, and what is behind another strand or another fluid as far as the one in front is opaque.
  */
 export function thicknessMaterial(shape: Shape, raw: Texture, look: FluidLook): NodeMaterial {
   const material = adding('fluid-thickness');
@@ -210,8 +214,10 @@ export function thicknessMaterial(shape: Shape, raw: Texture, look: FluidLook): 
     const front = texture(raw).load(ivec2(screenUV.mul(look.size))).rg.toVar();
     // Without fluid, the picture of the depth holds the object. A thin thread may lie between two of its pixels.
     Discard(hit.x.greaterThan(hit.y).or(front.y.lessThan(0.5).and(z.sub(look.spacing).greaterThan(front.x))));
-    const opaque = hidesOf(look, fluidOf(front.y));
-    const hidden = front.y.lessThan(0.5).select(0, smoothstep(...ANOTHER, z.sub(front.x)).mul(opaque));
+    const first = fluidOf(max(front.y, 1)).toVar();
+    const behind = z.sub(front.x).toVar();
+    const covered = max(smoothstep(...ANOTHER, behind), first.equal(flat(index)).select(0, smoothstep(...UNDER, behind.div(look.spacing))));
+    const hidden = front.y.lessThan(0.5).select(0, covered.mul(hidesOf(look, first)));
     return which.mul(hit.y.sub(hit.x).mul(shape.share)).mul(hidden.oneMinus());
   })();
   return material;
