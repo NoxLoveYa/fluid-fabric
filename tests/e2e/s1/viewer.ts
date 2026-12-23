@@ -28,14 +28,15 @@ const EYES: Record<View, readonly [number, number, number]> = {
 const renderer = new WebGPURenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.85;
 document.body.append(renderer.domElement);
 await renderer.init();
 
 const scene = new Scene();
 scene.background = new Color('#17161a');
 scene.environment = new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.55;
-const key = new DirectionalLight('#fff2e0', 2.2);
+scene.environmentIntensity = 0.3;
+const key = new DirectionalLight('#fff2e0', 1.8);
 key.position.set(-2, 2.5, 2);
 const rim = new DirectionalLight('#9bb8ff', 1.6);
 rim.position.set(2.5, 0.5, -2);

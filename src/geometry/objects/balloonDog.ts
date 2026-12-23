@@ -9,9 +9,9 @@ import { add, cross, scale, type Vec3 } from '../mesh/vec3';
 import { sleeveObject } from './revolve';
 
 /** Radius of the twisted rubber between two segments. */
-const NECK = 0.024;
+const NECK = 0.034;
 /** A twisted end starts this far from its joint, so that the segments at one joint keep out of each other. */
-const TWIST = 0.032;
+const TWIST = 0.012;
 
 interface Segment {
   readonly from: Vec3;
@@ -54,7 +54,7 @@ function sausage({ from, bend, to, radius, open }: Segment): TriangleMesh {
   const length = curve.getLength();
   const radiusAt = (distance: number) => {
     // The bulge rises from the neck as a quarter ellipse, which meets the twist at a sharp angle.
-    const twisted = (past: number) => NECK + (radius - NECK) * quarter((past - TWIST) / radius);
+    const twisted = (past: number) => NECK + (radius - NECK) * quarter((past - TWIST) / (radius * 0.85));
     const rounded = (left: number) => radius * quarter(left / radius);
     return Math.min(twisted(distance), open ? rounded(length - distance) : twisted(length - distance));
   };
