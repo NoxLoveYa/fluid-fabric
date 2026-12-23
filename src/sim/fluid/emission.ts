@@ -1,0 +1,121 @@
+// The nozzle: the packed cross-section of the stream, how many of its layers are due, and which slots they take.
+// No GPU here.
+
+import type { FluidId } from '../../contracts/settings';
+import type { Vec3 } from '../../contracts/simulation';
+
+/** Room for offsets in the `Emission` uniform of shaders/emit.wgsl. */
+export const MAX_DISC = 96;
+/** Four words, the nozzle, the direction, and the offsets. */
+export const EMISSION_FLOATS = 12 + MAX_DISC * 4;
+export const EMISSION_BYTES = EMISSION_FLOATS * 4;
+const EMIT_WORKGROUP = 64;
+
+/**
+ * Places of the particles of one layer, in units of the spacing, across a stream of the given radius. Narrow, so that
+ * the stream leaves fast and falling stretches it less. The third number is how far ahead of the layer a particle runs.
+ */
+export function discOffsets(radius: number, spacing: number): [across: number, over: number, ahead: number][] {
+  const reach = radius / spacing + 0.3;
+  const side = Math.ceil(reach);
+  const offsets: [number, number, number][] = [];
+  for (let i = -side; i < side; i++) {
+    for (let j = -side; j < side; j++) {
+      const [x, z] = [i + 0.5, j + 0.5];
+      if (Math.hypot(x, z) < reach) offsets.push([x, z, (i + j) & 1 ? 0.5 : 0]);
+    }
+  }
+  // The middle ones, when the stream is too wide for the uniform.
+  return offsets.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1])).slice(0, MAX_DISC);
+}
+
+/** The slots of the particles, filled in a circle of the size of the budget: new particles replace the oldest. */
+export class SlotRing {
+  private next = 0;
+  /** Slots that may hold a particle: the first `used`. */
+  used = 0;
+
+  constructor(private size: number) {}
+
+  get budget(): number {
+    return this.size;
+  }
+
+  /** The first slot of `count` new particles. */
+  take(count: number): number {
+    const first = this.next;
+    this.used = first + count >= this.size ? this.size : Math.max(this.used, first + count);
+    this.next = (first + count) % this.size;
+    return first;
+  }
+
+  /** Returns the range of slots that has fallen out of the ring and must be emptied, if any. */
+  resize(size: number): [from: number, to: number] | null {
+    this.size = size;
+    if (size > 0) this.next %= size;
+    else this.next = 0;
+    if (this.used <= size) return null;
+    const emptied: [number, number] = [size, this.used];
+    this.used = size;
+    return emptied;
+  }
+
+  clear(): void {
+    this.next = 0;
+    this.used = 0;
+  }
+}
+
+export interface Stream {
+  readonly position: Vec3;
+  /** Unit vector along which the fluid leaves the nozzle. */
+  readonly direction: Vec3;
+  readonly fluid: FluidId;
+  /** Index into FLUID_IDS. */
+  readonly kind: number;
+  readonly radius: number;
+  readonly speed: number;
+}
+
+export class Nozzle {
+  /** Distance that the stream has travelled since its newest layer. */
+  private travelled = 0;
+
+  /** The pour ended; the next one starts with a whole layer at once. */
+  stop(): void {
+    this.travelled = 0;
+  }
+
+  /**
+   * Writes the `Emission` uniform of one substep into `out` from float `at` on, and returns the number of workgroups,
+   * 0 when no layer is due.
+   */
+  emit(out: ArrayBuffer, at: number, stream: Stream, ring: SlotRing, spacing: number, dt: number): number {
+    const disc = discOffsets(stream.radius, spacing);
+    this.travelled += stream.speed * dt;
+    const layers = Math.floor(this.travelled / spacing);
+    this.travelled -= layers * spacing;
+    const count = Math.min(layers * disc.length, ring.budget);
+    if (count === 0) return 0;
+
+    const floats = new Float32Array(out, at * 4, EMISSION_FLOATS);
+    const words = new Uint32Array(out, at * 4, EMISSION_FLOATS);
+    words.set([ring.take(count), count, disc.length, stream.kind], 0);
+    floats.set([...stream.position, stream.speed], 4);
+    floats.set([...stream.direction, this.travelled], 8);
+    const [across, over] = frameOf(stream.direction);
+    disc.forEach(([x, z, ahead], i) => {
+      const offset = across.map((a, k) => (a * x + over[k]! * z) * spacing);
+      floats.set([...offset, ahead], 12 + i * 4);
+    });
+    return Math.ceil(count / EMIT_WORKGROUP);
+  }
+}
+
+/** Two unit vectors across a direction. */
+function frameOf([x, y, z]: Vec3): [Vec3, Vec3] {
+  const [a, b, c]: Vec3 = Math.abs(y) < 0.9 ? [z, 0, -x] : [0, -z, y];
+  const length = Math.hypot(a, b, c);
+  const across: Vec3 = [a / length, b / length, c / length];
+  return [across, [y * across[2] - z * across[1], z * across[0] - x * across[2], x * across[1] - y * across[0]]];
+}

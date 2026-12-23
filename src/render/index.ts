@@ -121,8 +121,7 @@ export function createStage(context: GpuContext): Stage {
         [particleMesh(fluid, look), fluid],
         [stringMesh(strings, look), strings],
       ];
-      for (const [part, { drawArgs }] of instanced) {
-        if (drawArgs) part.geometry.setIndirect(drawArgs);
+      for (const [part] of instanced) {
         // Three.js cannot see bounds that the simulation writes.
         part.frustumCulled = false;
         part.receiveShadow = part.castShadow = true;
@@ -163,7 +162,8 @@ export function createStage(context: GpuContext): Stage {
     },
 
     render() {
-      for (const [mesh, { count, drawArgs }] of instanced) if (!drawArgs) mesh.geometry.instanceCount = count;
+      // drawArgs are for quads; these meshes draw `count`, whose extra instances have no size.
+      for (const [mesh, { count }] of instanced) mesh.geometry.instanceCount = count;
       fabric.update();
       timer.begin();
       renderer.render(scene, camera);

@@ -4,6 +4,10 @@
 import { MAX_TICKS_PER_FRAME, TICK_RATE } from '../contracts/quality';
 import type { PassTimer } from '../gpu/timing';
 import type { Fabric } from './fabric/fabric';
+import type { Fluid } from './fluid/fluid';
+
+/** Density and spring corrections of one substep, each followed by the contacts. */
+const DENSITY_ITERATIONS = 2;
 
 /** Ticks come at a fixed rate of real time. A frame that is too long drops ticks and never catches up. */
 export class TickClock {
@@ -33,8 +37,13 @@ export interface FramePlan {
   readonly refresh: boolean;
 }
 
-/** The passes of one frame: the ticks, then one output pass. */
-export function recordFrame(encoder: GPUCommandEncoder, timer: PassTimer, fabric: Fabric, plan: FramePlan): void {
+/**
+ * The passes of one frame: the ticks, then the outputs. Returns how to read the counters of the fluid after the submit,
+ * or null. `fluid.plan` must have run for the same ticks.
+ */
+export function recordFrame(
+  encoder: GPUCommandEncoder, timer: PassTimer, fabric: Fabric, fluid: Fluid, plan: FramePlan,
+): (() => Promise<void>) | null {
   const run = (label: string, record: (pass: GPUComputePassEncoder) => void) => {
     const pass = timer.pass(encoder, label);
     record(pass);
@@ -44,7 +53,18 @@ export function recordFrame(encoder: GPUCommandEncoder, timer: PassTimer, fabric
   for (let tick = 0; tick < plan.ticks; tick++) {
     for (let substep = 0; substep < plan.substeps; substep++) {
       run('fabric', (pass) => fabric.substep(pass, plan.iterations));
+      if (!fluid.begin(encoder, tick * plan.substeps + substep)) continue;
+      run('fluid', (pass) => {
+        fluid.sort(pass);
+        fluid.neighbours(pass);
+        for (let iteration = 0; iteration < DENSITY_ITERATIONS; iteration++) {
+          fluid.correct(pass);
+          fluid.contact(pass);
+        }
+        fluid.finish(pass);
+      });
     }
   }
   if (plan.ticks > 0 || plan.refresh) run('output', (pass) => fabric.writeOutputs(pass));
+  return plan.ticks > 0 ? fluid.writeOutputs(encoder, () => timer.pass(encoder, 'output')) : null;
 }
