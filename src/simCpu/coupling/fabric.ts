@@ -51,14 +51,17 @@ function movement(
   weight: ArrayLike<number>, inner: number, i: number,
 ): void {
   const rate = 1 / inner;
-  moved.fill(0);
+  let x = 0, y = 0, z = 0;
   for (let k = i * 3; k < i * 3 + 3; k++) {
     const c = corner[k]! * 4;
     const w = weight[k]! * rate;
-    moved[0] = moved[0]! + (p[c]! - q[c]!) * w;
-    moved[1] = moved[1]! + (p[c + 1]! - q[c + 1]!) * w;
-    moved[2] = moved[2]! + (p[c + 2]! - q[c + 2]!) * w;
+    x += (p[c]! - q[c]!) * w;
+    y += (p[c + 1]! - q[c + 1]!) * w;
+    z += (p[c + 2]! - q[c + 2]!) * w;
   }
+  moved[0] = x;
+  moved[1] = y;
+  moved[2] = z;
 }
 
 export class FabricContact implements FluidContact, Contacts {

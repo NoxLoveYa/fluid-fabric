@@ -90,10 +90,10 @@ export class Jiggle {
 
   /**
    * Writes where the particle of `slot`, at (x, y, z), is drawn into `out`: off its place by the lag of its follower,
-   * and never in the object. Returns false, and writes nothing, for one that does not wobble.
+   * and never in the object. Returns false, and writes nothing, for one that does not wobble. For firm fluids only.
    */
   draw(slot: number, fluid: FluidNumbers, x: number, y: number, z: number, out: Float32Array, at: number): boolean {
-    if (!(fluid.firm > 0) || this.running[slot] === 0) return false;
+    if (this.running[slot] === 0) return false;
     const { follower, field, radius, sample } = this;
     readField(field, x, y, z, sample);
     const share = fluid.wobbleGain * (BASE_SHARE + (1 - BASE_SHARE) * smoothstep(0, FREE_HEIGHT, sample[3]! - radius));

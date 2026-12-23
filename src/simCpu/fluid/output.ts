@@ -70,7 +70,8 @@ export class FluidOutput {
         if (way < SPOUT_LENGTH * SPOUT_LENGTH) radius *= SPOUT_SHARE + (1 - SPOUT_SHARE) * Math.sqrt(way) / SPOUT_LENGTH;
       }
       const px = x[i * 3]!, py = x[i * 3 + 1]!, pz = x[i * 3 + 2]!;
-      if (!jiggle.draw(slot[i]!, fluids[flags & FLUID_MASK]!, px, py, pz, position, at)) {
+      const fluid = fluids[flags & FLUID_MASK]!;
+      if (!(fluid.firm > 0 && jiggle.draw(slot[i]!, fluid, px, py, pz, position, at))) {
         position[at] = px;
         position[at + 1] = py;
         position[at + 2] = pz;
