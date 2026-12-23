@@ -120,7 +120,7 @@ test('the net rips under the mouse, and one click on Undo mends it', async ({ pa
   await page.mouse.move(690, 265);
   await page.mouse.down();
   // The pointer is paced like a hand: all at once it would be a flick before the pinch is found.
-  for (const [x, y] of [[800, 215], [900, 170], [1000, 125], [1100, 80]] as const) {
+  for (const [x, y] of [[800, 215], [900, 170], [1000, 125], [1100, 80], [1220, 40]] as const) {
     await page.mouse.move(x, y, { steps: 10 });
     await page.waitForTimeout(250);
   }
