@@ -283,5 +283,8 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
     fuzzRoughness: float(textile.fuzz[1]),
     occlusion: shade,
     curl: cloth.damage,
+    // For the drawn style, which cuts these into flat areas.
+    dye, pigment, film, filmColor, threads, kept, far, body, closes, cut: alive.add(wobble), amount: amount.add(speckle.mul(amount.oneMinus()).mul(amount).mul(0.9)),
+    moist, relief: shade, view, outward,
   };
 }

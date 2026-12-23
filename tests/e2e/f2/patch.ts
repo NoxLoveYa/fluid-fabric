@@ -11,6 +11,7 @@ import * as contract from '../../../src/contracts/weave';
 import { createFabricLayer } from '../../../src/render/fabric';
 import { openingClearance, threadHalfWidth } from '../../../src/render/fabric/weave';
 import { createOpenness } from '../../../src/render/scene/object';
+import { createToonLook } from '../../../src/render/toon/look';
 
 const CELLS = 32;
 const PIXELS = 512;
@@ -49,7 +50,7 @@ const NO_THREADS: SegmentOutputs = {
 
 function createPatch(tile: contract.WeaveTile, strain: number, wall: boolean, overrides: Partial<Settings> = {}) {
   const openness = createOpenness();
-  const layer = createFabricLayer(openness);
+  const layer = createFabricLayer(openness, createToonLook());
   const settings = { ...defaultSettings(), ...FABRIC_TYPE_PATCH[tile.type], ...overrides };
   layer.setWeave(tile);
   layer.bind(flatFabric(strain), NO_THREADS);

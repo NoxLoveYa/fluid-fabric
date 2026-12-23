@@ -72,6 +72,8 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
     pong: target(RGFormat, FloatType),
     surface: target(RGBAFormat, HalfFloatType),
   };
+  // Only the lines of the drawn style read this between its texels.
+  targets.surface.texture.magFilter = targets.surface.texture.minFilter = LinearFilter;
   for (const [name, each] of Object.entries(targets)) each.texture.name = `fluid ${name}`;
   const scenes = { coarse: new Scene(), thickness: new Scene(), depth: new Scene() };
 

@@ -1,13 +1,14 @@
 // The fabric layer: back faces, front faces and loose threads, plus the fine shadow that belongs on the object.
 
-import { BufferAttribute, BufferGeometry, Color, Group, InstancedBufferGeometry, Mesh, type Material, type Vector4 } from 'three/webgpu';
+import { BufferAttribute, BufferGeometry, Color, Group, InstancedBufferGeometry, Mesh, MeshBasicNodeMaterial, type Material, type Vector4 } from 'three/webgpu';
 import { FLUID_IDS, type FabricType, type Settings } from '../../contracts/settings';
 import type { FabricOutputs, SegmentOutputs } from '../../contracts/simulation';
 import { FINENESS, weaveCells, type WeaveTile } from '../../contracts/weave';
 import { createDecal } from '../scene/decal';
 import type { Openness } from '../scene/object';
 import { createFabricLook, NOISE_CELLS, TEXTILES } from './look';
-import { clothMaterial, contactMaterial, threadMaterial } from './materials';
+import type { ToonLook } from '../toon/look';
+import { clothMaterial, contactMaterial, drawnMaterials, threadMaterial } from './materials';
 import { weaveTextures, type WeaveTextures } from './weave';
 
 export interface FabricLayer {
@@ -29,7 +30,7 @@ export interface FabricLayer {
 
 const fluidColor = new Color();
 
-export function createFabricLayer(openness: Openness): FabricLayer {
+export function createFabricLayer(openness: Openness, toon: ToonLook): FabricLayer {
   const look = createFabricLook();
   const decal = createDecal();
   const group = new Group();
@@ -37,14 +38,19 @@ export function createFabricLayer(openness: Openness): FabricLayer {
   let weave: WeaveTextures | null = null;
   let type: FabricType = 'fishnet';
   let printed = false;
+  let drawn = false;
+  /** The materials of the style that is not shown, so that switching back builds nothing. */
+  let spare: Record<'back' | 'front' | 'contact' | 'loose', Material> | null = null;
   let bound: { readonly fabric: FabricOutputs; readonly threads: SegmentOutputs } | null = null;
   let parts: { readonly back: Mesh; readonly front: Mesh; readonly contact: Mesh; readonly loose: Mesh<InstancedBufferGeometry> } | null = null;
 
   /** New shaders are needed only for another type, other buffers, or a decal that comes or goes. */
   function dress(): void {
     if (!parts || !bound) return;
+    if (spare) for (const material of Object.values(spare)) material.dispose();
+    spare = null;
     const maps = { fabric: bound.fabric, decal: printed ? decal : null };
-    const materials: Record<keyof typeof parts, Material> = {
+    const materials: Record<keyof typeof parts, Material> = drawn ? drawnMaterials(look, toon, type, maps, openness) : {
       back: clothMaterial(look, type, maps, openness, false),
       front: clothMaterial(look, type, maps, openness, true),
       contact: contactMaterial(look, type, bound.fabric, openness),
@@ -54,6 +60,27 @@ export function createFabricLayer(openness: Openness): FabricLayer {
       (parts[name].material as Material).dispose();
       parts[name].material = materials[name];
     }
+  }
+
+  function show(): void {
+    if (!parts) return;
+    // In the drawn style this mesh is the line around lifted cloth, which belongs to the other layer.
+    parts.contact.visible = drawn || type !== 'latex';
+    if (drawn) group.add(parts.contact);
+    else contact.add(parts.contact);
+    parts.contact.layers.mask = (drawn ? parts.front : contact).layers.mask;
+  }
+
+  function restyle(): void {
+    if (!parts) return;
+    const now = Object.fromEntries(Object.entries(parts).map(([name, mesh]) => [name, mesh.material])) as NonNullable<typeof spare>;
+    if (!spare) {
+      // Not disposed, only put away.
+      for (const mesh of Object.values(parts)) mesh.material = new MeshBasicNodeMaterial();
+      dress();
+    } else for (const name of Object.keys(parts) as (keyof typeof parts)[]) parts[name].material = spare[name];
+    spare = now;
+    show();
   }
 
   function resize(settings: Readonly<Settings>): void {
@@ -87,6 +114,8 @@ export function createFabricLayer(openness: Openness): FabricLayer {
       geometry.dispose();
       (material as Material).dispose();
     }
+    if (spare) for (const material of Object.values(spare)) material.dispose();
+    spare = null;
     group.clear();
     contact.clear();
     parts = null;
@@ -113,10 +142,9 @@ export function createFabricLayer(openness: Openness): FabricLayer {
       });
       parts.contact.renderOrder = -1;
       parts.contact.receiveShadow = false;
-      parts.contact.visible = type !== 'latex';
       parts.front.castShadow = true;
       group.add(parts.back, parts.front, parts.loose);
-      contact.add(parts.contact);
+      show();
     },
 
     setWeave(tile) {
@@ -131,7 +159,7 @@ export function createFabricLayer(openness: Openness): FabricLayer {
       type = tile.type;
       if (last) twist(last);
       dress();
-      if (parts) parts.contact.visible = type !== 'latex';
+      show();
     },
 
     setDecalImage: (image) => decal.setImage(image),
@@ -154,6 +182,10 @@ export function createFabricLayer(openness: Openness): FabricLayer {
         settings['decal.fabric.opacity'],
       );
       resize(settings);
+      if (drawn !== (settings['style.mode'] === 'toon')) {
+        drawn = !drawn;
+        restyle();
+      }
       if (printed === (settings['decal.fabric.pattern'] !== 'none')) return;
       printed = !printed;
       dress();

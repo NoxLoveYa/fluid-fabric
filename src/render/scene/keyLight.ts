@@ -21,6 +21,7 @@ const SAMPLES = 16;
 /** Only where the shadow of the paper needs samples, on WebGL2. */
 const PAPER_SAMPLES = 32;
 const CLOTH_SAMPLES = 5;
+const DRAWN_SAMPLES = 16;
 const TURN = 2 * Math.PI;
 
 export interface KeyLight {
@@ -97,6 +98,15 @@ function softShadow(
     const spread = softness.mul(DEPTH_RANGE / (2 * REACH));
     /** Nothing farther away than this can be found, so the blur ends there as well. */
     const widest = max(spread.mul(2 / DEPTH_RANGE), 4 / MAP_SIZE);
+    if (builder.material?.userData.drawn === true) {
+      // A drawing has one hard edge. The samples round off the steps of the map, and whoever reads this cuts it at a half.
+      const radius = (side === BackSide ? 5 : 3.4) / MAP_SIZE;
+      const taps = Array.from({ length: DRAWN_SAMPLES }, (_, i) => {
+        const [away, angle] = [Math.sqrt((i + 0.5) / DRAWN_SAMPLES) * radius, i * 2.399963];
+        return texture(depth, coord.xy.add(vec2(Math.cos(angle) * away, Math.sin(angle) * away))).compare(coord.z.sub(0.0004)).r as Node<'float'>;
+      });
+      return taps.reduce((a, b) => a.add(b)).div(DRAWN_SAMPLES);
+    }
     if (paper && side === BackSide) return paper.lit(depth, coord, spread, widest);
     // A closed surface that faces away gets no light anyway.
     const lightable = side === FrontSide && !cloth ? dot(normalWorldGeometry, toward).greaterThan(0) : bool(true);
