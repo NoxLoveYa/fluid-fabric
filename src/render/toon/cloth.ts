@@ -4,7 +4,7 @@ import { BackSide, DoubleSide, FrontSide, type Node, type NodeMaterial } from 't
 import { cos, dFdx, dFdy, dot, float, fract, length, max, mix, output, positionWorld, sin, smoothstep, sqrt, vec2, vec3, vec4 } from 'three/tsl';
 import type { FabricType } from '../../contracts/settings';
 import type { FabricLook } from '../fabric/look';
-import { clothFrame, fabricSurface, type FabricMaps } from '../fabric/surface';
+import { clothFrame, CUT, fabricSurface, type FabricMaps } from '../fabric/surface';
 import { threadCoverage, threadHalfWidth } from '../fabric/weave';
 import { KeyLitMaterial } from '../scene/keyLit';
 import type { Openness } from '../scene/object';
@@ -12,9 +12,6 @@ import { isClosed } from './hull';
 import { arrives, crisp, glint, highlight, lifted, stepsDown, toned, turnedTo, type ToonLook } from './look';
 
 type Float = Node<'float'>;
-/** Pigment per thread where the stain ends. */
-const STAINED = 0.3;
-
 /**
  * The cords of a net as even strokes. The realistic net reads the direction of a cord from a texture, which jumps where two
  * cords cross and leaves notches there. Here each of the two directions is a stroke of its own, with a round knot on top.
@@ -55,7 +52,7 @@ export function drawnClothMaterial(look: FabricLook, toon: ToonLook, type: Fabri
     threads = mix(mix(dense.mul(0.82), dense.mul(0.6).add(0.3), crisp(slant, 0.62).oneMinus()), dense.mul(0.35).add(0.62), crisp(slant, 0.34).oneMinus()).mul(surface.kept);
   }
   // A clean cut: the drawn thread ends before the real one falls apart into its fibres.
-  const cutAt = type === 'latex' ? 0.5 : 0.8;
+  const cutAt = type === 'latex' ? CUT.sheet : 0.8;
   threads = type === 'latex' ? crisp(surface.cut, cutAt) : threads.mul(crisp(surface.cut, cutAt));
   // Far away, half covered pixels would mix the fabric with what is below it to a muddy tone.
   if (type === 'knit') threads = smoothstep(0, 0.7, threads);
@@ -68,10 +65,11 @@ export function drawnClothMaterial(look: FabricLook, toon: ToonLook, type: Fabri
     const turned = turnedTo(toon, normal).sub(open.oneMinus().mul(0.12));
     const relief = type === 'knit' ? crisp(surface.relief, 0.5).oneMinus().mul(surface.far.oneMinus()).mul(0.8) : float(0);
     const down = stepsDown(toon, turned, arrives(toon, keyLight)).add(relief).add(front ? 0 : 0.7).toVar();
-    const stained = crisp(surface.amount, STAINED).toVar();
-    // Pigment that dried at the rim: a thin darker line just inside of the edge.
-    const rim = stained.mul(crisp(surface.amount, STAINED + 0.1).oneMinus()).mul(0.7);
-    const dry = mix(surface.dye, surface.dye.mul(surface.dye.mul(0.4).add(0.45)), crisp(surface.moist, 0.4));
+    const stained = crisp(surface.taken, 0.5).toVar();
+    // Pigment that dried at the rim: a darker line just inside of the edge.
+    const rim = stained.mul(crisp(surface.rim, 0.45)).mul(0.85);
+    // Wet cloth is one flat tone deeper, in a stronger colour.
+    const dry = mix(surface.dye, surface.dye.pow(vec3(1.35)).mul(0.62), crisp(surface.moist, 0.5));
     const soaked = toned(toon, mix(dry, surface.pigment, stained), down.add(rim));
     const eye = surface.view;
     let color = soaked;

@@ -1,7 +1,7 @@
 // What the passes of the fluid share: the camera, the size of the particles, and how each fluid answers light.
 
 import { Color, Matrix4, PerspectiveCamera, Vector2, Vector3, Vector4, type Node } from 'three/webgpu';
-import { uniform, uniformArray } from 'three/tsl';
+import { dot, exp, float, uniform, uniformArray } from 'three/tsl';
 import { FLUID_IDS, type Settings } from '../../contracts/settings';
 
 const linear = new Color();
@@ -43,6 +43,30 @@ export function createFluidLook() {
   };
 }
 export type FluidLook = ReturnType<typeof createFluidLook>;
+
+type Fluids = ReturnType<typeof uniformArray<'vec4'>>;
+
+/** Fills a list with the colour of each fluid, and how opaque it is: 0 for glass, 1 for paint. */
+export function setOpacities(fluids: Fluids, settings: Readonly<Settings>): void {
+  FLUID_IDS.forEach((id, i) => {
+    const { r, g, b } = linear.set(settings[`fluid.${id}.color`]);
+    (fluids.array![i] as Vector4).set(r, g, b, 1 - settings[`fluid.${id}.transparency`]);
+  });
+}
+
+/** Stains and films do not store which fluid they are, but their colour tells how opaque they must be. */
+export function opacityOf(fluids: Fluids, color: Node<'vec3'>): Node<'float'> {
+  let sum: Node<'float'> = float(0);
+  let weights: Node<'float'> = float(1e-6);
+  for (let i = 0; i < FLUID_IDS.length; i++) {
+    const fluid = fluids.element(i);
+    const off = fluid.xyz.sub(color);
+    const weight = exp(dot(off, off).mul(-24));
+    sum = sum.add(weight.mul(fluid.w));
+    weights = weights.add(weight);
+  }
+  return sum.div(weights).clamp(0, 1);
+}
 
 /** How dark the shadow of a fluid is that scatters this much. */
 export const shadeOf = (scatter: Node<'float'>) => scatter.div(-90).exp().oneMinus().mul(0.8).add(0.2);
