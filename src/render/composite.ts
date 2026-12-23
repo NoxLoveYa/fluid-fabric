@@ -163,16 +163,20 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
         const solid = min(objectAt, own.add(look.spacing)).toVar();
         const clothHere = distanceAt(cloth.depthTexture!, pixel, look.planes).toVar();
         const line = float(0).toVar();
+        const overlap = float(0).toVar();
         for (const [x, y] of ringOf(14)) {
           const at = screenUV.add(vec2(x, y).mul(toon.line).mul(1.5).div(look.picture)).clamp(0, 1).toVar();
           const away = texture(fluid.surface).load(within(ivec2(at.mul(look.size)), last)).w.add(look.middle).toVar();
           const edge = texture(fluid.surface, at).level(float(0)).z;
           const free = smoothstep(-0.8, -0.4, solid.sub(away).div(look.spacing));
-          const inner = smoothstep(2.4, 3.6, own.sub(away).div(look.spacing));
+          const inner = smoothstep(2.4, 3.6, own.sub(away).abs().div(look.spacing));
           const above = smoothstep(-1, 0, clothHere.sub(away).div(look.spacing));
           const ends = smoothstep(0.43, 0.57, edge).mul(free).mul(above);
-          line.assign(max(line, outline.greaterThan(0.5).select(ends.mul(inner), ends)));
+          line.assign(max(line, ends));
+          overlap.addAssign(smoothstep(0.43, 0.57, edge).mul(above).mul(inner).div(14));
         }
+        // Where fluid passes in front of other fluid, the share of the ring makes a smooth line out of whole texels.
+        line.assign(outline.greaterThan(0.5).select(smoothstep(0.1, 0.32, overlap), line));
         result.assign(mix(result, toon.ink, line));
         behind.assign(mix(behind, toon.ink, line.mul(outline.greaterThan(0.5).select(0, 1))));
         inkInside.assign(line);
