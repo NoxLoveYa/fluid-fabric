@@ -196,8 +196,10 @@ test.describe('coupling', () => {
         s.fabric(type);
         await s.frames(30);
         await s.pourTotal(x, y, 8000);
+        // Counted now: knit lets all of it run off, and then no particle is alive and no slot in use.
+        const poured = s.count();
         await s.frames(480);
-        out[type] = (await s.shares()).reachedObject / s.count();
+        out[type] = (await s.shares(poured)).reachedObject / poured;
       }
       return out;
     }, { types: FABRIC_TYPES, at: ON_KNOT });

@@ -209,9 +209,10 @@ const FLAG = { crossed: 256, reachedObject: 128, touched: 1024 } as const;
  * How many particles are alive and inside a closed fabric tube, and how many carry each flag. The flags are counted over
  * every particle of the run: a particle that has left the scene keeps them.
  */
-async function shares() {
+/** `slots` counts the flags of more than the slots in use: a fluid of which nothing is left uses none. */
+async function shares(slots = inner().fluid.outputs.fluid.count) {
   const now = await living();
-  const all = (await words(inner().fluid.buffers.flags)).subarray(0, inner().fluid.outputs.fluid.count);
+  const all = (await words(inner().fluid.buffers.flags)).subarray(0, slots);
   const count = (bit: number) => all.reduce((sum, flags) => sum + (flags & bit ? 1 : 0), 0);
   const tube = sim().outputs.fabric.closedV;
   return {
