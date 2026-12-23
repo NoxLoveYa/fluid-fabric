@@ -75,12 +75,13 @@ export function createStage(context: GpuContext): Stage {
   camera.position.set(0.7, 0.9, 2.9);
   camera.lookAt(0, 0, 0);
 
-  const layerTarget = () => {
+  const layerTarget = (name: string) => {
     const target = new RenderTarget(1, 1, { type: HalfFloatType, samples: SAMPLES, depthTexture: new DepthTexture(1, 1, FloatType) });
     target.texture.generateMipmaps = false;
+    target.texture.name = name;
     return target;
   };
-  const targets = { base: layerTarget(), cloth: layerTarget() };
+  const targets = { base: layerTarget('object'), cloth: layerTarget('fabric') };
   const fluid = createFluidLayer(targets.base.depthTexture!);
   const composite = createComposite({
     ...targets, fluid, openness, environment: environment.texture, environmentRotation: scene.environmentRotation,

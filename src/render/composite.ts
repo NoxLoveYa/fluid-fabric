@@ -42,6 +42,7 @@ export interface Composite {
 export function createComposite(input: CompositeInput): Composite {
   const target = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
   target.texture.generateMipmaps = false;
+  target.texture.name = 'composite';
   const build = (node: Node<'vec4'>) => {
     const material = new NodeMaterial();
     material.depthTest = material.depthWrite = false;

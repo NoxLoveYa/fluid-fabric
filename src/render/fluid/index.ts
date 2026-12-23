@@ -71,6 +71,7 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
     pong: target(RGFormat, FloatType),
     surface: target(RGBAFormat, HalfFloatType),
   };
+  for (const [name, each] of Object.entries(targets)) each.texture.name = `fluid ${name}`;
   const scenes = { coarse: new Scene(), thickness: new Scene(), depth: new Scene() };
 
   const pass = (node: Node<'vec4'>, to: RenderTarget) => {
