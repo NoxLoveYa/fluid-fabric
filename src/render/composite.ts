@@ -18,8 +18,8 @@ const WAY_TAPS: readonly (readonly [number, number])[] = [[0, 0], ...[0, 1, 2, 3
 })];
 
 /** Where to read which fluid lies in front: a spiral, dense enough that the border between two fluids has no steps. */
-const FRONT_TAPS: readonly (readonly [x: number, y: number, weight: number])[] = Array.from({ length: 24 }, (_, k) => {
-  const [away, angle] = [Math.sqrt((k + 0.3) / 24) * 1.7, k * 2.39996];
+const FRONT_TAPS: readonly (readonly [x: number, y: number, weight: number])[] = Array.from({ length: 14 }, (_, k) => {
+  const [away, angle] = [Math.sqrt((k + 0.3) / 14) * 1.7, k * 2.39996];
   return [Math.cos(angle) * away, Math.sin(angle) * away, Math.exp(-away * away)];
 });
 
