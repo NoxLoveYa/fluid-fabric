@@ -27,8 +27,8 @@ const GOING_HOME = 2.5;
 const SEEN_START = 0.35;
 const SEEN_RUN = -0.1;
 const OUT_OF_SIGHT = -2.2;
-// Cells of the lite grid are about three times as wide as on High, where `ring` of the character was tuned: the cloth
-// comes loose as far around a hole as there, so that the hole is about as large. `draw` is a share of a length.
+// Cells of the lite grid are about three times as wide as on High, where the character was tuned. Its counts of threads
+// and rings are scaled by that, so that a rip runs and the cloth comes loose about as far as there. `draw` is a share.
 const WIDER = 3;
 const GUIDE_LOSS = 0.7;
 const GUIDE_BROKEN = 8;
@@ -340,7 +340,7 @@ export class CpuTearing {
     if (this.runFrom !== 0) return;
     const { columns, count, rest, state, position, anchor } = this.fabric;
     const { limit: whole, carry: low, stop } = this.limits;
-    const { ragged, reach } = this.character;
+    const ragged = this.character.ragged, reach = this.character.reach / WIDER;
     const pulled = 1 + HAUL * smoothstep(HAULS[0], HAULS[1], pull);
     const carry = low + (stop - low) * Math.min(1, before / reach);
     const rip = this.rip;

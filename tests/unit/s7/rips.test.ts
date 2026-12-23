@@ -190,7 +190,9 @@ describe.each(['fishnet', 'latex'] as const)('a released rip in %s', (type) => {
       const b = add(scene.vertex((v + columns) % count), scene.vertex(east), -1);
       open += Math.max(0, -dot(cross(a, b), FORWARD) / 2);
     }
-    expect(open).toBeGreaterThan(0.12);
+    // About as large as on the WebGPU path: its net has 0.05 of gone cells after this pull, its latex 0.3.
+    expect(open).toBeGreaterThan(0.05);
+    expect(open).toBeLessThan(0.45);
     let away = 0;
     for (let v = 0; v < count; v++) if ((state[v]! & 63) === 0 && scene.world.fabric.fromHome(v) > 0.05) away++;
     expect(away / count).toBeLessThan(0.03);
