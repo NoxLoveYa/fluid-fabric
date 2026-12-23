@@ -84,6 +84,8 @@ export class OrbitCamera {
 
   /** The object glides out from under the interface, and no further than it has to. */
   uncover(covered: Covered): void {
+    // A window of no size gives shares that are no numbers, and the view would stay broken.
+    if (!Number.isFinite(covered.bottom + covered.right)) return;
     this.covered = covered;
     this.fit();
   }
@@ -95,7 +97,8 @@ export class OrbitCamera {
     const free = Math.min(1, width, 1 - this.covered.bottom);
     this.shiftGoal = { up: this.covered.bottom / 2, left: Math.max(0, this.aspect / 2 + free / 2 - width) };
     const wanted = Math.sin(Math.atan(half)) / Math.sin(Math.atan(half * free));
-    this.goal.radius *= wanted / this.fitted;
+    // A rotated phone must not end up inside the object, or beyond what the camera draws.
+    this.goal.radius = Math.min(FARTHEST, Math.max(NEAREST, (this.goal.radius * wanted) / this.fitted));
     this.fitted = wanted;
   }
 

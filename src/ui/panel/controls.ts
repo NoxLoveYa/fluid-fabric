@@ -8,7 +8,7 @@ import {
 import { el, svg, uniqueId } from '../dom';
 import { radioGroup } from '../radioGroup';
 import { parseHex, toHex, toHsv, type Hsv } from './colourMath';
-import { labelOf, NEEDS_FILE, optionLabel, tileLabel, unitOf } from './layout';
+import { labelOf, optionLabel, tileLabel, unitOf } from './layout';
 import { visualOf } from './visuals';
 
 export interface Control {
@@ -39,7 +39,12 @@ function resetButton({ key, store }: Parts, name: string) {
   const button = el('button', { type: 'button', class: 'row-reset', 'aria-label': `Default for ${name}` },
     svg('0 0 16 16', '<path d="M4 4.500H9.500a3.250 3.250 0 0 1 0 6.500H5"/><path d="M6.200 2 3.700 4.500l2.500 2.500"/>', 'icon'));
   const restore = () => store.patch({ [key]: defaultOf(key, store.values) });
-  button.addEventListener('click', restore);
+  button.addEventListener('click', () => {
+    // The button hides with the default, and would take the focus of the keyboard with it.
+    const row = document.activeElement === button ? button.parentElement : null;
+    restore();
+    row?.querySelector('input')?.focus();
+  });
   return {
     button, restore,
     update: () => button.classList.toggle('off', store.values[key] === defaultOf(key, store.values)),
@@ -112,7 +117,7 @@ function numberControl(parts: Parts, def: NumberDef): Control {
 function choiceControl(parts: Parts, def: ChoiceDef<string>): Control {
   const { key, store, context, drop } = parts;
   const name = labelOf(key);
-  const options = def.options.filter((option) => !NEEDS_FILE.has(option));
+  const { options } = def;
   const picture = (option: string) => (key === 'pour.fluid' ? drop(option as FluidId) : visualOf(key, option));
   const pictures = options.map(picture);
   const illustrated = pictures.some((found) => found !== null);
@@ -123,7 +128,8 @@ function choiceControl(parts: Parts, def: ChoiceDef<string>): Control {
       value: option, label: optionLabel(option),
       content: [...(pictures[i] ? [pictures[i]] : []), el('span', { class: 'label' }, tileLabel(option))],
     })),
-    onSelect: (option) => store.patch(choicePatch(key, option)),
+    // The chosen option again would put its own defaults over what was changed since.
+    onSelect: (option) => option !== store.values[key] && store.patch(choicePatch(key, option)),
     onRelease: def.apply === 'rebuild',
   });
   group.element.style.setProperty('--count', String(options.length));
@@ -149,7 +155,7 @@ function colourControl(parts: Parts, _def: ColorDef): Control {
     class: 'colour-area', role: 'slider', tabindex: 0, 'aria-label': `${fullName}, saturation and brightness`,
     'aria-valuemin': 0, 'aria-valuemax': 100,
   }, el('i'));
-  const hue = el('input', { type: 'range', class: 'hue', min: 0, max: 360, step: 1, 'aria-label': `${fullName}, hue` });
+  const hue = el('input', { type: 'range', class: 'hue', min: 0, max: 359, step: 1, 'aria-label': `${fullName}, hue` });
   const picker = el('div', { class: 'picker', id: pickerId, hidden: true }, area, hue);
   const element = el('div', { class: 'row colour' }, el('span', { class: 'name' }, name), swatch, field, reset.button, picker);
 
@@ -183,7 +189,7 @@ function colourControl(parts: Parts, _def: ColorDef): Control {
     event.preventDefault();
     write({ h: hsv.h, s: within(hsv.s + s!), v: within(hsv.v + v!) });
   });
-  hue.addEventListener('input', () => write({ ...hsv, h: hue.valueAsNumber % 360 }));
+  hue.addEventListener('input', () => write({ ...hsv, h: hue.valueAsNumber }));
 
   const commit = () => {
     const colour = parseHex(field.value);

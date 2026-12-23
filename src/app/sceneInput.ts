@@ -16,6 +16,9 @@ const TILT = 120;
 const KEY_STEP = 0.06;
 const RIGHT_BUTTON = 2;
 const LINE_PIXELS = 16;
+/** The pointer that Enter holds down in the middle of the scene. */
+const KEY_POINTER = 9002;
+const ZOOM_STEP = 1.15;
 
 interface Point {
   readonly x: number;
@@ -39,6 +42,7 @@ export class SceneInput {
   private pinching = false;
   /** Tilt between whole degrees, which the settings round away. */
   private tilt: { x: number; z: number } | null = null;
+  private keyHeld = false;
 
   constructor(private readonly scene: HTMLElement, private readonly parts: Parts) {
     scene.addEventListener('pointerdown', (event) => this.down(event));
@@ -48,6 +52,8 @@ export class SceneInput {
     scene.addEventListener('contextmenu', (event) => event.preventDefault());
     scene.addEventListener('wheel', (event) => this.wheel(event), { passive: false });
     scene.addEventListener('keydown', (event) => this.key(event));
+    scene.addEventListener('keyup', (event) => event.key === 'Enter' && this.holdKey(false));
+    scene.addEventListener('blur', () => this.holdKey(false));
     addEventListener('blur', () => this.cancelAll());
     document.addEventListener('visibilitychange', () => document.hidden && this.cancelAll());
   }
@@ -86,6 +92,7 @@ export class SceneInput {
     this.parts.state.update({ tilting: false });
     this.fingers.clear();
     this.pinching = false;
+    this.keyHeld = false;
   }
 
   private down(event: PointerEvent): void {
@@ -110,6 +117,9 @@ export class SceneInput {
       this.pinch(event);
       return;
     }
+    // With no button down the release was missed, and the tool must not stay on.
+    const held = this.drags.has(event.pointerId) || this.parts.queue.holds(event.pointerId);
+    if (event.buttons === 0 && held) this.end(event, 'up');
     // A mouse or pen with no button down only looks. A finger that is not down sends nothing.
     this.send(event, event.buttons === 0 ? 'hover' : 'move');
   }
@@ -142,14 +152,38 @@ export class SceneInput {
     this.parts.camera.zoom(Math.exp(Math.max(-200, Math.min(200, pixels)) * (event.ctrlKey ? 0.01 : 0.0012)));
   }
 
-  /** With the focus on the scene, the arrow keys do what a drag with orbit or tilt does. */
+  /**
+   * With the focus on the scene, the arrow keys do what a drag with orbit or tilt does, Enter holds the tool down in the
+   * middle, and plus and minus zoom.
+   */
   private key(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      // A repeat can be left over from the button that Enter pressed before the focus came here.
+      if (!event.repeat) this.holdKey(true);
+      return;
+    }
+    const zoom = { '+': -1, '=': -1, '-': 1, _: 1 }[event.key];
+    if (zoom) {
+      // Some layouts have these on a number or bracket key. It stays that shortcut, unless the keyboard brought the focus here.
+      if (/^(Digit|Bracket)/.test(event.code) && !this.scene.classList.contains('keyboard')) return;
+      event.preventDefault();
+      this.parts.camera.zoom(ZOOM_STEP ** zoom);
+      return;
+    }
     const [x, y] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key] ?? [0, 0];
-    if ((x === 0 && y === 0) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (x === 0 && y === 0) return;
     event.preventDefault();
     if (this.parts.state.values.tool === 'tilt') this.tiltBy(x! * 5, y! * 5);
     else this.turn(x! * KEY_STEP, y! * KEY_STEP);
     this.tilt = null;
+  }
+
+  private holdKey(down: boolean): void {
+    if (down === this.keyHeld) return;
+    this.keyHeld = down;
+    this.push({ pointerId: KEY_POINTER, phase: down ? 'down' : 'up', x: 0.5, y: 0.5 }, this.parts.state.values.tool);
   }
 
   private turn(x: number, y: number): void {

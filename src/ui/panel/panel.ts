@@ -104,8 +104,12 @@ export function createPanel({ store, drop, adapter, onCovered }: Parts) {
   close.addEventListener('click', dismiss);
   element.addEventListener('keydown', (event) => event.key === 'Escape' && dismiss());
   PHONE.addEventListener('change', () => setOpen(!PHONE.matches && hasRoom()));
-  new ResizeObserver(cover).observe(element);
-  addEventListener('resize', cover);
+  // A closed panel covers nothing, and must not undo what the open looks cover.
+  const again = () => {
+    if (open) cover();
+  };
+  new ResizeObserver(again).observe(element);
+  addEventListener('resize', again);
   pullToClose(head, element, dismiss);
 
   // The pictures of the background modes use the colours of the user.
