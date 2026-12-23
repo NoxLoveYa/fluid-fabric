@@ -5,6 +5,7 @@ import { HALF_EXTENT, voxelSize, type DistanceField } from '../../geometry/dista
 import { CONSTRAINT_OFFSETS, type FabricGrid } from '../../geometry/fabricGrid';
 import type { ToolUniform } from '../../sim/fabric/params';
 import { STATE_BITS } from '../../sim/fabric/tearing/pieces';
+import { thinEnds } from './thinEnds';
 
 const { dead: DEAD, open: OPEN, run: RUN, free: FREE } = STATE_BITS;
 // The bits of fabricState that pieces.ts does not need, as in shaders/params.wgsl.
@@ -30,6 +31,8 @@ const YIELD = 2.2;
 const RUNG_SLACK = 1.7;
 const RUNG_THIN = 0.3;
 const PINCH_STEP = 0.001;
+/** Friction of a held vertex: it slides along the object only as far as this many times the push out of it. */
+const GRIP = 6;
 // shortcut: one pass per tick over the 128 rows of a lite tube leaves its long threads so stiff that they bridge the
 // inner side of every bend (0.12 off the knot at rest, more in a pull). On a closed tube the solver therefore takes
 // some threads longer and corrects some only in part, per constraint family. Tune again if the lite grid or its
@@ -73,6 +76,8 @@ export class FabricSolver {
   /** Vertices that the guard against NaN has put back. */
   bad = 0;
 
+  /** Vertices over a thin end of the object, which friction keeps from sliding off it. */
+  private readonly held: Uint8Array;
   private readonly field: DistanceField;
   /** The constraints in the order of the 12 batches. */
   private readonly from: Int32Array;
@@ -96,6 +101,7 @@ export class FabricSolver {
     this.closedV = closedV;
     this.count = count;
     this.field = field;
+    this.held = thinEnds(grid, field);
     this.rest = rest;
     this.position = new Float64Array(count * 4);
     this.previous = new Float64Array(count * 4);
@@ -143,7 +149,8 @@ export class FabricSolver {
   step(params: Float32Array, tools: readonly ToolUniform[], iterations: number): void {
     this.integrate(params, tools, iterations);
     this.solve(params);
-    this.collide(params);
+    // A tool moves the threads over the object, and the way home after it brings them back: only idle fabric grips.
+    this.collide(params, tools.length === 0);
   }
 
   /** Keeps the velocity when the inner step changes its length. */
@@ -465,7 +472,7 @@ export class FabricSolver {
   }
 
   /** Keeps the fabric at its distance from the object, with a little friction along it (collide of solver.wgsl). */
-  private collide(params: Float32Array): void {
+  private collide(params: Float32Array, grips: boolean): void {
     const { position: p, previous: q, anchor: home, state, sample, count } = this;
     const offset = params[10]!;
     const released = params[25]!;
@@ -504,6 +511,18 @@ export class FabricSolver {
             ex += sample[0]! * more;
             ey += sample[1]! * more;
             ez += sample[2]! * more;
+          }
+          // A torn rim has to draw back, and a vertex on its way home has to get there.
+          if (grips && this.held[v] !== 0 && p[i + 3] !== 0 && !free && (word & OPEN) === 0) {
+            const mx = ex - q[i]!, my = ey - q[i + 1]!, mz = ez - q[i + 2]!;
+            const away = mx * nx + my * ny + mz * nz;
+            const tx = mx - nx * away, ty = my - ny * away, tz = mz - nz * away;
+            const slide = Math.sqrt(tx * tx + ty * ty + tz * tz);
+            const grip = GRIP * (offset - distance);
+            const share = slide > grip ? grip / slide : 1;
+            ex -= tx * share;
+            ey -= ty * share;
+            ez -= tz * share;
           }
           p[i] = ex;
           p[i + 1] = ey;
