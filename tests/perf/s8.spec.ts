@@ -19,14 +19,15 @@ test.afterAll(async () => {
   await server?.close();
 });
 
-for (const tier of ['high', 'medium', 'low'] as const) test(`the simulation of the default scene keeps its budgets on ${tier}`, async ({ page }) => {
+for (const fluid of ['ink', 'jelly'] as const) for (const tier of ['high', 'medium', 'low'] as const) test(`the simulation of the default scene keeps its budgets on ${tier} with ${fluid}`, async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto(`${server.url}?test=1&tier=${tier}`);
   await page.waitForFunction(() => window.__fluidFabric !== undefined);
   const load = gpuLoad();
-  const measured = await page.evaluate(async () => {
+  const measured = await page.evaluate(async (fluid) => {
     const app = window.__fluidFabric!;
     await app.ready;
+    app.patchSettings({ 'pour.fluid': fluid });
     await app.advance(120);
     const at = async (tool: 'pour' | 'grab', phase: 'down' | 'move' | 'up', x: number, y: number, frames: number) => {
       app.setTool(tool);
@@ -45,7 +46,7 @@ for (const tier of ['high', 'medium', 'low'] as const) test(`the simulation of t
       const quantile = (share: number) => +(totals[Math.floor((totals.length - 1) * share)] ?? 0).toFixed(3);
       return {
         samples: times.length, fabric: median('fabric'), fluid: median('fluid'), coupling: median('coupling'),
-        maps: median('maps'), median: quantile(0.5), p95: quantile(0.95),
+        maps: median('maps'), output: median('output'), median: quantile(0.5), p95: quantile(0.95),
       };
     };
     const rest = await sample(90, () => app.advance(1));
@@ -57,8 +58,8 @@ for (const tier of ['high', 'medium', 'low'] as const) test(`the simulation of t
     await at('grab', 'up', 1080, 90, 30);
     const torn = await sample(90, () => app.advance(1));
     return { rest, pouring, rip, torn };
-  });
-  console.log(`S8 perf ${tier}, GPU load before: ${load} %. ${JSON.stringify(measured)}`);
+  }, fluid);
+  console.log(`S8 perf ${tier} ${fluid}, GPU load before: ${load} %. ${JSON.stringify(measured)}`);
 
   expect(errors).toEqual([]);
   for (const [name, part] of Object.entries(measured)) {
