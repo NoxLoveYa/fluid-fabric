@@ -34,6 +34,8 @@ export function createFluidLook() {
     middle: uniform(3),
     /** Size of the fluid passes in pixels. */
     size: uniform(new Vector2(1, 1)),
+    /** Size of the passes that smooth, half of `size`. */
+    small: uniform(new Vector2(1, 1)),
     /** Level of the coarse map where a texel is about as large as a particle. */
     level: uniform(2),
     /** Size of the whole picture in pixels. */

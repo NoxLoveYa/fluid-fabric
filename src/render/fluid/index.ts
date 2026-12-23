@@ -7,8 +7,9 @@
 // | broad     | a quarter + mips | where a body is wider than a few particles, which allows a wide blur       |
 // | depth     | full             | distance of the nearest surface, its fluid and radius, 0 for the object    |
 // | thickness | half             | way of the light through each of the four fluids                           |
-// | smooth    | full, four times | distance and outline without bumps                                         |
-// | surface   | full             | normal, outline and distance                                               |
+// | smooth    | half, five times | distance and outline without bumps, and without threads and specks         |
+// | bodies    | half             | normal, outline and distance of what the blur has left                     |
+// | surface   | full             | the same with threads and specks                                           |
 //
 // "Full" is the size of the picture times `fluidScale`.
 
@@ -20,7 +21,7 @@ import { float, ivec2, max, screenUV, texture, vec4 } from 'three/tsl';
 import { TIER_SPECS } from '../../contracts/quality';
 import type { Settings } from '../../contracts/settings';
 import type { InstancedOutputs, SimOutputs } from '../../contracts/simulation';
-import { broadness, smoothing, surfaceOf } from './filter';
+import { bodiesOf, broadness, halved, smoothing, surfaceOf } from './filter';
 import { createFluidLook, setFluidLook, type FluidLook } from './look';
 import {
   coarseMaterial, depthMaterial, distanceAt, objectMaterial, particleQuads, particleShape, shadowMaterial, stringQuads, stringShape, thicknessMaterial, type InstancedMesh,
@@ -74,6 +75,7 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
     raw: target(RGFormat, FloatType, true),
     ping: target(RGFormat, FloatType),
     pong: target(RGFormat, FloatType),
+    bodies: target(RGBAFormat, HalfFloatType),
     surface: target(RGBAFormat, HalfFloatType),
   };
   // Only the lines of the drawn style read this between its texels.
@@ -95,9 +97,10 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
   const maps = { coarse: targets.scale.texture, broad: targets.broad.texture };
   const smoothed = [
     pass(broadness(maps.coarse, look), targets.broad),
-    pass(smoothing(raw.texture, maps, look, [1, 0], 0, true), ping), pass(smoothing(ping.texture, maps, look, [0, 1], 0), pong),
+    pass(halved(raw.texture, look), pong),
+    pass(smoothing(pong.texture, maps, look, [1, 0], 0), ping), pass(smoothing(ping.texture, maps, look, [0, 1], 0), pong),
     pass(smoothing(pong.texture, maps, look, [1, 0], 1), ping), pass(smoothing(ping.texture, maps, look, [0, 1], 1), pong),
-    pass(surfaceOf(pong.texture, raw.texture, maps, look), targets.surface),
+    pass(bodiesOf(pong.texture, maps, look), targets.bodies), pass(surfaceOf(targets.bodies.texture, raw.texture, maps.coarse, look), targets.surface),
   ];
 
   const place = () => distanceAt(sceneDepth, ivec2(screenUV.mul(look.picture)), look.planes);
@@ -171,7 +174,9 @@ export function createFluidLayer(sceneDepth: DepthTexture): FluidLayer {
       targets.scale.setSize(...part(0.25));
       targets.broad.setSize(...part(0.25));
       targets.thickness.setSize(...part(0.5));
-      for (const full of [raw, ping, pong, targets.surface]) full.setSize(width, height);
+      look.small.value.set(...part(0.5));
+      for (const half of [ping, pong, targets.bodies]) half.setSize(...part(0.5));
+      for (const full of [raw, targets.surface]) full.setSize(width, height);
     },
 
     update() {

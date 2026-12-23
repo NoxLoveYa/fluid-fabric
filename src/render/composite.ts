@@ -77,19 +77,20 @@ export function createComposite(input: CompositeInput): Composite {
 
 /**
  * Share of the light that a place on the object loses to fluid right above it. The shadow map is too coarse for a drop
- * that lies on the surface, so this looks a few steps towards the light in the picture itself.
+ * that lies on the surface, so this looks a few steps towards the light in the picture itself. The higher the fluid, the
+ * softer and lighter its shadow, so it is darkest right at the fluid.
  */
 function contactShadow({ look, thickness, coarse }: FluidLayer, position: Node<'vec3'>): Node<'float'> {
   const dark = [0, 1, 2, 3].map((i) => shadeOf(look.body.element(i).w));
-  const steps = [1, 2.2, 4].map((height) => {
+  const steps = [0.5, 1.1, 1.8, 2.6].map((height) => {
     const seen = look.cameraView.mul(vec4(position.add(look.toLight.mul(look.spacing.mul(height))), 1)).toVar();
     const distance = seen.z.negate();
     const at = seen.xy.div(distance).div(look.tangent).mul(vec2(0.5, -0.5)).add(0.5).toVar();
-    const way = texture(thickness, at).level(float(1 + height / 3)).toVar();
+    const way = texture(thickness, at).level(look.level.add(height * 0.4 - 0.7).max(0.5)).toVar();
     const thick = way.x.mul(dark[0]!).add(way.y.mul(dark[1]!)).add(way.z.mul(dark[2]!)).add(way.w.mul(dark[3]!));
     const above = texture(coarse, at).level(look.level).toVar();
     const near = smoothstep(9, 4, above.x.div(max(above.w, 1e-6)).sub(distance).abs().div(look.spacing));
-    return exp(thick.div(look.spacing).mul(-2.4)).oneMinus().mul(near).mul(1.1 - height * 0.11);
+    return exp(thick.div(look.spacing).mul(-2.4)).oneMinus().mul(near).mul(1.1 - height * 0.3);
   });
   return steps.reduce((a, b) => max(a, b)).mul(0.78);
 }
@@ -164,6 +165,8 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
         const clothHere = distanceAt(cloth.depthTexture!, pixel, look.planes).toVar();
         const line = float(0).toVar();
         const overlap = float(0).toVar();
+        // A line around a speck would leave nothing but a ring.
+        const large = smoothstep(0.08, 0.3, texture(fluid.coarse, screenUV).level(look.level.add(1)).w).toVar();
         for (const [x, y] of ringOf(14)) {
           const at = screenUV.add(vec2(x, y).mul(toon.line).mul(1.5).div(look.picture)).clamp(0, 1).toVar();
           const away = texture(fluid.surface).load(within(ivec2(at.mul(look.size)), last)).w.add(look.middle).toVar();
@@ -176,7 +179,7 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
           overlap.addAssign(smoothstep(0.43, 0.57, edge).mul(above).mul(inner).div(14));
         }
         // Where fluid passes in front of other fluid, the share of the ring makes a smooth line out of whole texels.
-        line.assign(outline.greaterThan(0.5).select(smoothstep(0.1, 0.32, overlap), line));
+        line.assign(outline.greaterThan(0.5).select(smoothstep(0.1, 0.32, overlap), line).mul(large));
         result.assign(mix(result, toon.ink, line));
         behind.assign(mix(behind, toon.ink, line.mul(outline.greaterThan(0.5).select(0, 1))));
         inkInside.assign(line);
@@ -232,7 +235,10 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
         }
         const raw = max(around.x.add(around.y).add(around.z).add(around.w), 1e-6).toVar();
         const whole = max(raw.div(max(outline, 0.45)), look.spacing.mul(0.9)).toVar();
-        const way = around.mul(whole.div(raw)).toVar();
+        // Two fluids that touch have a border between them, and hardly a mixture.
+        const most = max(max(around.x, around.y), max(around.z, around.w)).max(1e-6);
+        const parted = around.mul(around.div(most).pow(vec4(3))).toVar();
+        const way = parted.mul(whole.div(max(parted.dot(vec4(1)), 1e-6))).toVar();
 
         const { light, passes } = drawn
           ? drawFluid(look, toon, {
