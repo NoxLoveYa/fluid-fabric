@@ -16,13 +16,15 @@ struct Velocity {
 @group(0) @binding(9) var<storage, read_write> sortedSlot: array<u32>;
 @group(0) @binding(10) var<storage, read_write> neighbours: array<u32>;
 @group(0) @binding(11) var<storage, read_write> lambda: array<f32>;
-@group(0) @binding(12) var<storage, read_write> delta: array<vec4f>;
+@group(0) @binding(12) var<storage, read_write> delta: array<vec4i>;  // fixed point; the springs add to it
 @group(0) @binding(13) var<storage, read> sortedVelocity: array<Particle>;  // pos is the velocity
 @group(0) @binding(14) var<storage, read_write> stats: array<atomic<u32>>;
+@group(0) @binding(15) var<storage, read_write> springs: array<vec2u>;  // eight per slot
+@group(0) @binding(16) var<storage, read_write> slotSorted: array<u32>;  // sorted index of each slot
 
-// The count and up to 48 indices of each particle, stored row by row over all particles, so that
+// The count and up to 64 indices of each particle, stored row by row over all particles, so that
 // threads that run together read memory that lies together.
-const NEIGHBOUR_ROWS = 49u;
+const NEIGHBOUR_ROWS = 65u;
 // Spiky gradient over the poly6 weight that is 1 at distance 0: 45 * 64 / 315.
 const GRADIENT = 9.142857;
 
@@ -38,10 +40,16 @@ fn emit(@builtin(global_invocation_id) id: vec3u) {
   let k = id.x;
   if (k >= tick.emit.y) { return; }
   let slot = (tick.emit.x + k) % sim.counts.x;
-  let along = tick.direction.w + f32(k / tick.emit.z) * sim.size.x;
-  let p = tick.nozzle.xyz + tick.direction.xyz * along + tick.disc[k % tick.emit.z].xyz
-    + jitter(slot) * 0.1 * sim.size.x;
-  slotPosition[slot] = Particle(p, ALIVE);
+  // Every other particle of the cross-section runs half a layer ahead, which halves the ripple that flat
+  // layers leave on the outline of the stream.
+  let offset = tick.disc[k % tick.emit.z].xyz;
+  let ahead = 0.5 * f32((i32(floor(offset.x / sim.size.x)) + i32(floor(offset.z / sim.size.x))) & 1);
+  let along = tick.direction.w + (f32(k / tick.emit.z) + ahead) * sim.size.x;
+  let p = tick.nozzle.xyz + tick.direction.xyz * along + offset + jitter(slot) * 0.1 * sim.size.x;
+  // The new generation lets the springs that pointed here notice that their partner was replaced.
+  let generation = (slotPosition[slot].flags + GENERATION_ONE) & GENERATION_MASK;
+  for (var s = 0u; s < 8u; s++) { springs[slot * 8u + s] = vec2u(0u); }
+  slotPosition[slot] = Particle(p, ALIVE | generation);
   slotVelocity[slot] = Velocity(tick.direction.xyz * tick.nozzle.w, 1.0);
   slotNearest[slot] = NONE;
 }
@@ -61,7 +69,7 @@ fn predict(@builtin(global_invocation_id) id: vec3u) {
   v = clampLength(v, sim.time.w / sim.time.x);
   if (isBad(p) || isBad(v)) {
     atomicAdd(&stats[0], 1u);
-    slotPosition[i] = Particle(vec3f(0.0), 0u);
+    slotPosition[i] = Particle(vec3f(0.0), slotPosition[i].flags & GENERATION_MASK);
     return;
   }
   if (p.y < sim.trayMax.w) {
@@ -96,6 +104,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   predicted[at] = Particle(x, slotPosition[i].flags);
   start[at] = Particle(slotPosition[i].pos, slotNearest[i]);
   sortedSlot[at] = i;
+  slotSorted[i] = at;
 }
 
 fn liveCount() -> u32 {
@@ -178,7 +187,7 @@ fn computeDelta(@builtin(global_invocation_id) id: vec3u) {
     if (r > 1e-7) { direction = d / r; }
     sum -= direction * ((lambda[i] + lambda[j]) * GRADIENT / h * (1.0 - q) * (1.0 - q));
   }
-  delta[i] = vec4f(clampLength(sum / sim.solve.x, 0.5 * sim.size.x), 0.0);
+  delta[i] = vec4i(vec3i(round(clampLength(sum / sim.solve.x, 0.5 * sim.size.x) * IMPULSE_SCALE)), 0);
 }
 
 // XSPH viscosity and Akinci cohesion on the new velocities, then back to the slots.
@@ -208,8 +217,15 @@ fn finalize(@builtin(global_invocation_id) id: vec3u) {
     if (q <= 0.5) { cohesion = 2.0 * cohesion - 1.0; }
     pull -= d * (cohesion / r);
   }
-  v += blend * (sim.material.x / density) + clampLength(pull * sim.material.y, 2.0 * sim.material.y) * sim.time.x;
   let slot = sortedSlot[i];
+  // At a surface the contact and density corrections may turn and stop a particle freely, but add only
+  // so much speed, so that a drag does not fling it. The slot still holds the velocity before them.
+  // Fluid in the air is left alone, so that jelly keeps its bounce.
+  if ((particle.flags & (NEAR_FABRIC | ON_OBJECT)) != 0u) {
+    // Adhesion is a force, not a correction: a particle at rest may still reach its speed of one substep.
+    v = clampLength(v, max(length(slotVelocity[slot].v) + sim.spring.w, sim.material.z * sim.time.x));
+  }
+  v += blend * (sim.material.x / density) + clampLength(pull * sim.material.y, 2.0 * sim.material.y) * sim.time.x;
   var moved = particle;
   // Fluid that leaves the scene is gone: below it, or beyond the sides of the distance field cube. A fast
   // drag throws drops that far; they keep their last position, so that a test can count them.

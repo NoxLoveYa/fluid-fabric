@@ -167,7 +167,7 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
       await noErrors();
     });
 
-    test('changes the tier, and keeps the old weave when one is missing', async ({ page }) => {
+    test('changes the tier and the weave', async ({ page }) => {
       const { noErrors } = await open(page, backend);
       const replaced = await page.evaluate(async () => {
         const hook = window.__fluidFabric!;
@@ -179,7 +179,7 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
       expect(replaced).toBe(true);
       await page.evaluate(() => window.__fluidFabric!.patchSettings({ 'fabric.type': 'lace' }));
       await advance(page, 2);
-      await expect(page.locator('#notice')).toContainText('not built yet');
+      await expect(page.locator('#notice')).toBeHidden();
       const time = await page.evaluate(() => window.__fluidFabric!.renderGpuMs());
       if (backend === 'webgpu') expect(time).toBeGreaterThan(0);
       await noErrors();

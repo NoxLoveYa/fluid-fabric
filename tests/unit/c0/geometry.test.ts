@@ -29,10 +29,6 @@ describe('knot', () => {
     expect([...edges].every((edge) => edges.has(edge.split('>').reverse().join('>')))).toBe(true);
     expect(topology).toMatchObject({ kind: 'tube', radius: 0.138 });
   });
-
-  it('is the only object so far', async () => {
-    await expect(buildObject({ kind: 'sphere' })).rejects.toThrow('not built yet');
-  });
 });
 
 describe('fishnet tile', () => {
@@ -54,9 +50,5 @@ describe('fishnet tile', () => {
       expect(Math.abs(data[i * size * 4]! - data[(i * size + size - 1) * 4]!)).toBeLessThanOrEqual(2);
       expect(Math.abs(data[i * 4]! - data[((size - 1) * size + i) * 4]!)).toBeLessThanOrEqual(2);
     }
-  });
-
-  it('is the only weave so far', () => {
-    expect(() => buildWeaveTile('lace')).toThrow('not built yet');
   });
 });

@@ -6,7 +6,9 @@ Updated 2026-12-23. Work is in progress.
 
 - Plan: [ARCHITECTURE.md](ARCHITECTURE.md), [CONTRACTS.md](CONTRACTS.md), [WORKPLAN.md](WORKPLAN.md).
 - P1: fabric, fluid and contact. Values are in `proto/results.json`. The G7 limit on fluid removed at the sides was lowered from 5% to 3% after the last run on `main`, which measured 1.7% and 1.8%.
+- P2: springs, four fluids and ropes. All seven gates pass, so the fluid method stays. Details are in `proto/RESULTS.md`. High takes 1.9 ms with ink and 2.5 ms with glue. Two High and two Medium ink runs shared the GPU with another process; one of them reached 4.23 ms, above the 4.0 ms limit.
 - C0: contracts, stub simulation and shell. `npm run dev`, then open `/?sim=stub`.
+- S1: five objects, GLB and OBJ upload, fabric grid, distance field in a worker and five weave tiles. Known: on an open uploaded shell, such as a bowl, the fabric has jagged steps at the rim and touches the shell.
 - F1: stage, six environments, object material, decals and backgrounds. Shadow, object and placeholder layers take 1.12 to 1.15 ms at 2560 x 1440, above the 1.0 ms budget; F4 brings that down.
 - F5: tools, settings panel, input, shortcuts and screen states.
 
@@ -14,12 +16,20 @@ Updated 2026-12-23. Work is in progress.
 
 | Part | Worktree | Branch |
 |---|---|---|
-| P2 | `C:\bs\bs-projects\wt\ff-p1` | `p2-springs` |
-| S1 | `C:\bs\bs-projects\wt\ff-sim` | `s1-geometry` |
+| S2 | `C:\bs\bs-projects\wt\ff-sim` | `s2-fabric` |
 | F2 | `C:\bs\bs-projects\wt\ff-render` | `f2-fabric` |
 | F6 | `C:\bs\bs-projects\wt\ff-ui` | `f6-library` |
 
-S1, F1 and F5 started before the gate decision because none of them depends on the fluid method. S2 and later simulation parts, and F3, wait for P2.
+F3 waits for F2.
+
+## Known weaknesses of the prototype, for S3, S4 and F3
+
+- A scene holds one fluid. The app needs a fluid index per particle, and mixed fluids are untested.
+- Up close, a rope has a wavy outline and a translucent rim, and ink that went through the net shows round droplets.
+- The glue string is a thick neck and depends on the shape of the drop.
+- Glue follows a fast drag much worse than ink: 40 to 83% stays on.
+- Capsules are drawn for every spring slot. Compact the list first.
+- Drawing cost is unmeasured, and Medium has about 0.2 ms left with glue.
 
 ## Decided by the owner
 

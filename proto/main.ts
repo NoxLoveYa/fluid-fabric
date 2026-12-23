@@ -1,6 +1,6 @@
 // Start-up of the prototype page and the hook that the gate checks drive it through.
 
-import { blockPoints, type Block } from './block';
+import { shapePoints, type Shape } from './block';
 import { TIERS, type SceneConfig } from './config';
 import { requestGpu } from './gpu/device';
 import type { FrameTime } from './gpu/timing';
@@ -51,8 +51,9 @@ async function createHook(canvas: HTMLCanvasElement) {
     timedFrames(count: number): Promise<FrameTime[]> {
       return sim().timedFrames(count);
     },
-    spawn(block: Block): number {
-      const points = blockPoints(block, TIERS[sim().config.tier].particleSpacing);
+    spawn(...shapes: Shape[]): number {
+      const spacing = TIERS[sim().config.tier].particleSpacing;
+      const points = shapes.flatMap((shape) => shapePoints(shape, spacing));
       sim().spawn(points);
       return points.length;
     },
@@ -64,6 +65,9 @@ async function createHook(canvas: HTMLCanvasElement) {
     },
     particles() {
       return sim().readParticles();
+    },
+    springs() {
+      return sim().readSprings();
     },
     fabric() {
       return sim().readFabric();
@@ -77,6 +81,20 @@ async function createHook(canvas: HTMLCanvasElement) {
     async capture(camera: Camera = VIEW): Promise<void> {
       renderer.render(sim(), camera);
       await gpu.device.queue.onSubmittedWorkDone();
+    },
+    /** Filtered fluid depth of the last picture inside a rectangle, row by row. Empty pixels are 1e6. */
+    async fluidDepth(x: number, y: number, width: number, height: number): Promise<Float32Array> {
+      const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
+      const staging = gpu.device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      const encoder = gpu.device.createCommandEncoder();
+      encoder.copyTextureToBuffer({ texture: renderer.fluidDepth, origin: [x, y] }, { buffer: staging, bytesPerRow }, [width, height]);
+      gpu.device.queue.submit([encoder.finish()]);
+      await staging.mapAsync(GPUMapMode.READ);
+      const all = new Float32Array(staging.getMappedRange());
+      const out = new Float32Array(width * height);
+      for (let row = 0; row < height; row++) out.set(all.subarray((row * bytesPerRow) / 4, (row * bytesPerRow) / 4 + width), row * width);
+      staging.destroy();
+      return out;
     },
   };
 }

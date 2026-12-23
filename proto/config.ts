@@ -1,5 +1,7 @@
 // Scene configuration of the prototype. Tier numbers repeat TIER_SPECS in docs/CONTRACTS.md.
 
+import type { FluidId } from './sim/fluidParams';
+
 export type TierId = 'high' | 'medium';
 export type FabricKind = 'latex' | 'fishnet';
 /** knot: the torus knot in its tube of fabric. patch: a flat stretched span with fixed edges. */
@@ -22,8 +24,7 @@ export const TIERS: Readonly<Record<TierId, TierSpec>> = {
 export const TICK_RATE = 120;
 export const TICKS_PER_FRAME = 2;
 
-/** Default ink and fabric settings from docs/CONTRACTS.md. */
-export const INK = { viscosity: 0.15, stickiness: 0.55, surfaceTension: 0.45, density: 1 };
+/** Default fabric settings from docs/CONTRACTS.md. */
 export const FABRIC_DEFAULTS = { netSize: 0.085, threadThickness: 0.11, stretch: 0.6 };
 export const GRAVITY = 9.8;
 
@@ -32,6 +33,10 @@ export interface SceneConfig {
   readonly scene: SceneKind;
   readonly fabric: FabricKind;
   readonly netSize: number;
+  /** Ink when left out. */
+  readonly fluid?: FluidId;
+  /** Speed that the corrections of one substep may add; for comparisons. */
+  readonly addedSpeed?: number;
   /** A floor and walls under the knot, so that particles stay alive instead of falling out of the scene. */
   readonly tray?: boolean;
   /** Overrides for the gate fallbacks in ARCHITECTURE.md section 6. */

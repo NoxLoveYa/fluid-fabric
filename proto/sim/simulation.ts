@@ -15,7 +15,6 @@ import { simParams, type SimParams } from './params';
 
 export const PATCH_VERTICES = 48;
 export const PATCH_SIZE = 0.6;
-const DISC_REACH = 2.4;
 
 export const ALIVE = 64;
 export const REACHED_OBJECT = 128;
@@ -30,12 +29,16 @@ export interface ParticleState {
   readonly velocity: Float32Array;
 }
 
-/** Offsets of the particles of one nozzle layer, in the plane normal to the y axis. */
+/**
+ * Offsets of the particles of one nozzle layer, in the plane normal to the y axis: a square of four
+ * without its corners. A narrow layer makes the stream leave fast, so that falling stretches it less:
+ * at 2000 particles per second it starts at 2.1 units/s, and layers stay within reach of each other.
+ */
 export function discOffsets(spacing: number): Vec3[] {
   const offsets: Vec3[] = [];
-  for (let x = -2; x <= 2; x++) {
-    for (let z = -2; z <= 2; z++) {
-      if (x * x + z * z <= DISC_REACH ** 2) offsets.push([x * spacing, 0, z * spacing]);
+  for (const x of [-1.5, -0.5, 0.5, 1.5]) {
+    for (const z of [-1.5, -0.5, 0.5, 1.5]) {
+      if (Math.hypot(x, z) < 2) offsets.push([x * spacing, 0, z * spacing]);
     }
   }
   return offsets;
@@ -106,6 +109,7 @@ export class Simulation {
       }
       this.scriptTick++;
     }
+    this.passes.outputs(encoder, this.timer, this.slots);
     this.timer.resolve(encoder);
     this.device.queue.submit([encoder.finish()]);
   }
@@ -172,6 +176,9 @@ export class Simulation {
     this.device.queue.writeBuffer(this.buffers.slotPosition, 0, position);
     this.device.queue.writeBuffer(this.buffers.slotVelocity, 0, velocity);
     this.device.queue.writeBuffer(this.buffers.slotNearest, 0, new Uint32Array(count).fill(0xffffffff));
+    const axes = new Float32Array(count * 4);
+    for (let i = 0; i < count; i++) axes.set([0, 1, 0, 1], i * 4);
+    this.device.queue.writeBuffer(this.buffers.axes, 0, axes);
     this.slots = count;
     this.head = count % this.maxParticles;
     this.emitted += count;
@@ -180,6 +187,7 @@ export class Simulation {
   resetFluid(): void {
     const encoder = this.device.createCommandEncoder();
     encoder.clearBuffer(this.buffers.slotPosition);
+    encoder.clearBuffer(this.buffers.springs);
     this.device.queue.submit([encoder.finish()]);
     this.slots = 0;
     this.head = 0;
@@ -213,6 +221,11 @@ export class Simulation {
     let full = 0;
     for (const n of counts) if (n === NEIGHBOUR_STRIDE - 1) full++;
     return { live, full };
+  }
+
+  /** vec2u: the eight springs of every used slot, as partner word and rest length bits. */
+  async readSprings(): Promise<Uint32Array> {
+    return new Uint32Array(await readBuffer(this.device, this.buffers.springs, Math.max(64, this.slots * 64)));
   }
 
   async readFabric(): Promise<Float32Array> {

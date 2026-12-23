@@ -131,7 +131,7 @@ All end-to-end checks in this line use the real simulation and the stage that is
 - SDF error at 1,000 random surface points is at most one voxel, and the far corners are positive.
 - Every fabric vertex is between 0.005 and 0.2 from the object, except where a sleeve spans a gap, and none is inside it.
 - Rest lengths are positive, and at most 1% of them differ from the median of their family by more than a factor of four.
-- Tiles repeat without a visible step: values on opposite edges differ by at most 2 of 255. Coverage rises steadily from 0 to 1.
+- Tiles repeat without a visible step: in R and A, the step across an edge is no larger than the steps beside it. G and B may jump where the nearest thread changes. Coverage rises steadily from 0 to 1.
 - Each `ObjectLoadErrorCode` is produced by a matching bad file.
 
 End to end: with `sim=stub`, each object loads without errors.
