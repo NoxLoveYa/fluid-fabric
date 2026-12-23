@@ -1,6 +1,6 @@
 // The fabric layer: back faces, front faces and loose threads, plus the fine shadow that belongs on the object.
 
-import { BufferAttribute, BufferGeometry, Group, InstancedBufferGeometry, Mesh, MeshBasicNodeMaterial, type Material } from 'three/webgpu';
+import { BufferGeometry, Group, Mesh, MeshBasicNodeMaterial, type Material } from 'three/webgpu';
 import type { FabricType, Settings } from '../../contracts/settings';
 import type { FabricOutputs, SegmentOutputs } from '../../contracts/simulation';
 import { FINENESS, weaveCells, type WeaveTile } from '../../contracts/weave';
@@ -9,7 +9,8 @@ import { createDecal } from '../scene/decal';
 import type { Openness } from '../scene/object';
 import { createFabricLook, NOISE_CELLS, TEXTILES } from './look';
 import type { ToonLook } from '../toon/look';
-import { clothMaterial, contactMaterial, drawnMaterials, threadMaterial } from './materials';
+import { clothMaterial, contactMaterial, drawnMaterials } from './materials';
+import { createLooseThreads, threadMaterial, type LooseThreads } from './threads';
 import { weaveTextures, type WeaveTextures } from './weave';
 
 export interface FabricLayer {
@@ -40,8 +41,8 @@ export function createFabricLayer(openness: Openness, toon: ToonLook): FabricLay
   let drawn = false;
   /** The materials of the style that is not shown, so that switching back builds nothing. */
   let spare: Record<'back' | 'front' | 'contact' | 'loose', Material> | null = null;
-  let bound: { readonly fabric: FabricOutputs; readonly threads: SegmentOutputs } | null = null;
-  let parts: { readonly back: Mesh; readonly front: Mesh; readonly contact: Mesh; readonly loose: Mesh<InstancedBufferGeometry> } | null = null;
+  let bound: { readonly fabric: FabricOutputs; readonly threads: LooseThreads } | null = null;
+  let parts: { readonly back: Mesh; readonly front: Mesh; readonly contact: Mesh; readonly loose: Mesh } | null = null;
 
   /** New shaders are needed only for another type, other buffers, or a decal that comes or goes. */
   function dress(): void {
@@ -49,16 +50,22 @@ export function createFabricLayer(openness: Openness, toon: ToonLook): FabricLay
     if (spare) for (const material of Object.values(spare)) material.dispose();
     spare = null;
     const maps = { fabric: bound.fabric, decal: printed ? decal : null };
-    const materials: Record<keyof typeof parts, Material> = drawn ? drawnMaterials(look, toon, type, maps, openness) : {
+    const materials: Record<keyof typeof parts, Material> = drawn ? drawnMaterials(look, toon, type, maps, bound.threads.neighbours, openness) : {
       back: clothMaterial(look, type, maps, openness, false),
       front: clothMaterial(look, type, maps, openness, true),
       contact: contactMaterial(look, type, bound.fabric, openness),
-      loose: threadMaterial(look, type, openness),
+      loose: threadMaterial(look, type, bound.threads.neighbours, openness),
     };
     for (const name of Object.keys(parts) as (keyof typeof parts)[]) {
       (parts[name].material as Material).dispose();
       parts[name].material = materials[name];
     }
+    share();
+  }
+
+  /** All strips of the loose threads have one material. */
+  function share(): void {
+    for (const strip of parts!.loose.children as Mesh[]) strip.material = parts!.loose.material;
   }
 
   function show(): void {
@@ -78,6 +85,7 @@ export function createFabricLayer(openness: Openness, toon: ToonLook): FabricLay
       for (const mesh of Object.values(parts)) mesh.material = new MeshBasicNodeMaterial();
       dress();
     } else for (const name of Object.keys(parts) as (keyof typeof parts)[]) parts[name].material = spare[name];
+    share();
     spare = now;
     show();
   }
@@ -106,7 +114,7 @@ export function createFabricLayer(openness: Openness, toon: ToonLook): FabricLay
 
   function release(): void {
     if (!parts) return;
-    for (const { geometry, material } of Object.values(parts)) {
+    for (const { geometry, material } of [...Object.values(parts), ...(parts.loose.children as Mesh[])]) {
       // Disposing a geometry destroys the GPU buffers of its attributes, and most of these belong to the simulation.
       geometry.setIndex(null);
       for (const name of Object.keys(geometry.attributes)) geometry.deleteAttribute(name);
@@ -127,18 +135,18 @@ export function createFabricLayer(openness: Openness, toon: ToonLook): FabricLay
     bind(fabric, threads) {
       release();
       const cloth = clothGeometry(fabric);
+      bound = { fabric, threads: createLooseThreads(threads) };
       parts = {
-        back: new Mesh(cloth), front: new Mesh(cloth), contact: new Mesh(clothGeometry(fabric)), loose: new Mesh(ribbonGeometry(threads)),
+        back: new Mesh(cloth), front: new Mesh(cloth), contact: new Mesh(clothGeometry(fabric)), loose: bound.threads.mesh,
       };
-      bound = { fabric, threads };
       dress();
       if (last) resize(last);
-      Object.values(parts).forEach((mesh, order) => {
+      Object.values(parts).forEach((mesh, order) => mesh.traverse((part) => {
         // Three.js cannot see bounds that the simulation writes.
-        mesh.frustumCulled = false;
-        mesh.receiveShadow = true;
-        mesh.renderOrder = order;
-      });
+        part.frustumCulled = false;
+        part.receiveShadow = true;
+        part.renderOrder = order;
+      }));
       parts.contact.renderOrder = -1;
       parts.contact.receiveShadow = false;
       parts.front.castShadow = true;
@@ -188,10 +196,7 @@ export function createFabricLayer(openness: Openness, toon: ToonLook): FabricLay
     },
 
     update() {
-      if (parts && bound && !bound.threads.drawArgs) {
-        parts.loose.geometry.instanceCount = bound.threads.count;
-        parts.loose.visible = bound.threads.count > 0;
-      }
+      bound?.threads.update();
     },
 
     dispose() {
@@ -207,16 +212,5 @@ function clothGeometry(fabric: FabricOutputs): BufferGeometry {
   const geometry = new BufferGeometry();
   geometry.setIndex(fabric.index);
   for (const name of ['gridUv', 'position', 'normal', 'tangent', 'strain'] as const) geometry.setAttribute(name, fabric[name]);
-  return geometry;
-}
-
-/** One quad per piece, as the indirect arguments of the simulation expect. */
-function ribbonGeometry({ a, b, drawArgs }: SegmentOutputs): InstancedBufferGeometry {
-  const geometry = new InstancedBufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0]), 3));
-  geometry.setIndex([0, 1, 2, 0, 2, 3]);
-  geometry.setAttribute('endA', a);
-  geometry.setAttribute('endB', b);
-  if (drawArgs) geometry.setIndirect(drawArgs);
   return geometry;
 }

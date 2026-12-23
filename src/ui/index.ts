@@ -50,6 +50,7 @@ export function createInterface({ store, state, actions, adapter, onCovered }: P
 
   followScene(store, drops.paint);
   keepKeysForTheScene(root);
+  frameKeyboardFocus(document.querySelector<HTMLElement>('#scene')!);
   root.append(
     el('header', { class: 'corner' }, el('h1', {}, 'Fluid Fabric'), library),
     el('div', { class: 'dock' }, gauge.element, hint.element, toolbar.element),
@@ -132,4 +133,19 @@ function keepKeysForTheScene(root: HTMLElement): void {
     event.preventDefault();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   });
+}
+
+/**
+ * The frame around the scene tells where the keys go, for whoever got there by keyboard. After a click, the browser would show
+ * it at the first shortcut and keep it while the mouse is used, so this decides when the focus arrives.
+ */
+function frameKeyboardFocus(scene: HTMLElement): void {
+  let returns = false;
+  scene.addEventListener('focus', () => {
+    if (!returns) scene.classList.toggle('keyboard', scene.matches(':focus-visible'));
+    returns = false;
+  });
+  // The scene stays the active element while another window has the focus, and gets it back as it was.
+  scene.addEventListener('blur', () => { returns = document.activeElement === scene; });
+  for (const use of ['pointerdown', 'wheel']) scene.addEventListener(use, () => scene.classList.remove('keyboard'), { passive: true });
 }

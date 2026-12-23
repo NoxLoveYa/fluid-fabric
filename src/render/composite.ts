@@ -106,13 +106,22 @@ function withoutFluid({ base, cloth }: CompositeInput): Node<'vec4'> {
   return vec4(over(texture(cloth.texture, screenUV), texture(base.texture, screenUV).rgb), 1);
 }
 
+/**
+ * A layer of a drawing. Its edges have as many steps as the layer has samples, and with hard contrasts all along a thin line
+ * they hop when the view turns slowly. Four more places within the pixel let them glide, and keep the line crisp.
+ */
+function gliding(layer: Texture, picture: Node<'vec2'>): Node<'vec4'> {
+  const taps = [[0.5, 0.2], [-0.2, 0.5], [-0.5, -0.2], [0.2, -0.5]].map(([x, y]) => texture(layer, screenUV.add(vec2(x!, y!).div(picture))).level(float(0)));
+  return taps.reduce<Node<'vec4'>>((sum, tap) => sum.add(tap), vec4(0)).mul(0.25);
+}
+
 /** Object and backdrop with their lines. */
 function drawnBase({ base, fluid, toon }: CompositeInput): Node<'vec3'> {
-  return mix(texture(base.texture, screenUV).level(float(0)).rgb, toon.ink, objectLines(toon, base.texture, fluid.look.picture));
+  return mix(gliding(base.texture, fluid.look.picture).rgb, toon.ink, objectLines(toon, base.texture, fluid.look.picture));
 }
 
 function drawnWithoutFluid(input: CompositeInput): Node<'vec4'> {
-  return Fn(() => vec4(over(texture(input.cloth.texture, screenUV), drawnBase(input)), 1))();
+  return Fn(() => vec4(over(gliding(input.cloth.texture, input.fluid.look.picture), drawnBase(input)), 1))();
 }
 
 /** Two strips inside the outline of the fluid that have the same width everywhere: a thin one towards the light, and one all around. */
@@ -132,7 +141,7 @@ function withFluid(input: CompositeInput, drawn: boolean): Node<'vec4'> {
   const { look } = fluid;
   return Fn(() => {
     const pixel = ivec2(screenCoordinate.xy);
-    const fabric = texture(cloth.texture, screenUV).level(float(0)).toVar();
+    const fabric = (drawn ? gliding(cloth.texture, look.picture) : texture(cloth.texture, screenUV).level(float(0))).toVar();
     const onScreen = screenUV.mul(2).sub(1).mul(vec2(1, -1)).mul(look.tangent).toVar();
     const placeAt = (distance: Node<'float'>) => look.cameraWorld.mul(vec4(onScreen.mul(distance), distance.negate(), 1)).xyz;
     const objectAt = distanceAt(base.depthTexture!, pixel, look.planes).toVar();

@@ -119,6 +119,8 @@ export function createObjectLayer(decal: Decal, openness: Openness, toon: ToonLo
   const rise = ring.reduce<Node<'vec3'>>((sum, { way, value }) => sum.add(way.mul(value.a)), vec3(0)).div(8 * (FILM[1] - FILM[0]) * 16).toVar();
   const lean = rise.mul(min(FILM_LEAN, length(rise)).div(max(length(rise), 1e-4))).mul(bank);
   const filmNormal = transformNormalToView(normalize(normal.sub(lean))).toVar();
+  // The round edge shows in its reflections. In the light on the paint it would be a grey line on the shaded side.
+  const paintNormal = transformNormalToView(normalize(normal.sub(lean.mul(0.25))));
   // Seen from far away the round edge is a pixel wide, and a sharp highlight on it would break into dots.
   const spread = dot(dFdx(filmNormal), dFdx(filmNormal)).add(dot(dFdy(filmNormal), dFdy(filmNormal))).mul(0.5).min(0.3).mul(bank).mul(cover);
   const base = mix(color, mark.rgb, printed);
@@ -127,7 +129,8 @@ export function createObjectLayer(decal: Decal, openness: Openness, toon: ToonLo
   // opaque fluid hides the paint.
   const opacity = opacityOf(fluids, pigment).toVar();
   const hue = pigment.div(max(max(pigment.x, pigment.y), max(pigment.z, 0.02))).max(0.03);
-  const glass = base.mul(hue.pow(vec3(cover.mul(opacity.mul(1.6).min(1)).mul(0.75))));
+  // A pale fluid on pale paint must not get darker than both.
+  const glass = max(base.mul(hue.pow(vec3(cover.mul(opacity.mul(1.6).min(1)).mul(0.75)))), min(base, pigment));
   const hides = cover.mul(cover).mul(smoothstep(0.15, 0.7, opacity)).mul(0.96).toVar();
   const colored = mix(glass, pigment, hides);
   const mirrored = positionWorldDirection.reflect(normalWorld);
@@ -140,7 +143,7 @@ export function createObjectLayer(decal: Decal, openness: Openness, toon: ToonLo
   material.specularIntensityNode = open;
   material.clearcoatNode = max(clearcoat, cover).mul(open);
   material.clearcoatRoughnessNode = spread.add(COAT_ROUGHNESS ** 4).pow(0.25);
-  material.normalNode = filmNormal;
+  material.normalNode = paintNormal;
   material.clearcoatNormalNode = filmNormal;
   material.aoNode = openness.diffuse(positionLocal, normal);
 

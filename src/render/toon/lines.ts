@@ -16,9 +16,12 @@ export function objectLines(look: ToonLook, base: Texture, picture: Node<'vec2'>
   const at = (x: number, y: number, reach: Float) => texture(base, screenUV.add(vec2(x, y).mul(reach).div(picture))).level(float(0)).a;
   const pixel = ivec2(screenCoordinate.xy);
   const here = texture(base).load(pixel).a.toVar();
-  // The line gets heavier towards the backdrop only. Where it ends at the object, both are mixed already.
-  const beside = around(8).map(([x, y]) => at(x, y, look.line.mul(0.3))).reduce<Float>((a, b) => max(a, b), float(0));
-  const silhouette = smoothstep(0, LINE, beside).mul(here.lessThanEqual(LINE).select(1, 0));
+  // The line gets heavier towards the backdrop only. Towards the object it ends with the share of the object in the pixel.
+  // An edge has only as many steps as the layer has samples, and hops from one to the next when the view turns. The average
+  // of a ring has many more, so the line glides.
+  const ring = around(8).map(([x, y]) => min(at(x, y, look.line.mul(0.3).add(0.6)), LINE));
+  const beside = ring.reduce<Float>((a, b) => a.add(b), min(here, LINE)).div(9);
+  const silhouette = smoothstep(0, 0.62, beside).mul(here.sub(SOLID).div(LINE - SOLID).clamp(0, 1));
 
   const crease = float(0).toVar();
   If(look.creases.greaterThan(0), () => {

@@ -1,27 +1,25 @@
-// The three materials of the fabric: its two sides, the fine shadow that it throws on the object, and loose threads.
+// The materials of the fabric: its two sides and the fine shadow that it throws on the object. Loose threads are in threads.ts.
 
-import { BackSide, Color, DoubleSide, FrontSide, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, type Material, type Node } from 'three/webgpu';
+import { BackSide, Color, FrontSide, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, type Material, type Node } from 'three/webgpu';
 import {
-  attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cos, cross, dFdx, dFdy, dot, float, fwidth, length, max, min, mix,
-  bool, normalize, output, positionGeometry, positionLocal, positionWorld, screenSize, sin, smoothstep, sqrt, texture, varying, vec2, vec3,
-  vec4,
+  attribute, bool, cameraPosition, cameraViewMatrix, dFdx, dFdy, dot, float, max, mix, normalize, output, positionLocal, positionWorld, smoothstep, texture,
+  varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import type { FabricType } from '../../contracts/settings';
 import type { FabricOutputs } from '../../contracts/simulation';
 import type { Openness } from '../scene/object';
-import { TEXTILES, type FabricLook } from './look';
+import type { FabricLook } from './look';
 import { drawnClothMaterial, drawnThreadMaterial } from '../toon/cloth';
 import { clothHullMaterial } from '../toon/hull';
 import type { ToonLook } from '../toon/look';
 import { clothFrame, fabricSurface, weaveAt, type FabricMaps } from './surface';
+import { ribbon, type Neighbours } from './threads';
 import { threadHalfWidth } from './weave';
 
 /** Distance between the resting fabric and the object. */
 const GAP = 0.012;
 /** How far a torn edge bends away from the object. */
 const CURL = 0.028;
-/** How far a loose thread swings to its sides. */
-const WAVE = 0.0075;
 /** Cloth this far from the object counts as lifted, and throws its shadow through the shadow map: from, to. */
 const LIFTED = [0.022, 0.042] as const;
 
@@ -96,7 +94,7 @@ export function contactMaterial(look: FabricLook, type: FabricType, fabric: Fabr
 }
 
 /** The same four for the drawn style. The fine shadow gives way to the line around lifted cloth. */
-export function drawnMaterials(look: FabricLook, toon: ToonLook, type: FabricType, maps: FabricMaps, openness: Openness): Record<'back' | 'front' | 'contact' | 'loose', Material> {
+export function drawnMaterials(look: FabricLook, toon: ToonLook, type: FabricType, maps: FabricMaps, neighbours: Neighbours, openness: Openness): Record<'back' | 'front' | 'contact' | 'loose', Material> {
   const cloth = (front: boolean) => {
     const material = drawnClothMaterial(look, toon, type, maps, openness, front);
     material.positionNode = tight(openness);
@@ -106,7 +104,7 @@ export function drawnMaterials(look: FabricLook, toon: ToonLook, type: FabricTyp
   };
   return {
     back: cloth(false), front: cloth(true), contact: clothHullMaterial(toon, type, maps.fabric, openness),
-    loose: drawnThreadMaterial(look, toon, ribbon()),
+    loose: drawnThreadMaterial(look, toon, ribbon(look, type, neighbours)),
   };
 }
 
@@ -115,53 +113,3 @@ function tight(openness: Openness): Node<'vec3'> {
   const outward = attribute('normal', 'vec4').xyz;
   return curled().sub(outward.mul(smoothstep(0.032, 0.014, openness.distance(positionLocal)).mul(GAP - 0.0045)));
 }
-
-/** Ribbons that always face the camera and are lit like round threads. */
-export function threadMaterial(look: FabricLook, type: FabricType, openness: Openness): MeshPhysicalNodeMaterial {
-  const material = new MeshPhysicalNodeMaterial({ side: DoubleSide, transparent: true, premultipliedAlpha: true, forceSinglePass: true });
-  material.name = 'loose-thread';
-  material.userData.cloth = true;
-  const { position, x, share, axis, side } = ribbon();
-  material.positionNode = position;
-  const [worldAxis, worldSide] = [normalize(varying(axis)), normalize(varying(side))];
-  const front = cross(worldAxis, worldSide);
-  const toward = front.mul(dot(front, cameraPosition.sub(positionWorld)).sign());
-  const textile = TEXTILES[type];
-  const normal = normalize(worldSide.mul(x).add(toward.mul(sqrt(max(x.mul(x).oneMinus(), 0)))));
-  const cover = strokeOf(x, share).toVar();
-  material.colorNode = vec4(look.color, 1);
-  material.roughnessNode = mix(textile.roughness[0], textile.roughness[1], look.sheen);
-  material.normalNode = toView(normal);
-  material.aoNode = openness.diffuse(positionWorld, toward);
-  material.outputNode = vec4(output.rgb.mul(cover), cover);
-  return material;
-}
-
-/** Where a piece of a loose thread lies, and how much of a pixel it covers. */
-function ribbon() {
-  const a = attribute('endA', 'vec4');
-  const b = attribute('endB', 'vec4');
-  // Yarn that comes out of a weave stays wavy. Both ends of a piece move by their place, so that the pieces stay joined.
-  const wavy = (point: Node<'vec3'>) => {
-    const phase = point.y.mul(64).add(point.x.add(point.z).mul(40));
-    return point.add(vec3(sin(phase), sin(phase.mul(0.7)).mul(0.4), cos(phase)).mul(WAVE));
-  };
-  const [from, to] = [wavy(a.xyz).toVar(), wavy(b.xyz).toVar()];
-  const along = to.sub(from);
-  const span = max(length(along), 1e-6);
-  const axis = along.div(span);
-  const middle = mix(from, to, 0.5);
-  const toEye = cameraPosition.sub(middle);
-  const side = normalize(cross(axis, toEye).add(1e-7));
-  /** Size of one pixel at the thread. */
-  const pixel = length(toEye).mul(2).div(cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y.mul(screenSize.y));
-  const radius = a.w.mul(0.9);
-  const drawn = max(radius, pixel.mul(0.9));
-  // The pieces overlap a little, so that no gap opens at a bend.
-  const reach = positionGeometry.y.sub(0.5).mul(span.add(drawn.mul(0.8)));
-  const position = middle.add(axis.mul(reach)).add(side.mul(positionGeometry.x.mul(drawn)));
-  const x = varying(positionGeometry.x);
-  const share = varying(radius.div(drawn).mul(b.w));
-  return { position, x, share, axis, side, cover: strokeOf(x, share).toVar() };
-}
-const strokeOf = (x: Node<'float'>, share: Node<'float'>) => smoothstep(1, min(fwidth(x), 1).oneMinus(), x.abs()).mul(share);
