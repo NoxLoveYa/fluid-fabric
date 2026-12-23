@@ -54,8 +54,7 @@ for (const tier of ['high', 'medium'] as const) {
 
       expect([...errors, ...measured.errors]).toEqual([]);
       for (const part of [measured.rest, measured.rip, measured.torn]) expect(part.samples).toBeGreaterThan(60);
-      // Medium rips much less than High with the same pull.
-      expect(measured.cells[1]! - measured.cells[0]!, 'cells that died while the rip was timed').toBeGreaterThan(5);
+      expect(measured.cells[1]! - measured.cells[0]!, 'cells that died while the rip was timed').toBeGreaterThan(20);
       if (tier === 'high') {
         for (const [name, part] of Object.entries({ rest: measured.rest, rip: measured.rip, torn: measured.torn })) {
           expect(part.median, `ms of fabric passes per tick, ${name}`).toBeLessThanOrEqual(0.45);

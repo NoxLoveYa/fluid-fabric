@@ -65,8 +65,8 @@ fn outward(at: vec2i) -> vec3f {
   return n / max(length(n), 1e-12);
 }
 
-// Under a grab, one rip starts on a flank of the tent along one direction of the threads, which the grabbed vertex
-// chooses, and it starts in the threads that run from the tip, so that the slit runs across them and not around the tip.
+// Under a grab, one rip starts on a flank of the tent, in the threads that run from the tip, so that the slit runs
+// across them and not around the tip. The first thread to give settles the direction for the stroke.
 fn mayStart(at: vec2i, family: u32) -> bool {
   for (var t = 0u; t < params.counts.x; t++) {
     if (params.tools[t].info.x != GRAB) { continue; }
@@ -84,10 +84,8 @@ fn mayStart(at: vec2i, family: u32) -> bool {
     let offset = vec2f(d) * vec2f(rest[6u * pinched], params.cloth.x);
     let far = length(offset);
     if (far < START.x || far > START.y) { return false; }
-    let choice = hash(pinched, 7u);
-    var axis = select(0u, 1u, choice >= 0.5);
-    if (rule.ladder == 1u) { axis = 0u; }
-    return family == axis && abs(offset[axis]) > FLANK * far;
+    if (rule.ladder == 1u && family != 0u) { return false; }
+    return abs(offset[family]) > FLANK * far;
   }
   // No tool holds: a new rip may start, unless the fabric is on its way home.
   return params.cloth.y <= 0.0 || params.cloth.y >= GOING_HOME;
