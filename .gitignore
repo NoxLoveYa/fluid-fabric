@@ -2,3 +2,8 @@ node_modules/
 dist/
 .vite/
 *.log
+artifacts/
+test-results/
+playwright-report/
+blob-report/
+coverage/

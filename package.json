@@ -1,0 +1,30 @@
+{
+  "name": "fluid-fabric",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "playwright test --project=e2e --pass-with-no-tests",
+    "perf": "playwright test --project=perf"
+  },
+  "dependencies": {
+    "three": "0.188.0",
+    "three-mesh-bvh": "0.10.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "22.20.8",
+    "@types/three": "0.188.0",
+    "@webgpu/types": "0.1.74",
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  }
+}
