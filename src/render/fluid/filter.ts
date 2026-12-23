@@ -13,8 +13,8 @@ import { within } from './shapes';
 type Float = Node<'float'>;
 
 /** Samples to either side of the wide passes. */
-const WIDE = 9;
-const FINE = 5;
+const WIDE = 8;
+const FINE = 4;
 /** The wide pass reads as far as this many times the width of the blur. */
 const REACH = 2.2;
 /** Two surfaces are different strands when they are this many radii apart. */

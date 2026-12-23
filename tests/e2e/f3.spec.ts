@@ -108,6 +108,22 @@ for (const backend of BACKENDS) {
       expect(widths.edge).toBeLessThanOrEqual(4);
     });
 
+    test('white fluid has no black dots', async ({ page }) => {
+      const { noErrors } = await open(page, server, backend);
+      await patch(page, { 'fluid.glue.color': '#ffffff', 'fluid.glue.transparency': 0 });
+      await look(page, ...BESIDE);
+      await show(page, 'rope', GLUE, tierOf(backend));
+      await advance(page, 3);
+      const dark = await page.evaluate(async () => {
+        const { width, height, data } = await window.fluidChecks!.pixels();
+        let count = 0;
+        for (let y = 0; y < height; y++) for (let x = Math.floor(width / 3); x < (width * 2) / 3; x++) if (data[(y * width + x) * 4 + 1]! < 25) count++;
+        return count;
+      });
+      await noErrors();
+      expect(dark).toBe(0);
+    });
+
     test('fluid in front covers the fabric, fluid behind shows only through the openings', async ({ page }) => {
       const { noErrors } = await open(page, server, backend);
       await patch(page, { 'fluid.ink.color': '#e01010', 'fluid.ink.transparency': 0 });
