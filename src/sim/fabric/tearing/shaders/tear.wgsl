@@ -18,6 +18,11 @@ struct Rule {
 @group(0) @binding(3) var<storage, read> rest: array<f32>;
 @group(0) @binding(6) var<uniform> rule: Rule;
 
+/**
+ * A thread is measured as at least this share of its length in the settled shape. Where an object leaves threads
+ * stretched from the start, as at the rim of an open one, that stretch must not tear them.
+ */
+const SETTLED = 0.6;
 /** Spread of the strength of whole fabric. */
 const FLAWS = 0.06;
 /** How far from the pinched point a rip may start: not so near that it cuts a cap off the tip. */
@@ -27,8 +32,12 @@ const FLANK = 0.6;
 /** A thread over its limit takes damage at least as fast as one this far over it, or a rip would hang for seconds. */
 const SLOWEST = 0.2;
 /** A long pull rips what a short one of the same stretch would not: up to this share more, between these lengths. */
-const HAUL = 0.25;
-const HAULS = vec2f(0.35, 1.1);
+const HAUL = 0.6;
+const HAULS = vec2f(0.55, 1.6);
+/** A grab that pushes this far into the object rips nothing: what it stretches is pressed against it. */
+const PUSH = 0.1;
+/** Seconds after a release in which the fabric finds its way home, partly through the object: no rip starts then. */
+const GOING_HOME = 2.5;
 /** A free piece this far down has left the scene. */
 const OUT_OF_SIGHT = -2.2;
 /** How much less loose each ring of vertices around a tear is, of 127. */
@@ -41,12 +50,24 @@ fn hash(a: u32, b: u32) -> f32 {
   return f32((n >> 22u) ^ n) / 4294967295.0;
 }
 
+// The normal of the settled shape at a place, away from the object.
+fn outward(at: vec2i) -> vec3f {
+  let home = vertexAt(at);
+  var ends = array<i32, 4>(vertexAt(at + vec2i(1, 0)), vertexAt(at - vec2i(1, 0)), vertexAt(at + vec2i(0, 1)), vertexAt(at - vec2i(0, 1)));
+  for (var k = 0; k < 4; k++) {
+    if (ends[k] < 0) { ends[k] = home; }
+  }
+  let n = cross(anchor[ends[0]].xyz - anchor[ends[1]].xyz, anchor[ends[2]].xyz - anchor[ends[3]].xyz);
+  return n / max(length(n), 1e-12);
+}
+
 // Under a grab, one rip starts on a flank of the tent along one direction of the threads, which the grabbed vertex
 // chooses, and it starts in the threads that run from the tip, so that the slit runs across them and not around the tip.
 fn mayStart(at: vec2i, family: u32) -> bool {
   for (var t = 0u; t < params.counts.x; t++) {
     if (params.tools[t].info.x != GRAB) { continue; }
     let pinched = params.tools[t].info.y;
+    if (dot(params.tools[t].centre.xyz - anchor[pinched].xyz, outward(placeOf(pinched))) < -PUSH) { return false; }
     var d = at - placeOf(pinched);
     let size = vec2i(params.grid.xy);
     if (d.x > size.x / 2) { d.x -= size.x; }
@@ -63,7 +84,8 @@ fn mayStart(at: vec2i, family: u32) -> bool {
     if (rule.ladder == 1u) { axis = 0u; }
     return family == axis && abs(offset[axis]) > FLANK * far;
   }
-  return true;
+  // No tool holds: a new rip may start, unless the fabric is on its way home.
+  return params.cloth.y <= 0.0 || params.cloth.y >= GOING_HOME;
 }
 
 // The longest pull of the grabs in use.
@@ -113,7 +135,8 @@ fn fatigue(@builtin(global_invocation_id) id: vec3u) {
     } else if (rip != 0u || !mayStart(at, family)) {
       continue;
     }
-    let excess = pulled * distance(position[other].xyz, position[v].xyz) / restLength / limit - 1.0;
+    let measured = max(restLength, SETTLED * distance(anchor[other].xyz, anchor[v].xyz));
+    let excess = pulled * distance(position[other].xyz, position[v].xyz) / measured / limit - 1.0;
     if (excess > worst) {
       worst = excess;
       broken = bit;
