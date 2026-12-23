@@ -10,6 +10,7 @@ Updated 2026-12-23. Work is in progress.
 - C0: contracts, stub simulation and shell. `npm run dev`, then open `/?sim=stub`.
 - S1: five objects, GLB and OBJ upload, fabric grid, distance field in a worker and five weave tiles. Known: on an open uploaded shell, such as a bowl, the fabric has jagged steps at the rim and touches the shell.
 - F1: stage, six environments, object material, decals and backgrounds. Shadow, object and placeholder layers take 1.12 to 1.15 ms at 2560 x 1440, above the 1.0 ms budget; F4 brings that down.
+- F2: the look of five fabrics, with strain, torn edges, stains, film and decal. The whole frame takes 0.79 to 0.97 ms at 2560 x 1440 with the coarse mesh of the stub; measure again with the real fabric. Open: nylon looks like a glaze from far away, and the knit loops look like crochet.
 - F5: tools, settings panel, input, shortcuts and screen states.
 
 ## Running
@@ -17,10 +18,10 @@ Updated 2026-12-23. Work is in progress.
 | Part | Worktree | Branch |
 |---|---|---|
 | S2 | `C:\bs\bs-projects\wt\ff-sim` | `s2-fabric` |
-| F2 | `C:\bs\bs-projects\wt\ff-render` | `f2-fabric` |
+| F3 | `C:\bs\bs-projects\wt\ff-render` | `f3-fluid` |
 | F6 | `C:\bs\bs-projects\wt\ff-ui` | `f6-library` |
 
-F3 waits for F2.
+The prototype keeps the old `threadHalfWidth`. S4 must use the one in `src/contracts/weave.ts`.
 
 ## Known weaknesses of the prototype, for S3, S4 and F3
 

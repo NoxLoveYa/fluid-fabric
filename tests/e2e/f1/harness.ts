@@ -3,7 +3,10 @@
 
 import { loadObject, loadWeaveTile } from '../../../src/app/loadObject';
 import { createGpuContext } from '../../../src/app/gpuContext';
+import { AppState } from '../../../src/app/appState';
 import { gravityOf, PointerQueue } from '../../../src/app/frameInput';
+import type { OrbitCamera } from '../../../src/app/orbitCamera';
+import type { SceneInput } from '../../../src/app/sceneInput';
 import { collectErrors, installTestHook } from '../../../src/app/testHook';
 import { defaultSettings, SETTINGS_SCHEMA, type SettingKey, type SettingsPatch } from '../../../src/contracts/settings';
 import { createStage } from '../../../src/render';
@@ -61,7 +64,14 @@ function frame(deltaSeconds: number): void {
 }
 
 installTestHook({
-  context, canvas, settings, pointers, patchSettings, frame, settled: async () => {},
+  context, canvas, settings, state: new AppState(), patchSettings, frame, settled: async () => {},
+  input: { push: (sample, tool) => pointers.push(sample, tool) } as SceneInput,
+  camera: {
+    set(position, target) {
+      current.stage.camera.position.set(...position);
+      current.stage.camera.lookAt(...target);
+    },
+  } as OrbitCamera,
   get stage() {
     return current.stage;
   },
