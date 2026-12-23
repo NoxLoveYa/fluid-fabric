@@ -42,6 +42,20 @@ describe('between', () => {
 });
 
 describe('Nozzle', () => {
+  it('passes on the motion of the nozzle, but not from before a pour or across a jump to another arc', () => {
+    const nozzle = new Nozzle();
+    const ring = new SlotRing(10_000);
+    const out = new ArrayBuffer(EMISSION_FLOATS * 4);
+    const drift = (x: number) => {
+      nozzle.emit(out, 0, { ...stream, position: [x, 1, 0] }, ring, SPACING, 1 / 60);
+      return new Float32Array(out)[12 + MAX_DISC * 4]!;
+    };
+    expect(drift(0)).toBe(0);
+    expect(drift(0.01)).toBeCloseTo(0.6, 5);
+    expect(drift(0.5)).toBe(0);
+    nozzle.stop();
+    expect(drift(0.51)).toBe(0);
+  });
   it('emits one layer for each spacing that the stream has travelled', () => {
     const nozzle = new Nozzle();
     const ring = new SlotRing(65536);

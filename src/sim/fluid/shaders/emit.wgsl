@@ -5,6 +5,7 @@ struct Emission {
   nozzle: vec4f,     // origin, speed
   direction: vec4f,  // direction of the stream, distance the newest layer has travelled
   disc: array<vec4f, 96>,
+  drift: vec4f,      // velocity of the nozzle
 }
 
 @group(0) @binding(1) var<storage, read_write> particlePosition: array<vec4f>;  // position, mass share; 0 is dead
@@ -25,9 +26,10 @@ fn emit(@builtin(global_invocation_id) id: vec3u) {
   let offset = emission.disc[k % layer];
   let along = emission.direction.w + (f32(k / layer) + offset.w) * spacing;
   let jitter = (random3(slot ^ params.counts.z) - 0.5) * 0.1 * spacing;
-  // A particle born this far down the stream has been falling since it passed the nozzle.
+  // A particle born this far down the stream has been falling since it passed the nozzle, where the nozzle was then.
   let age = along / max(emission.nozzle.w, 0.1);
-  let p = emission.nozzle.xyz + emission.direction.xyz * along + 0.5 * age * age * params.gravity.xyz + offset.xyz + jitter;
+  let p = emission.nozzle.xyz - age * emission.drift.xyz + emission.direction.xyz * along
+    + 0.5 * age * age * params.gravity.xyz + offset.xyz + jitter;
   // The new generation lets the springs that pointed here notice that their partner was replaced.
   let generation = (particleFlags[slot] + GENERATION_ONE) & GENERATION_MASK;
   for (var s = 0u; s < 8u; s++) { springs[slot * 8u + s] = vec2u(0u); }

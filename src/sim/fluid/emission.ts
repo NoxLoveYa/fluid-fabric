@@ -6,10 +6,12 @@ import type { Vec3 } from '../../contracts/simulation';
 
 /** Room for offsets in the `Emission` uniform of shaders/emit.wgsl. */
 export const MAX_DISC = 96;
-/** Four words, the nozzle, the direction, and the offsets. */
-export const EMISSION_FLOATS = 12 + MAX_DISC * 4;
+/** Four words, the nozzle, the direction, the offsets, and the motion of the nozzle. */
+export const EMISSION_FLOATS = 16 + MAX_DISC * 4;
 export const EMISSION_BYTES = EMISSION_FLOATS * 4;
 const EMIT_WORKGROUP = 64;
+/** A nozzle that moves farther than this in one substep, in spacings, has jumped to another arc: it leaves no trail. */
+const JUMP = 4;
 
 /**
  * Places of the particles of one layer, in units of the spacing, across a stream of the given radius. Narrow, so that
@@ -95,10 +97,13 @@ export function between(from: Stream, to: Stream, share: number): Stream {
 export class Nozzle {
   /** Distance that the stream has travelled since its newest layer. */
   private travelled = 0;
+  /** Where the nozzle was a substep ago, while the pour goes on. */
+  private last: Vec3 | null = null;
 
   /** The pour ended; the next one starts with a whole layer at once. */
   stop(): void {
     this.travelled = 0;
+    this.last = null;
   }
 
   /**
@@ -107,6 +112,10 @@ export class Nozzle {
    */
   emit(out: ArrayBuffer, at: number, stream: Stream, ring: SlotRing, spacing: number, dt: number): number {
     const disc = discOffsets(stream.radius, spacing);
+    const from = this.last ?? stream.position;
+    this.last = stream.position;
+    const moved = stream.position.map((p, k) => p - from[k]!);
+    const drift = Math.hypot(...moved) > JUMP * spacing ? [0, 0, 0] : moved.map((m) => m / dt);
     this.travelled += stream.speed * dt;
     const layers = Math.floor(this.travelled / spacing);
     this.travelled -= layers * spacing;
@@ -123,6 +132,7 @@ export class Nozzle {
       const offset = across.map((a, k) => (a * x + over[k]! * z) * spacing);
       floats.set([...offset, ahead], 12 + i * 4);
     });
+    floats.set([...drift, 0], 12 + MAX_DISC * 4);
     return Math.ceil(count / EMIT_WORKGROUP);
   }
 }
