@@ -39,9 +39,10 @@ Updated 2026-12-23. Work is in progress.
 |---|---|---|
 | S8a: feel of the default scene, on the GPU | `C:\bs\bs-projects\wt\ff-ui` | `s8a-feel` |
 | F10: last faults of threads, glue strands, specks and blur | `C:\bs\bs-projects\wt\ff-render` | `f10-last-faults` |
+| S7e: the net on the balloon dog, on the CPU | `C:\bs\bs-projects\wt\ff-p1` | `s7e-cpu-finish` |
 | S7d: CPU maps, object film and Wipe | `C:\bs\bs-projects\wt\ff-sim` | `s7d-cpu-maps` |
 
-After these: S7e (S8a rules and the balloon dog on the CPU), S8b (budgets, tiers, soak), F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
+After these: S7f (S8a rules on the CPU), S8b (budgets, tiers, soak), F7, then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
 
 ## Notes for later parts
 
