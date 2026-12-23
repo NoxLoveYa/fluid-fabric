@@ -148,7 +148,7 @@ export class Nozzle {
       const offset = across.map((a, k) => (a * x + over[k]! * z) * spacing);
       floats.set([...offset, ahead], 12 + i * 4);
     });
-    floats.set([...drift, 0], 12 + MAX_DISC * 4);
+    floats.set([...drift, step], 12 + MAX_DISC * 4);
     return Math.ceil(count / EMIT_WORKGROUP);
   }
 }

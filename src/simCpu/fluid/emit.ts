@@ -63,10 +63,10 @@ export class Emitter {
     const { position, velocity, mass, flags } = particles;
     for (let k = 0; k < count; k++) {
       const slot = (first + k) % ring.budget;
-      // Every particle of the cross-section runs ahead of its layer by its own share of the spacing, so that the
+      // Every particle of the cross-section runs ahead of its layer by its own share of the step, so that the
       // falling stream stretches into an even thread instead of rings.
       const offset = 12 + (k % layer) * 4;
-      const along = travelled + (Math.floor(k / layer) + floats[offset + 3]!) * spacing;
+      const along = travelled + (Math.floor(k / layer) + floats[offset + 3]!) * floats[drift + 3]!;
       // A particle born this far down the stream has been falling since it passed the nozzle.
       const age = along / Math.max(speed, 0.1);
       for (let axis = 0; axis < 3; axis++) {
