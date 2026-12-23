@@ -27,6 +27,8 @@ const OPENING = 0.11;
 /** Largest radius of a disc, as a share of the height of the picture. */
 export const LARGEST = 0.034;
 const SAMPLES = 44;
+/** The near layer comes in over these radii. The sharp picture has to go at the same pace, or the backdrop would show through. */
+const NEAR = [1, 2.5] as const;
 /** Half-size pixels on one side of a tile. */
 const TILE = 8;
 
@@ -102,15 +104,19 @@ export function createDepthOfField(source: Texture, distance: (pixel: Node<'ivec
     return vec4(most, 0, 0, 1);
   })();
 
-  /** A shader can return one value, so the second one leaves it through a variable. */
+  /**
+   * A shader can return one value, so the second one leaves it through a variable. Sums have to be made in it as well: three.js
+   * takes a local variable that only this one reads for unused, and leaves its sums out.
+   */
   const nearLayer = property('vec4', 'nearLayer');
   const layers = Fn(() => {
     const here = load(targets.half.texture, pixel, half).toVar();
     const nearby = texture(targets.spread.texture, screenUV).r;
     // Radii are in pixels of the whole picture.
     const radius = max(here.a.abs(), nearby).toVar();
-    const behind = vec4(here.rgb, 1).mul(0.02).toVar();
-    const near = vec4(0).toVar();
+    // Few samples lie inside of a small disc when something near widens the search, so the pixel itself counts as one.
+    const behind = vec4(here.rgb, 1).mul(select(here.a.lessThan(-0.75), 0.02, 1)).toVar();
+    nearLayer.assign(vec4(0));
     If(radius.greaterThan(0.75), () => {
       const own = max(here.a, 0).toVar();
       const inFront = here.a.lessThan(-0.75).toVar();
@@ -120,16 +126,16 @@ export function createDepthOfField(source: Texture, distance: (pixel: Node<'ivec
         const tap = texture(targets.half.texture, screenUV.add(offset.div(size))).level(float(0)).toVar();
         const from = offset.length().toVar();
         // A disc covers this pixel when it is larger than the way to it. Behind a sharp thing nothing may take its colour.
-        // Through something near, whatever is not near itself shows.
-        const wide = select(inFront, tap.a.add(1).clamp(0, 1), smoothstep(0.4, 1.6, tap.a).mul(min(tap.a, own).sub(from).mul(0.5).add(1).clamp(0, 1)));
+        // Through something near, whatever is clearly farther shows, also when that is a little in front of the focus.
+        const wide = select(inFront, max(tap.a.add(1), tap.a.sub(here.a).sub(1).mul(0.5)).clamp(0, 1), smoothstep(0.4, 1.6, tap.a).mul(min(tap.a, own).sub(from).mul(0.5).add(1).clamp(0, 1)));
         behind.addAssign(vec4(tap.rgb, 1).mul(wide));
         const close = tap.a.negate().toVar();
         // The light of a point spreads over its whole disc.
-        const strength = close.sub(from).mul(0.5).add(1).clamp(0, 1).mul(smoothstep(1, 2.5, close)).mul(area.div(max(close.mul(close), 1))).toVar();
-        near.addAssign(vec4(tap.rgb, 1).mul(strength));
+        const strength = close.sub(from).mul(0.5).add(1).clamp(0, 1).mul(smoothstep(...NEAR, close)).mul(area.div(max(close.mul(close), 1))).toVar();
+        nearLayer.addAssign(vec4(tap.rgb, 1).mul(strength));
       });
     });
-    nearLayer.assign(vec4(near.rgb.div(max(near.a, 1e-4)), near.a.clamp(0, 1)));
+    nearLayer.assign(vec4(nearLayer.rgb.div(max(nearLayer.a, 1e-4)), nearLayer.a.clamp(0, 1)));
     return vec4(behind.rgb.div(behind.a), 1);
   })();
 
@@ -141,13 +147,13 @@ export function createDepthOfField(source: Texture, distance: (pixel: Node<'ivec
     const step = (radius: Node<'float'>) => radius.mul(1.1 / Math.sqrt(SAMPLES)).div(size);
     const [farStep, nearStep] = [step(own.abs()).toVar(), step(max(own.abs(), nearby)).toVar()];
     const behind = vec4(0).toVar();
-    const near = vec4(0).toVar();
+    nearLayer.assign(vec4(0));
     for (const [x, y] of [[0, 0], [1, 0], [0.707, 0.707], [0, 1], [-0.707, 0.707], [-1, 0], [-0.707, -0.707], [0, -1], [0.707, -0.707]] as const) {
       behind.addAssign(texture(behindGathered, screenUV.add(farStep.mul(vec2(x, y)))).level(float(0)));
       const tap = texture(nearGathered, screenUV.add(nearStep.mul(vec2(x, y)))).level(float(0)).toVar();
-      near.addAssign(vec4(tap.rgb.mul(tap.a), tap.a));
+      nearLayer.addAssign(vec4(tap.rgb.mul(tap.a), tap.a));
     }
-    nearLayer.assign(near.div(9));
+    nearLayer.divAssign(9);
     return behind.div(9);
   })();
 
@@ -159,7 +165,9 @@ export function createDepthOfField(source: Texture, distance: (pixel: Node<'ivec
       .map(([x, y]) => load(targets.circle.texture, pixel.add(ivec2(x!, y!)), size).r.abs() as Node<'float'>).reduce((a, b) => min(a, b));
     const behind = texture(behindFilled, screenUV).level(float(0)).rgb;
     const near = texture(nearFilled, screenUV).level(float(0)).toVar();
-    return vec4(mix(sharp, behind, smoothstep(0.6, 1.8, least)).mul(near.a.oneMinus()).add(near.rgb), 1);
+    const own = load(targets.circle.texture, pixel, size).r;
+    const blurred = select(own.lessThan(0), smoothstep(...NEAR, least), smoothstep(0.6, 1.8, least));
+    return vec4(mix(sharp, behind, blurred).mul(near.a.oneMinus()).add(near.rgb), 1);
   })();
 
   const passes = [

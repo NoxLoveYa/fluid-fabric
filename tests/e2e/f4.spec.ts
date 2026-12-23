@@ -4,7 +4,7 @@ import type { SettingsPatch } from '../../src/contracts/settings';
 import type { PointerHit } from '../../src/contracts/simulation';
 import { collectErrors } from '../helpers/errors';
 import { startProductionServer, type AppServer } from '../helpers/server';
-import { advance, open, patch, show, type Backend, type TestServer } from './f3/page';
+import { advance, look, open, patch, show, type Backend, type TestServer } from './f3/page';
 import { startServer } from './f4/page';
 
 let server: TestServer;
@@ -182,6 +182,30 @@ for (const backend of BACKENDS) {
       expect(errors).toEqual([]);
     });
 
+    test('fluid seen from close by has no broken pixels', async ({ page }) => {
+      const { noErrors } = await open(page, server, backend, backend === 'webgpu' ? 'high' : undefined);
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await page.evaluate(() => window.fluidChecks!.resolution(1920, 1080, 1));
+      await patch(page, NOTHING);
+      // Without the black net, nothing in the picture is black.
+      await page.evaluate(() => window.fluidChecks!.drawFabric(false));
+      await show(page, 'hero', 0, tierOf(backend));
+      await look(page, [0.62, 1, 1.35], [0.2, 0.42, 0]);
+      let black = 0;
+      for (let frame = 0; frame < 5; frame++) {
+        await advance(page, 2);
+        black += await page.evaluate(async () => {
+          const { data } = await window.fluidChecks!.pixels();
+          let count = 0;
+          for (let i = 0; i < data.length; i += 4) if (data[i]! + data[i + 1]! + data[i + 2]! < 8) count++;
+          return count;
+        });
+      }
+      console.log(`F4 ${backend} black pixels in five pictures of fluid: ${black}`);
+      expect(black).toBe(0);
+      await noErrors();
+    });
+
     test('the backdrop has no steps and no lines', async ({ page }) => {
       await page.setViewportSize({ width: 1920, height: 1080 });
       const { noErrors } = await open(page, server, backend);
@@ -274,6 +298,8 @@ test('depth of field is sharp at the pointer, and blurred nearer and farther', a
     const shares = await sharpness(name);
     console.log(`F4 focus on the ${name} place at ${places[chosen]!.away.toFixed(2)}: ${shares.map((v, i) => `${places[i]!.away.toFixed(2)} keeps ${(v * 100).toFixed(0)} %`).join(', ')}`);
     for (const [other, share] of shares.entries()) if (other !== chosen) expect(shares[chosen]!, `${name} against ${other}`).toBeGreaterThan(share * 1.2);
+    // In front of the focus the blur is a layer of its own. Without it, 40 % and more was left.
+    for (const share of shares.slice(0, chosen)) expect(share, `nearer than the ${name} place`).toBeLessThan(0.25);
   }
   await noErrors();
 });
