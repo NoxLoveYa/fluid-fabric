@@ -1,11 +1,11 @@
 // Part S7h: the worker lowers its own particle budget when its frames do not fit into real time.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultSettings, type Settings } from '../../../src/contracts/settings';
-import type { PointerSample } from '../../../src/contracts/simulation';
 import { createHost } from '../../../src/simCpu/host';
 import { FEWEST, ParticleCap } from '../../../src/simCpu/particleCap';
 import type { FrameBuffers, FromWorker } from '../../../src/simCpu/protocol';
+import { CpuWorld, type WorldResult } from '../../../src/simCpu/world';
 import { restStateOf, Scene } from './scene';
 
 const ASKED = 4096;
@@ -71,9 +71,9 @@ describe('particle cap of the worker', () => {
   });
 
   it('takes the oldest particles away, those that new ones would replace next', async () => {
-    const scene = await Scene.of('knot', { 'pour.radius': 0.06 });
+    const scene = await Scene.of('sphere', { 'pour.radius': 0.06 });
     scene.pour([0.1, 0.72, 0.2]);
-    scene.run(60);
+    scene.run(30);
     scene.stopPour();
     const { fluid } = scene.world;
     const { mass } = fluid.particles;
@@ -87,37 +87,38 @@ describe('particle cap of the worker', () => {
     expect(after[0]!).toBeGreaterThanOrEqual(before[100]!);
   });
 
-  /** The worker's handler with a clock that says every tick took 20 ms: the most particles of 3 s of pouring. */
-  async function pourSlowly(settings: Partial<Settings>): Promise<number> {
-    let [time, calls, live, most] = [0, 0, 0, 0];
+  /**
+   * The worker's handler with a clock that says every frame took 40 ms, in front of a world that reports 4,000 particles
+   * and does no work: the budget that it hands to the world after 3 s.
+   */
+  async function keptSlowly(settings: Partial<Settings>): Promise<number | undefined> {
+    const frame = vi.spyOn(CpuWorld.prototype, 'frame').mockReturnValue({ changed: false, liveParticles: 4000 } as WorldResult);
+    let [time, calls] = [0, 0];
     let buffers: FrameBuffers;
     const handle = createHost((message: FromWorker) => {
       if (message.type === 'failed') throw new Error(message.message);
       buffers = message.buffers;
-      if (message.type === 'frame') live = message.result.liveParticles;
     }, () => (calls++ % 2 ? (time += 40) : time));
     handle({
       type: 'load', state: structuredClone(await restStateOf('sphere')), tier: 'lite', seed: 1,
-      settings: { ...defaultSettings(), 'pour.radius': 0.1, ...settings },
+      settings: { ...defaultSettings(), ...settings },
     });
-    const sample: PointerSample = {
-      pointerId: 1, tool: 'pour', phase: 'down', pressure: 1, origin: [0, 0.3, 3], direction: [0, 0, -1],
-    };
     for (let i = 0; i < 180; i++) {
       handle({
         type: 'frame', buffers: buffers!, settings: null,
         input: {
           ticks: 2, seconds: 1 / 60, timeScale: 1, gravity: [0, -9.8, 0], cameraForward: [0, 0, -1], iterations: 1,
-          maxParticles: ASKED, pointers: i === 0 ? [sample] : [],
+          maxParticles: ASKED, pointers: [],
         },
       });
-      most = Math.max(most, live);
     }
-    return most;
+    const kept = frame.mock.lastCall![0].keep;
+    frame.mockRestore();
+    return kept;
   }
 
   it('is timed by the worker, and off when the quality is fixed', async () => {
-    expect(await pourSlowly({})).toBeLessThan(FEWEST + 100);
-    expect(await pourSlowly({ 'quality.tier': 'low' })).toBeGreaterThan(FEWEST + 500);
-  }, 60_000);
+    expect(await keptSlowly({})).toBeLessThan(2500);
+    expect(await keptSlowly({ 'quality.tier': 'low' })).toBeUndefined();
+  });
 });
