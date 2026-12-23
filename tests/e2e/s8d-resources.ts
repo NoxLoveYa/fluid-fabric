@@ -1,4 +1,4 @@
-// Counts the GPU buffers and textures of a page that are alive, with their bytes. Installed before the app's scripts run.
+// Counts the GPU (or WebGL2) buffers and textures of a page that are alive. Installed before the app's scripts run.
 
 import type { Page } from '@playwright/test';
 
@@ -27,7 +27,6 @@ declare global {
 
 export async function trackGpu(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    if (typeof GPUDevice === 'undefined') return;
     const live = new Map<number, GpuResource>();
     const ids = new WeakMap<object, number>();
     let next = 0;
@@ -41,6 +40,24 @@ export async function trackGpu(page: Page): Promise<void> {
       live.set(id, resource);
       gone.register(object, id);
     };
+    // WebGL2 has no labels and no cheap sizes, so its objects are only counted.
+    const gl = WebGL2RenderingContext.prototype as unknown as Record<string, (...values: never[]) => object>;
+    for (const [name, kind] of [
+      ['Buffer', 'buffer'], ['VertexArray', 'buffer'], ['Texture', 'texture'], ['Renderbuffer', 'texture'], ['Framebuffer', 'texture'],
+    ] as const) {
+      const create = gl[`create${name}`]!;
+      const remove = gl[`delete${name}`]!;
+      gl[`create${name}`] = function (this: object, ...values) {
+        const made = create.apply(this, values);
+        track(made, { kind, label: `gl${name}`, bytes: 0, shape: '' });
+        return made;
+      };
+      gl[`delete${name}`] = function (this: object, ...values) {
+        const id = values[0] && ids.get(values[0]);
+        if (id !== undefined && id !== null) live.delete(id);
+        return remove.apply(this, values);
+      };
+    }
     const size = (texture: GPUTextureDescriptor) => {
       const given = texture.size as number[] | GPUExtent3DDict;
       return 'width' in given
@@ -50,6 +67,24 @@ export async function trackGpu(page: Page): Promise<void> {
     const texel = (format: string) =>
       /32float|32uint|32sint/.test(format) ? (format.startsWith('rgba') ? 16 : format.startsWith('rg') ? 8 : 4)
         : format.startsWith('rgba16') ? 8 : format === 'r8unorm' ? 1 : /^(r16|rg8)/.test(format) ? 2 : 4;
+
+    window.__gpu = {
+      list: () => [...live.values()],
+      counts() {
+        const counts = { buffers: 0, bufferBytes: 0, textures: 0, textureBytes: 0, collected };
+        for (const { kind, bytes } of live.values()) {
+          if (kind === 'buffer') {
+            counts.buffers++;
+            counts.bufferBytes += bytes;
+          } else {
+            counts.textures++;
+            counts.textureBytes += bytes;
+          }
+        }
+        return counts;
+      },
+    };
+    if (typeof GPUDevice === 'undefined') return;
 
     const createBuffer = GPUDevice.prototype.createBuffer;
     GPUDevice.prototype.createBuffer = function (descriptor) {
@@ -80,21 +115,5 @@ export async function trackGpu(page: Page): Promise<void> {
         destroy.call(this);
       };
     }
-    window.__gpu = {
-      list: () => [...live.values()],
-      counts() {
-        const counts = { buffers: 0, bufferBytes: 0, textures: 0, textureBytes: 0, collected };
-        for (const { kind, bytes } of live.values()) {
-          if (kind === 'buffer') {
-            counts.buffers++;
-            counts.bufferBytes += bytes;
-          } else {
-            counts.textures++;
-            counts.textureBytes += bytes;
-          }
-        }
-        return counts;
-      },
-    };
   });
 }
