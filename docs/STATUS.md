@@ -29,12 +29,12 @@ Updated 2026-12-23. Work is in progress.
 - S7b: the fluid on the CPU, all four kinds, with its contact with object and fabric. A tick with 3,900 particles and the fabric took 6.45 ms on a machine at 73% load (limit 6): measure again on a quiet one. Known: more ink stays on top of a net than on the GPU, water is hard to see, and small squares show near jelly.
 - S6b: loose threads, a nylon ladder, cuts that open over about 0.5 s, and rips that hardly depend on the frame rate. Fabric with tearing takes 0.19 to 0.22 ms per tick on High (limit 0.45).
 - F9: wet cloth, stain rims, ink on nylon, the film on the object, torn edges, borders between fluids and glue necks, in both styles. It costs about 0.04 ms. Known: the fluid took 1.56 to 2.43 ms on a busy GPU (limit 1.5), so repeat it on an idle one.
-- S7c: the ripping rules of S6b on the CPU, without loose threads, and tests of all tools and objects. Known: two tips of the
-  balloon dog poke out of the net; the nylon ladder is coarser than on High; a latex rip varies with the frame rate (31, 21 and
+- S7c: the ripping rules of S6b on the CPU, without loose threads, and tests of all tools and objects. Known: the nylon ladder is coarser than on High; a latex rip varies with the frame rate (31, 21 and
   30 cells).
 - S8a: a rip starts and runs on the side that faces the camera and leaves a clear hole, and ink stays on a net that is flung about. Known: a cut gapes about the same on tight and loose fabric; a fast net drag can still vary 1.4 times between frame rates; jelly sheds beads through the net and drops off it; water is hard to see.
 - S7d: stain, moisture and film maps, wet weight, the film on the object and Wipe on the CPU. Known: a tick with a full pour takes 6.95 to 9.45 ms on a machine at 91 to 94% load (limit 6; the version before the maps took 7.5 to 8.35); a wipe hardly shows on dark knit.
 - F10: smooth loose threads, cone-shaped glue strands, solid specks, clean ink at a flat angle, soft near blur, clean edges of film and latex, steady toon lines, and a focus frame for the keyboard only. It adds about 0.04 ms; the fluid takes 1.36 to 1.44 ms on High (limit 1.5). Known: drawing on Medium took 2.12 to 2.66 ms on a busy GPU (limit 1.5; the version before took 1.49 to 2.32).
+- S7e: the net stays over the ears and feet of the balloon dog on the CPU. Known: a small point of thread sticks out beside one ear, and after a poke one spot stays 0.04 from home.
 
 ## Running
 
@@ -42,10 +42,10 @@ Updated 2026-12-23. Work is in progress.
 |---|---|---|
 | S8b: jelly lumps, budgets, tiers, soak, on the GPU | `C:\bs\bs-projects\wt\ff-ui` | `s8b-tiers` |
 | F7a: water, presets, thumbnails, drawing time on Medium | `C:\bs\bs-projects\wt\ff-render` | `f7a-finish` |
-| S7e: the net on the balloon dog, on the CPU | `C:\bs\bs-projects\wt\ff-p1` | `s7e-cpu-finish` |
+| S7f: the rip and grip rules of S8a on the CPU | `C:\bs\bs-projects\wt\ff-p1` | `s7f-cpu-feel` |
 | S7g: speed of the CPU fluid, wipe, water and jelly | `C:\bs\bs-projects\wt\ff-sim` | `s7g-cpu-speed` |
 
-After these: S7f (S8a rules on the CPU), F7b (both backends checked together), then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
+After these: F7b (both backends checked together), then one audit and one round of fixes. The full end-to-end set passed on `main` on 2026-12-23 with all parts above merged (222 passed, 2 skipped, and the glue thread file again after a corrected flag bit).
 
 ## Notes for later parts
 

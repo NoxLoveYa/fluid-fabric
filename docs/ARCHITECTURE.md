@@ -148,6 +148,8 @@ The fluid has 4,096 particles at a spacing of 0.03, one substep, one density ite
 
 Ripping follows the order and state bits of the GPU, without loose threads. On this grid a nylon ladder keeps a rung every other row (GPU: every third) and starts with a hole one row long. On open sleeves the anchors carry the own weight of the cloth; tilt, fluid weight and free pieces still act. `S7_SOAK=1` runs the long random-pull test; run it after changing the solver or tearing.
 
+A net under tension slides off thin ends on this grid. `src/simCpu/fabric/thinEnds.ts` marks the vertices over them: they resist sliding away from home while no fabric tool is held, and they and their neighbours rest 0.012 farther out.
+
 | Kept | Dropped |
 |---|---|
 | Pour, grab, poke, cut, blow, wipe, tilt, tearing, undo | High particle counts: 4,096 particles and 4,096 fabric vertices |
