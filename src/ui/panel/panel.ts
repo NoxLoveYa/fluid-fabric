@@ -167,6 +167,7 @@ function summaryOf(group: SettingGroup, settings: Readonly<Settings>): (Node | s
       if (mode === 'image') return [optionLabel(mode)];
       return [optionLabel(mode), mode === 'solid' ? dot(a) : dot(a, b)];
     }
+    case 'style': return [optionLabel(settings['style.mode'])];
     case 'light': return [optionLabel(settings['light.environment'])];
     case 'decal': {
       const used = [settings['decal.object.pattern'], settings['decal.fabric.pattern']].filter((pattern) => pattern !== 'none');
