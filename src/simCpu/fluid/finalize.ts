@@ -130,7 +130,8 @@ export class Finalize {
       // At a surface the contact and density corrections may turn and stop a particle freely, but add only so much
       // speed, so that a drag does not fling it. The slot still holds the velocity before them.
       if (f & (NEAR_FABRIC | ON_OBJECT) && !(f & SPLATTER)) {
-        const before = Math.hypot(velocity[s * 3]!, velocity[s * 3 + 1]!, velocity[s * 3 + 2]!);
+        const ux = velocity[s * 3]!, uy = velocity[s * 3 + 1]!, uz = velocity[s * 3 + 2]!;
+        const before = Math.sqrt(ux * ux + uy * uy + uz * uz);
         const limit = Math.max(before + added, fluid.adhesion * dt);
         const long = Math.sqrt(vx * vx + vy * vy + vz * vz);
         if (long > limit) {
