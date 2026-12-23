@@ -31,6 +31,9 @@ export interface FluidShade {
   readonly passes: Vec3;
 }
 
+/** The least depth that the tint of clear fluid counts with. */
+const FILM_DEPTH = 0.056;
+
 export function shadeFluid(look: FluidLook, environment: Texture, openness: Openness, point: FluidPoint): FluidShade {
   const { position, normal, ray, way, bend, glassy, border } = point;
   const parts = [way.x, way.y, way.z, way.w];
@@ -46,8 +49,8 @@ export function shadeFluid(look: FluidLook, environment: Texture, openness: Open
   const smooth = sum((part, _, filter) => filter.w.mul(part)).div(total);
   const roughness = smooth.pow(4).add(min(bend.mul(bend).mul(0.35), 0.04)).pow(0.25).toVar();
   const hides = exp(scattered.negate()).oneMinus().toVar();
-  // A film of clear fluid is too thin to have a colour, so it counts as a drop of some depth. Clear glass keeps no colour.
-  const colored = max(total, look.spacing.mul(5)).div(total).sub(1).mul(glassy).add(1);
+  // A film of clear fluid is too thin to have a colour, so it counts as a drop of some depth, and still gets deeper with every bit more.
+  const colored = total.mul(total).add(FILM_DEPTH ** 2).sqrt().div(total).sub(1).mul(glassy).add(1);
   const tint = exp(sum((part, _, filter) => filter.xyz.mul(part)).mul(colored).negate()).toVar();
 
   const facing = dot(normal, ray).negate().clamp(0, 1).toVar();

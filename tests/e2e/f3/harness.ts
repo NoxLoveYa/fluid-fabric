@@ -29,8 +29,8 @@ export interface FluidChecks {
   pixels(): Promise<{ readonly width: number; readonly height: number; readonly data: Uint8ClampedArray }>;
   /** Without the fluid, for comparison. */
   reload(): Promise<void>;
-  /** Draws the fabric or leaves it out, to time the difference. */
-  drawFabric(shown: boolean): void;
+  /** Draws the fabric or leaves it out, to time the difference. `part` is the name of another mesh, or the start of the name of its material. */
+  drawFabric(shown: boolean, part?: string): void;
   /** GPU time of each frame in milliseconds, from the first pass to the last. */
   frameTimes(frames: number): Promise<number[]>;
   counts(): { readonly textures: number; readonly geometries: number; readonly programs: number };
@@ -245,12 +245,12 @@ window.fluidChecks = {
     return pen.getImageData(0, 0, bitmap.width, bitmap.height);
   },
   reload: () => source.loadObject(object),
-  drawFabric(shown) {
+  drawFabric(shown, wanted = 'fabric-') {
     const { renderer } = context;
     const render = Object.getPrototypeOf(renderer).render.bind(renderer) as typeof renderer.render;
     renderer.render = (scene, camera) => {
       scene.traverse((part) => {
-        if (((part as Mesh).material as Material | undefined)?.name?.startsWith('fabric-')) part.visible = shown;
+        if (part.name === wanted || ((part as Mesh).material as Material | undefined)?.name?.startsWith(wanted)) part.visible = shown;
       });
       return render(scene, camera);
     };

@@ -20,6 +20,9 @@ test.afterAll(async () => {
   await server?.close();
 });
 
+// These tests compare a scene without fluid, and the app pours by itself for a visitor who has never poured. See f7.spec.ts.
+test.beforeEach(({ page }) => page.addInitScript(() => localStorage.setItem('fluid-fabric.poured.v1', '1')));
+
 /** Pixels of the violet default ink in the middle of the picture, clear of the interface. */
 async function violet(page: Page): Promise<number> {
   const clip = { x: 380, y: 60, width: 520, height: 600 };
