@@ -12,6 +12,11 @@ const STIFFNESS = 500;
 const DAMPING = 26;
 /** Below this offset and speed the fabric counts as resting and snaps to its rest place. */
 const REST_LIMIT = 1e-4;
+/**
+ * Displaced fabric stays this far above the object. Fabric that slid sideways stays higher, because the long flat
+ * triangles between its vertices would cut through a round surface.
+ */
+const CLEARANCE = 0.004;
 
 export interface FabricHit {
   readonly distance: number;
@@ -142,11 +147,24 @@ export class StubFabric {
 
   /** Writes position, normal, tangent and strain from the offsets. */
   updateShape(): void {
-    const { cells: [cu, cv], rest, at } = this.grid;
+    const { cells: [cu, cv], rest, at, keepOutside } = this.grid;
     const p = this.position.array as Float32Array;
     const { offset } = this;
+    const normal = new Vector3();
+    const step = new Vector3();
     for (let i = 0; i < this.grid.vertexCount; i++) {
-      for (let k = 0; k < 3; k++) p[i * 4 + k] = rest[i * 3 + k]! + offset[i * 3 + k]!;
+      scratch.fromArray(rest, i * 3);
+      step.fromArray(offset, i * 3);
+      const length = step.length();
+      if (length > REST_LIMIT) {
+        const sideways = normal.fromArray(this.restNormal, i * 4).cross(step).length();
+        const lift = Math.min(0.13, 0.8 * sideways);
+        // In short steps, so that the fabric slides around the object instead of jumping through it.
+        const steps = Math.ceil(length / 0.04);
+        step.divideScalar(steps);
+        for (let k = 1; k <= steps; k++) keepOutside(scratch.add(step), CLEARANCE + (lift * k) / steps);
+      }
+      scratch.toArray(p, i * 4);
     }
     const du = new Vector3();
     const dv = new Vector3();

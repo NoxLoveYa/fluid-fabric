@@ -9,7 +9,7 @@ import { instanced } from './particles';
 // The lite tier has none, but the renderer needs some to draw.
 const MAX_THREADS = 64;
 const SEGMENT_LENGTH = 0.014;
-const THREAD_RADIUS = 0.0022;
+const THREAD_RADIUS = 0.0035;
 
 interface Thread {
   /** The tear that made it, so that undo can remove it. */

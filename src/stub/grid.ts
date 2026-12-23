@@ -17,6 +17,13 @@ export interface Grid {
   readonly uvWorldSize: readonly [number, number];
   /** Vertex at a column and row, wrapped around closed axes and clamped at open ends. */
   at(i: number, j: number): number;
+  /** Moves a point that is less than clearance above the object to that height. */
+  keepOutside(point: Vector3, clearance: number): void;
+}
+
+interface Surface {
+  point(i: number, j: number): Vector3;
+  keepOutside(point: Vector3, clearance: number): void;
 }
 
 export function buildGrid(object: ObjectMeshData): Grid {
@@ -24,9 +31,9 @@ export function buildGrid(object: ObjectMeshData): Grid {
   const closedV = topology.kind === 'tube';
   const cells = closedV ? TIER_SPECS.lite.tubeGrid : TIER_SPECS.lite.sleeveGrid;
   const [cu, cv] = cells;
-  const point = topology.kind === 'tube'
-    ? tubePoint(topology.centreLine, topology.radius + FABRIC_OFFSET, cu, cv)
-    : sleevePoint(object.positions, 'xyz'.indexOf(topology.axis), cu, cv);
+  const { point, keepOutside } = topology.kind === 'tube'
+    ? tube(topology.centreLine, topology.radius, cu, cv)
+    : sleeve(object.positions, 'xyz'.indexOf(topology.axis), cu, cv);
 
   const vertexCount = (cu + 1) * (cv + 1);
   const rest = new Float32Array(vertexCount * 3);
@@ -47,26 +54,34 @@ export function buildGrid(object: ObjectMeshData): Grid {
       along += distance(rest, at(i, j), at(i, j + 1));
     }
   }
-  return { cells, closedV, vertexCount, rest, uvWorldSize: [around / cv, along / cu], at };
+  return { cells, closedV, vertexCount, rest, uvWorldSize: [around / cv, along / cu], at, keepOutside };
 }
 
-function tubePoint(centreLine: Float32Array, radius: number, cu: number, cv: number) {
+function tube(centreLine: Float32Array, radius: number, cu: number, cv: number): Surface {
   const points: Vector3[] = [];
   for (let i = 0; i < centreLine.length; i += 3) points.push(new Vector3().fromArray(centreLine, i));
   const curve = new CatmullRomCurve3(points, true);
   curve.arcLengthDivisions = points.length * 2;
   const { normals, binormals } = curve.computeFrenetFrames(cv, true);
   const centres = Array.from({ length: cv }, (_, j) => curve.getPointAt(j / cv));
-  return (i: number, j: number) => {
-    const angle = (i / cu) * 2 * Math.PI;
-    return centres[j]!.clone()
-      .addScaledVector(normals[j]!, radius * Math.cos(angle))
-      .addScaledVector(binormals[j]!, radius * Math.sin(angle));
+  return {
+    point(i, j) {
+      const angle = (i / cu) * 2 * Math.PI;
+      return centres[j]!.clone()
+        .addScaledVector(normals[j]!, (radius + FABRIC_OFFSET) * Math.cos(angle))
+        .addScaledVector(binormals[j]!, (radius + FABRIC_OFFSET) * Math.sin(angle));
+    },
+    keepOutside(point, clearance) {
+      let nearest = centres[0]!;
+      for (const centre of centres) if (centre.distanceToSquared(point) < nearest.distanceToSquared(point)) nearest = centre;
+      const away = point.distanceTo(nearest);
+      if (away < radius + clearance) point.sub(nearest).multiplyScalar((radius + clearance) / Math.max(1e-6, away)).add(nearest);
+    },
   };
 }
 
 /** An ellipsoid with the proportions of the bounding box, large enough to hold every vertex. */
-function sleevePoint(positions: Float32Array, axis: number, cu: number, cv: number) {
+function sleeve(positions: Float32Array, axis: number, cu: number, cv: number): Surface {
   const low = [Infinity, Infinity, Infinity];
   const high = [-Infinity, -Infinity, -Infinity];
   positions.forEach((value, i) => {
@@ -81,14 +96,22 @@ function sleevePoint(positions: Float32Array, axis: number, cu: number, cv: numb
   }
   const size = half.map((h) => h * reach + FABRIC_OFFSET);
   const [first, second] = [(axis + 1) % 3, (axis + 2) % 3];
-  return (i: number, j: number) => {
-    const angle = (i / cu) * 2 * Math.PI;
-    const latitude = POLE_ANGLE + (j / cv) * (Math.PI - 2 * POLE_ANGLE);
-    const out = [0, 0, 0];
-    out[first] = centre[first]! + size[first]! * Math.sin(latitude) * Math.cos(angle);
-    out[second] = centre[second]! + size[second]! * Math.sin(latitude) * Math.sin(angle);
-    out[axis] = centre[axis]! - size[axis]! * Math.cos(latitude);
-    return new Vector3().fromArray(out);
+  const middle = new Vector3().fromArray(centre);
+  return {
+    point(i, j) {
+      const angle = (i / cu) * 2 * Math.PI;
+      const latitude = POLE_ANGLE + (j / cv) * (Math.PI - 2 * POLE_ANGLE);
+      const out = [0, 0, 0];
+      out[first] = centre[first]! + size[first]! * Math.sin(latitude) * Math.cos(angle);
+      out[second] = centre[second]! + size[second]! * Math.sin(latitude) * Math.sin(angle);
+      out[axis] = centre[axis]! - size[axis]! * Math.cos(latitude);
+      return new Vector3().fromArray(out);
+    },
+    keepOutside(point, clearance) {
+      const inner = new Vector3().fromArray(size).addScalar(clearance - FABRIC_OFFSET);
+      const share = point.clone().sub(middle).divide(inner).length();
+      if (share < 1) point.sub(middle).divideScalar(Math.max(1e-6, share)).add(middle);
+    },
   };
 }
 

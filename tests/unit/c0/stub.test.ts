@@ -124,6 +124,38 @@ describe('stub simulation', () => {
     expect(await simulation.readback('fabric.position')).toEqual(before);
   });
 
+  it('keeps pulled fabric outside the object, the middle of every triangle too', async () => {
+    const simulation = await create();
+    // The camera and the drag of the end-to-end check, which leads across the strand.
+    const eye: Point = [0.7, 0.9, 2.9];
+    const toward = (point: Point): Vec3 => {
+      const [x, y, z] = sub(point, eye);
+      const length = Math.hypot(x, y, z);
+      return [x / length, y / length, z / length];
+    };
+    for (let i = 0; i <= 40; i++) {
+      const t = Math.min(1, i / 30);
+      simulation.step({
+        deltaSeconds: 1 / 60, timeScale: 1, gravity: [0, -9.8, 0], cameraForward: toward([0, 0, 0]),
+        pointers: [{
+          pointerId: 1, tool: 'grab', phase: i === 0 ? 'down' : 'move', origin: eye, pressure: 1,
+          direction: toward([0.75 + 0.45 * t, 0.1 + 0.15 * t, 0.2]),
+        }],
+      });
+    }
+    const { position, index } = simulation.outputs.fabric;
+    const nearest = nearestOnLine(knot);
+    let deepest = Infinity;
+    for (let t = 0; t < index.count; t += 3) {
+      const middle = [0, 1, 2].map((k) => (position.getComponent(index.getX(t), k)
+        + position.getComponent(index.getX(t + 1), k) + position.getComponent(index.getX(t + 2), k)) / 3) as unknown as Point;
+      deepest = Math.min(deepest, Math.hypot(...sub(middle, nearest(middle))));
+    }
+    expect(await largest(simulation, 'fabric.strain')).toBeGreaterThan(2);
+    expect(simulation.stats.tornCells).toBe(0);
+    expect(deepest).toBeGreaterThan(0.138);
+  });
+
   it('tears beyond a pull of 0.6 and on a cut, and undoes one stroke at a time', async () => {
     const simulation = await create();
     const depths: number[] = [];

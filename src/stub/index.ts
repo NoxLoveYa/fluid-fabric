@@ -19,6 +19,8 @@ const STATS_INTERVAL = 0.25;
 const DRY_EVERY_TICKS = 12;
 const TEAR_DISTANCE = 0.6;
 const MAX_PULL = 1.2;
+/** Pinched fabric rises toward the viewer by this share of the drag, so that it clears the object. */
+const PINCH_LIFT = 0.6;
 const FATAL_ERRORS: Readonly<Record<SimErrorCode, boolean>> = {
   'device-lost': true, 'out-of-memory': true, shader: true, unstable: false,
 };
@@ -288,9 +290,10 @@ class StubSimulation implements Simulation {
 
   private pullOf({ sample, hit, grabbed, pull }: Held): Pull[] {
     if (grabbed && pull) {
-      const width = 0.1 + 0.1 * this.settings['fabric.stretch'];
-      const weight = (d: number) => 0.45 * Math.exp(-((d / width) ** 2)) + 0.55 * Math.exp(-d / (0.3 * width));
-      return [{ u: grabbed.u, v: grabbed.v, offset: pull, weight }];
+      const width = 0.14 + 0.14 * this.settings['fabric.stretch'];
+      const weight = (d: number) => 0.7 * Math.exp(-((d / width) ** 2)) + 0.3 * Math.exp(-d / (0.4 * width));
+      const lift = new Vector3(...sample.direction).multiplyScalar(-PINCH_LIFT * pull.length());
+      return [{ u: grabbed.u, v: grabbed.v, offset: lift.add(pull), weight }];
     }
     if (sample.tool === 'poke' && hit) {
       const radius = this.settings['tool.radius'];
