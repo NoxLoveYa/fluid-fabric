@@ -151,23 +151,26 @@ for (const fluid of ['ink', 'glue', 'jelly'] as const) {
       s3.step(pointer('down'));
       for (let i = 0; i < 30; i++) s3.step(pointer('move'));
       await s3.settle();
-      // Everything from the nozzle to near the slab; the window of the gate is cut out of it below.
+      // Everything from the nozzle to near the slab; the window of the gate is cut out of it below. The fall ends on
+      // top of the pile that the stream builds: the highest fluid that has slowed down, at any time of these frames. What
+      // still falls is faster than the 1.2 units/s with which it left the nozzle.
       const frames: number[][] = [];
+      let pile = 0;
       for (let frame = 0; frame < 60; frame++) {
         s3.step(pointer('move'));
         await s3.settle();
         frames.push(await s3.rowsCovered(...look));
+        if (frame % 4 !== 0) continue;
+        const { position, velocity, count } = await s3.particles();
+        const landed: number[] = [];
+        for (let i = 0; i < count; i++) {
+          const y = position[i * 4 + 1]! - top;
+          if (Math.hypot(velocity[i * 4]!, velocity[i * 4 + 1]!, velocity[i * 4 + 2]!) < 0.8 && y > 0 && y < 0.3) landed.push(y);
+        }
+        landed.sort((a, b) => a - b);
+        pile = Math.max(pile, landed[Math.floor(0.99 * (landed.length - 1))] ?? 0);
       }
-      // The fall ends on top of the pile that the stream has built by then: what lies beside the stream shows it.
-      const nozzle = s3.nozzle()!;
-      const { position, count } = await s3.particles();
-      const beside: number[] = [];
-      for (let i = 0; i < count; i++) {
-        const [x, y, z] = [position[i * 4]!, position[i * 4 + 1]! - top, position[i * 4 + 2]!];
-        if (Math.hypot(x - nozzle.position[0], z - nozzle.position[2]) > 0.03 && y > 0 && y < 0.3) beside.push(y);
-      }
-      beside.sort((a, b) => a - b);
-      return { nozzle, pile: beside[Math.floor(0.98 * (beside.length - 1))] ?? 0, frames };
+      return { nozzle: s3.nozzle()!, pile, frames };
     }, { id: fluid, slab: SLAB });
     // The middle 60% of the fall, from the nozzle down to the pile. Row 0 is at the nozzle, the last 0.09 above the slab.
     const rows = result.frames[0]!.length;
