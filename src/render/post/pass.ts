@@ -4,6 +4,7 @@ import { HalfFloatType, LinearFilter, NodeMaterial, QuadMesh, RenderTarget, RGBA
 
 export interface Pass {
   readonly target: RenderTarget;
+  readonly material: NodeMaterial;
   render(renderer: WebGPURenderer): void;
   dispose(): void;
 }
@@ -26,7 +27,7 @@ export function fullScreen(node: Node, target: RenderTarget): Pass {
   material.fragmentNode = node as Node<'vec4'>;
   const quad = new QuadMesh(material);
   return {
-    target,
+    target, material,
     render(renderer) {
       renderer.setRenderTarget(target);
       quad.render(renderer);

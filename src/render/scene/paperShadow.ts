@@ -44,7 +44,8 @@ export function createPaperShadow(size: number): PaperShadow {
 
   return {
     lit(depth, coord, spread, search) {
-      pass?.dispose();
+      // Not the whole pass: the target of the one before may be part of the frame that is being drawn.
+      pass?.material.dispose();
       const stored = texture(depth).load(ivec2(screenCoordinate.xy)).r.toVar();
       const there = select(stored.lessThan(1), 1, 0).toVar();
       pass = fullScreen(vec4(stored.mul(there), there, 0, 1), covered);
