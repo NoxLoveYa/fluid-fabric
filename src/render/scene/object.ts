@@ -1,6 +1,6 @@
 // The sculptural object: paint or metal under a clear coat, with a decal in the paint and wet fluid on top.
 
-import { BufferAttribute, BufferGeometry, Color, Data3DTexture, Mesh, MeshPhysicalNodeMaterial, Vector4, type Node } from 'three/webgpu';
+import { BufferAttribute, BufferGeometry, Color, Data3DTexture, Mesh, MeshPhysicalNodeMaterial, Vector2, Vector3, type Node } from 'three/webgpu';
 import {
   atan, dot, float, fract, length, max, mix, normalize, normalLocal, normalWorld, positionLocal, positionWorldDirection,
   smoothstep, texture3D, transformNormalToView, uniform, vec2, vec3, vec4,
@@ -58,26 +58,28 @@ export function createObjectLayer(decal: Decal, openness: Openness): ObjectLayer
   const roughness = uniform(0);
   const metalness = uniform(0);
   const clearcoat = uniform(0);
-  /** Angle, height and half size of the decal in the scene, and the distance from the axis at which it has that size. */
-  const place = uniform(new Vector4(0, 0, 1, 1));
+  /** Angle as a share of a turn, height, and half size of the decal in the scene. */
+  const place = uniform(new Vector3(0, 0, 1));
+  const side = uniform(new Vector2(0, 1));
   const emptyFilm = new Data3DTexture(new Uint8Array(4), 1, 1, 1);
   const film = texture3D(emptyFilm);
   const filmExtent = uniform(1);
-  let bounds: Occlusion['bounds'] = { bottom: -1, top: 1, radius: 1 };
+  let bounds: Occlusion['bounds'] = { bottom: -1, top: 1 };
   let last: Readonly<Settings> | null = null;
 
   const material = new MeshPhysicalNodeMaterial();
   const normal = normalize(normalLocal).toVar();
 
   // Around the vertical axis: 0 is on the right, and a quarter turn is the front. Seen from outside, the angle grows
-  // to the left.
-  const outward = normalize(positionLocal.xz.add(vec2(1e-5, 0)));
+  // to the left. The arc at the place itself keeps the print in shape on parts that are close to the axis.
+  const fromAxis = length(positionLocal.xz);
   const turns = atan(positionLocal.z, positionLocal.x).div(2 * Math.PI);
-  const around = fract(turns.sub(place.x).add(0.5)).sub(0.5).mul(-2 * Math.PI).mul(place.w);
+  const around = fract(turns.sub(place.x).add(0.5)).sub(0.5).mul(-2 * Math.PI).mul(fromAxis);
   const mark = decal.at(decal.place(vec2(around, positionLocal.y.sub(place.y)), place.z));
-  // Only what faces away from the axis is printed, and not the axis itself, where the print would shrink to a point.
-  const printed = mark.a.mul(smoothstep(0.02, 0.2, dot(normal.xz, outward))).mul(smoothstep(0.04, 0.12, length(positionLocal.xz)));
-
+  // What faces the side of the decal is printed, and farther from the axis what faces outward.
+  const outward = normalize(positionLocal.xz.add(vec2(1e-5, 0)));
+  const facing = max(dot(normal.xz, side), dot(normal.xz, outward).mul(smoothstep(0.1, 0.4, fromAxis)));
+  const printed = mark.a.mul(smoothstep(0.02, 0.16, facing));
   const filmAt = (offset: Node<'vec3'>) => film.sample(positionLocal.add(offset).div(filmExtent.mul(2)).add(0.5));
   const thick = (amount: Node<'float'>) => smoothstep(0.1, 0.42, amount);
   const wet = filmAt(vec3(0)).toVar();
@@ -122,8 +124,10 @@ export function createObjectLayer(decal: Decal, openness: Openness): ObjectLayer
     const height = bounds.top - bounds.bottom;
     place.value.set(
       settings['decal.object.u'], bounds.bottom + height * settings['decal.object.v'],
-      (height * settings['decal.object.scale']) / 2, bounds.radius,
+      (height * settings['decal.object.scale']) / 2,
     );
+    const angle = 2 * Math.PI * settings['decal.object.u'];
+    side.value.set(Math.cos(angle), Math.sin(angle));
     decal.set(
       settings['decal.object.pattern'], settings['decal.object.color'], settings['decal.object.rotation'],
       settings['decal.object.opacity'],

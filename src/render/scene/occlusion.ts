@@ -93,7 +93,7 @@ export interface Occlusion {
   readonly floor: DataTexture;
   readonly floorY: number;
   /** Lowest and highest point, and the largest distance from the vertical axis. */
-  readonly bounds: { readonly bottom: number; readonly top: number; readonly radius: number };
+  readonly bounds: { readonly bottom: number; readonly top: number };
   dispose(): void;
 }
 
@@ -102,11 +102,10 @@ const FLOOR_GAP = 0.012;
 
 export function bakeOcclusion(object: ObjectMeshData): Occlusion {
   const { positions } = object;
-  let [bottom, top, radius] = [Infinity, -Infinity, 0];
+  let [bottom, top] = [Infinity, -Infinity];
   for (let i = 0; i < positions.length; i += 3) {
     bottom = Math.min(bottom, positions[i + 1]!);
     top = Math.max(top, positions[i + 1]!);
-    radius = Math.max(radius, Math.hypot(positions[i]!, positions[i + 2]!));
   }
   const floorY = bottom - FLOOR_GAP;
   const patches = mergeTriangles(object);
@@ -142,7 +141,7 @@ export function bakeOcclusion(object: ObjectMeshData): Occlusion {
   floor.needsUpdate = true;
 
   return {
-    volume, floor, floorY, bounds: { bottom, top, radius },
+    volume, floor, floorY, bounds: { bottom, top },
     dispose() {
       volume.dispose();
       floor.dispose();

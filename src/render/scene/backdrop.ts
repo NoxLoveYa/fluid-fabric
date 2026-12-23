@@ -128,10 +128,10 @@ export function createBackdrop(): Backdrop {
     const inMap = flat.div(2 * FLOOR_EXTENT).add(0.5);
     const inside = smoothstep(FLOOR_EXTENT, FLOOR_EXTENT * 0.7, max(flat.x.abs(), flat.y.abs()));
     const hidden = contact.sample(inMap).r.mul(inside).mul(bent.oneMinus()).toVar();
-    light.mulAssign(hidden.oneMinus().pow(1.35));
+    light.mulAssign(hidden.oneMinus().pow(1.9));
     // Paper scatters, so the light ends softly where the wall turns away from it.
     const slant = dot(normal, keyToward).add(0.6).max(0).div(1.6).pow(1.7).div(Math.PI);
-    light.addAssign(keyLight.mul(slant).mul(hidden.mul(0.45).oneMinus()));
+    light.addAssign(keyLight.mul(slant).mul(hidden.mul(0.7).oneMinus()));
 
     // A picture keeps its own light. Only the shadows fall on it.
     const covering = vec2(aspect.div(imageAspect).min(1), imageAspect.div(aspect).min(1));
