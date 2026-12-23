@@ -102,7 +102,7 @@ export function threadMaterial(look: FabricLook, type: FabricType, openness: Ope
   const b = attribute('endB', 'vec4');
   // Yarn that comes out of a weave stays wavy. Both ends of a piece move by their place, so that the pieces stay joined.
   const wavy = (point: Node<'vec3'>) => {
-    const phase = point.y.mul(105).add(point.x.add(point.z).mul(22));
+    const phase = point.y.mul(42).add(point.x.add(point.z).mul(22));
     return point.add(vec3(sin(phase), sin(phase.mul(0.7)).mul(0.4), cos(phase)).mul(WAVE));
   };
   const [from, to] = [wavy(a.xyz).toVar(), wavy(b.xyz).toVar()];
@@ -114,7 +114,7 @@ export function threadMaterial(look: FabricLook, type: FabricType, openness: Ope
   const side = normalize(cross(axis, toEye).add(1e-7));
   /** Size of one pixel at the thread. */
   const pixel = length(toEye).mul(2).div(cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y.mul(screenSize.y));
-  const radius = a.w.mul(0.6);
+  const radius = a.w.mul(0.9);
   const drawn = max(radius, pixel.mul(0.9));
   // The pieces overlap a little, so that no gap opens at a bend.
   const reach = positionGeometry.y.sub(0.5).mul(span.add(drawn.mul(0.8)));

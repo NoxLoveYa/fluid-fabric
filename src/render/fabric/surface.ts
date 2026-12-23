@@ -21,8 +21,8 @@ type Vec3 = Node<'vec3'>;
 const SHEEREST = 0.4;
 /** The knot of a fishnet is this many times as wide as its cord. */
 const KNOT = 1.8;
-/** Area that a knot adds to its two cords, in squares of half the width of a cord. */
-const KNOT_AREA = 1;
+/** Area that the knots of one repeat add to their cords, in squares of half the width of a cord. */
+const KNOT_AREA = 0.28;
 /** Film of this thickness lets a third of the light through when the fluid is opaque. */
 const FILM_DEPTH = 0.0028;
 
@@ -52,18 +52,21 @@ export function clothFrame(look: FabricLook) {
 
 /** The threads alone, without tears, for one point of the weave. `blur` is added to half the width of the pixel, in tiles. */
 export function weaveAt(look: FabricLook, type: FabricType, at: Vec2, pixelX: Vec2, pixelY: Vec2, widest: Float, blur: Float) {
-  const cell = look.tile.sample(at).grad(pixelX, pixelY).toVar();
-  const frame = look.frame.sample(at).grad(pixelX, pixelY).mul(2).sub(1).toVar();
+  // The coverage below does the smoothing. An average of distances would only make thin threads vanish.
+  const cell = look.tile.sample(at).grad(pixelX.mul(0.2), pixelY.mul(0.2)).toVar();
+  const frame = look.frame.sample(at).grad(pixelX.mul(0.4), pixelY.mul(0.4)).mul(2).sub(1).toVar();
   const along = threadDirection(frame.zw).toVar();
   const outside = vec2(along.y.negate(), along.x);
   const half = length(vec2(dot(pixelX, outside), dot(pixelY, outside))).mul(0.5).add(blur).mul(look.steepness).max(1e-4).toVar();
   /** 1 where the threads are too fine to see one by one. */
-  const far = smoothstep(0.22, 0.6, max(length(pixelX), length(pixelY)).mul(0.5).add(blur).mul(look.steepness)).toVar();
+  const far = smoothstep(0.16, 0.5, max(length(pixelX), length(pixelY)).mul(0.5).add(blur).mul(look.steepness)).toVar();
   // The ground net of lace is finer than the cords of its motifs.
   const halfWidth = (type === 'lace' ? widest.mul(smoothstep(0.35, 0.7, cell.g).mul(0.4).add(0.6)) : widest).toVar();
   const mean = look.coverage.sample(vec2(halfWidth.mul(63).add(0.5).div(64), 0.5)).r;
 
   let cover = threadCoverage(cell.r, halfWidth, half);
+  // A motif is closed, however wide the pixel is.
+  if (type === 'lace') cover = max(cover, smoothstep(0.35, 0.65, cell.a));
   let knot: { readonly share: Float; readonly toward: Vec2; readonly distance: Float } | null = null;
   let all = mean;
   if (type === 'fishnet') {
@@ -77,7 +80,7 @@ export function weaveAt(look: FabricLook, type: FabricType, at: Vec2, pixelX: Ve
     // Alone, the knots would turn into a pattern of dots.
     cover = max(cover, share.mul(smoothstep(0.24, 0.1, half)));
     knot = { share: smoothstep(1.05, 0.7, distance.div(size)), toward: from.div(max(length(from), 1e-4)), distance: distance.div(size) };
-    all = mean.add(halfWidth.mul(halfWidth).mul(KNOT_AREA / 2)).min(1);
+    all = mean.add(halfWidth.mul(halfWidth).mul(KNOT_AREA)).min(1);
   }
   return { cell, frame, along, outside, halfWidth, far, knot, cover: mix(cover, all, far).toVar() };
 }
@@ -112,7 +115,7 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
 
   // ---- threads
 
-  const rough = look.frame.sample(at).grad(pixelX, pixelY).zw.mul(2).sub(1);
+  const rough = look.frame.sample(at).grad(pixelX.mul(0.4), pixelY.mul(0.4)).zw.mul(2).sub(1);
   const threadLine = inScene(threadDirection(rough)).toVar();
   const pulled = length(threadLine).toVar();
   const axis = threadLine.div(pulled).toVar();
@@ -248,7 +251,7 @@ export function fabricSurface(look: FabricLook, type: FabricType, maps: FabricMa
   const fibre = mix(dye, pigment.mul(density).mul(mix(vec3(0.9), dye.add(0.35).min(1), 0.35)), taken).mul(shade).mul(moist.mul(-0.42).add(1));
 
   // Film hangs in small openings and leaves large ones free.
-  const clearance = openingClearance(cell.r, cell.a, type, look.netSize, contractWidth, strainU, strainV).mul(look.steepness.reciprocal().mul(2));
+  const clearance = openingClearance(cell.r, cell.a, type, look.netSize, contractWidth, strainU, strainV);
   const closes = smoothstep(clearance.mul(0.45), clearance.mul(0.45).add(0.0025), film.a.mul(kept));
   const wet = smoothstep(0.0004, 0.002, film.a).mul(closes).mul(kept).toVar();
   const filmColor = film.rgb.div(max(film.a, 1e-4)).toVar();

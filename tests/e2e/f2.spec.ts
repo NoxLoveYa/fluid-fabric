@@ -104,8 +104,13 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
       for (const type of FABRIC_TYPES) {
         const [near, middle, far] = await page.evaluate(async (t) => {
           const { brightness } = window.fabricChecks!;
-          return [await brightness(t, 1.4), await brightness(t, 5), await brightness(t, 14)];
+          return [await brightness(t, 1.4), await brightness(t, 5), await brightness(t, 24)];
         }, type) as [number, number, number];
+        const cover = await page.evaluate(async (t) => {
+          const { alpha } = window.fabricChecks!;
+          return [await alpha(t, 1, 1.4), await alpha(t, 1, 5), await alpha(t, 1, 24)];
+        }, type);
+        console.log('opacity ' + type + ' ' + cover.map((c) => c.toFixed(4)).join(' '));
         const flicker = await page.evaluate((t) => window.fabricChecks!.flicker(t, 5), type);
         console.log(`${backend} ${type}: brightness ${[near, middle, far].map((b) => b.toFixed(4)).join(' ')}, flicker ${(flicker * 100).toFixed(2)}%`);
         if (type === 'fishnet') {
@@ -135,10 +140,10 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
       await page.evaluate(() => window.fabricChecks!.setDecal());
       await drag(page, 'cut', [[0.3, 0.4], [0.4, 0.42]], 8);
       const counts: unknown[] = [];
-      for (let round = 0; round < 3; round++) {
+      for (let round = 0; round < 4; round++) {
         for (const type of FABRIC_TYPES) {
           await setType(page, type);
-          await patch(page, { 'decal.fabric.pattern': round === 1 ? 'image' : 'none' });
+          await patch(page, { 'decal.fabric.pattern': round % 2 ? 'image' : 'none' });
           await advance(page, 1);
           expect.soft(await page.evaluate(() => window.fabricChecks!.translucentPixels()), type).toBe(0);
         }
@@ -146,7 +151,7 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
         await advance(page, 1);
         counts.push(await page.evaluate(() => window.fabricChecks!.counts()));
       }
-      expect(counts[2]).toEqual(counts[0]);
+      expect(counts[3]).toEqual(counts[1]);
       await noErrors();
     });
   });

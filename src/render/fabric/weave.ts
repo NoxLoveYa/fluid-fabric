@@ -22,7 +22,7 @@ export function openingClearance(
 ): Float {
   const closed = netSize.mul(-0.5);
   if (type === 'latex') return closed;
-  const open = tileR.sub(halfWidth).mul(0.5).mul(netSize).mul(min(strainU, strainV));
+  const open = tileR.sub(halfWidth).mul(0.5).mul(netSize).mul(min(strainU, strainV)).div(FINENESS[type]);
   return select(tileA.greaterThan(0.5), closed, open);
 }
 

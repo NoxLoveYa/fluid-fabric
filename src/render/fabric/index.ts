@@ -145,7 +145,7 @@ export function createFabricLayer(openness: Openness): FabricLayer {
       twist(settings);
       FLUID_IDS.forEach((id, i) => {
         const { r, g, b } = fluidColor.set(settings[`fluid.${id}.color`]);
-        (look.fluids.array[i] as Vector4).set(r, g, b, 1.05 - settings[`fluid.${id}.transparency`]);
+        (look.fluids.array![i] as Vector4).set(r, g, b, (1.02 - settings[`fluid.${id}.transparency`]) ** 1.5);
       });
       look.toLight.value.set(...toLight);
       look.keyShare.value = keyShare;

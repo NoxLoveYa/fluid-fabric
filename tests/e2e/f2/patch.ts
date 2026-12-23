@@ -1,7 +1,7 @@
 // A flat square of fabric in front of a plain wall, drawn with the real materials into a target that can be read back.
 
 import {
-  BufferAttribute, DataTexture, DirectionalLight, FloatType, HemisphereLight, Mesh, MeshBasicNodeMaterial, NoToneMapping,
+  BufferAttribute, DataTexture, DataUtils, DirectionalLight, FloatType, HalfFloatType, HemisphereLight, Mesh, MeshBasicNodeMaterial, NoToneMapping,
   PerspectiveCamera, PlaneGeometry, QuadMesh, RenderTarget, RGBAFormat, Scene, type WebGPURenderer,
 } from 'three/webgpu';
 import { uniform, uv, vec4 } from 'three/tsl';
@@ -63,7 +63,8 @@ function createPatch(tile: contract.WeaveTile, strain: number, wall: boolean, ov
   background.position.z = -0.5;
   if (wall) scene.add(background);
   const camera = new PerspectiveCamera(FIELD, 1, 0.05, 50);
-  const target = new RenderTarget(PIXELS, PIXELS, { type: FloatType });
+  // WebGPU cannot blend into 32-bit floats.
+  const target = new RenderTarget(PIXELS, PIXELS, { type: HalfFloatType });
   target.texture.generateMipmaps = false;
 
   return {
@@ -78,7 +79,8 @@ function createPatch(tile: contract.WeaveTile, strain: number, wall: boolean, ov
       renderer.setRenderTarget(null);
       renderer.toneMapping = before;
       renderer.setClearColor(sun.color.clone().setRGB(r, g, b), 1);
-      return (await renderer.readRenderTargetPixelsAsync(target, 0, 0, PIXELS, PIXELS)) as Float32Array;
+      const halves = (await renderer.readRenderTargetPixelsAsync(target, 0, 0, PIXELS, PIXELS)) as Uint16Array;
+      return Float32Array.from(halves, (half) => DataUtils.fromHalfFloat(half));
     },
     dispose() {
       layer.dispose();
@@ -108,15 +110,15 @@ export async function brightnessOfPatch(renderer: WebGPURenderer, tile: contract
   patch.dispose();
   // Whole repeats from the middle, so that near and far measure the same piece.
   const cells = contract.weaveCells([1, 1], FABRIC_TYPE_PATCH[tile.type]['fabric.netSize']!)[0];
-  return mean(pixels, 1, (Math.floor(cells * 0.4) / cells) * scaleAt(distance));
+  return mean(pixels, 1, (Math.floor(cells * 0.2) / cells) * scaleAt(distance));
 }
 
-export async function alphaOfPatch(renderer: WebGPURenderer, tile: contract.WeaveTile, strain: number): Promise<number> {
+export async function alphaOfPatch(renderer: WebGPURenderer, tile: contract.WeaveTile, strain: number, distance = 1.6): Promise<number> {
   const patch = createPatch(tile, strain, false);
-  patch.camera.position.z = 1.6;
+  patch.camera.position.z = distance;
   const pixels = await patch.pixels(renderer);
   patch.dispose();
-  return mean(pixels, 3, 0.4 * scaleAt(1.6));
+  return mean(pixels, 3, 0.2 * scaleAt(distance));
 }
 
 export async function flickerOfPatch(renderer: WebGPURenderer, tile: contract.WeaveTile, distance: number): Promise<number> {

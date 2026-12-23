@@ -27,7 +27,7 @@ export interface FabricChecks {
   /** Largest change of a block of 16 x 16 pixels between two frames of a slow turn. */
   flicker(type: FabricType, distance: number): Promise<number>;
   /** Mean opacity of a flat piece that is stretched evenly. */
-  alpha(type: FabricType, strain: number): Promise<number>;
+  alpha(type: FabricType, strain: number, distance?: number): Promise<number>;
   /** Share of the canvas pixels that let the page behind show through. */
   translucentPixels(): Promise<number>;
   counts(): { readonly textures: number; readonly geometries: number };
@@ -95,7 +95,7 @@ window.fabricChecks = {
   compareWeave: async (type) => compareWeave(context.renderer, await loadWeaveTile(type)),
   brightness: async (type, distance) => brightnessOfPatch(context.renderer, await loadWeaveTile(type), distance),
   flicker: async (type, distance) => flickerOfPatch(context.renderer, await loadWeaveTile(type), distance),
-  alpha: async (type, strain) => alphaOfPatch(context.renderer, await loadWeaveTile(type), strain),
+  alpha: async (type, strain, distance) => alphaOfPatch(context.renderer, await loadWeaveTile(type), strain, distance),
   async translucentPixels() {
     const bitmap = await createImageBitmap(await (await fetch(await window.__fluidFabric!.capture())).blob());
     const pen = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
