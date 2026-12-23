@@ -48,7 +48,8 @@ function bind(): void {
     strings: { ...real.strings, count: real.strings.maxCount },
     fabric: { ...real.fabric, index: new BufferAttribute(new Uint32Array(3), 1) },
   };
-  stage.bind({ outputs } as unknown as Simulation, mesh);
+  const stats = { get ticksLastFrame() { return sim().stats.ticksLastFrame; } };
+  stage.bind({ outputs, stats } as unknown as Simulation, mesh);
 }
 
 /** Draws one picture from a camera and leaves it on the canvas. */
@@ -140,8 +141,8 @@ async function particles(): Promise<Particles> {
   return { count: position!.length / 4, position: position!, axis: axis!, velocity: velocity!, contact: contact! };
 }
 
-async function view(position: Vec3, at: Vec3): Promise<string> {
-  draw(position, at, 35, WIDTH, HEIGHT);
+async function view(position: Vec3, at: Vec3, fov = 35, width = WIDTH): Promise<string> {
+  draw(position, at, fov, width, HEIGHT);
   return canvas.toDataURL('image/png');
 }
 

@@ -8,7 +8,7 @@ import type { ReadbackSource, Vec3 } from '../../contracts/simulation';
 import type { DistanceField } from '../../geometry/distanceField';
 import { compileModule, dispatch, type GpuPool, type Kernel, type KernelFactory } from '../../gpu/kernel';
 import { readBuffer } from '../../gpu/readback';
-import { EMISSION_BYTES, Nozzle, SlotRing, type Stream } from './emission';
+import { between, EMISSION_BYTES, Nozzle, SlotRing, type Stream } from './emission';
 import { fluidNumbers } from './fluidParams';
 import { PARAMS_BYTES, writeParams, type Blow, type Wipe } from './params';
 import { createFluidResources, PARTICLE_CELLS, type FluidResources } from './resources';
@@ -183,7 +183,8 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
 
   const ring = new SlotRing(capacity);
   const nozzle = new Nozzle();
-  let from: Vec3 | null = null;
+  /** The pour of the last frame with a substep. */
+  let from: Stream | null = null;
   /** Fluids emitted since the last clear: only they cost spring passes. */
   const poured = new Set<FluidId>();
   let springsExist = false;
@@ -228,12 +229,8 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
         let emitGroups = 0;
         if (pour) {
           // A moving nozzle leaves its particles along the whole path since the last frame.
-          const start = from ?? pour.position;
-          const share = (i + 1) / substeps;
-          const place = start.map((s, k) => s + (pour.position[k]! - s) * share) as unknown as Vec3;
-          emitGroups = nozzle.emit(
-            data, (at + PARAMS_BYTES) / 4, { ...pour, position: place }, ring, tier.particleSpacing, dt,
-          );
+          const stream = between(from ?? pour, pour, (i + 1) / substeps);
+          emitGroups = nozzle.emit(data, (at + PARAMS_BYTES) / 4, stream, ring, tier.particleSpacing, dt);
           if (emitGroups > 0) poured.add(pour.fluid);
         }
         writeParams(data, at / 4, tier, settings, {
@@ -242,7 +239,7 @@ export async function createFluid(context: FluidContext, field: DistanceField, s
         });
         planned.push({ slots: ring.used, groups: emitGroups });
       }
-      if (pour && substeps > 0) from = pour.position;
+      if (pour && substeps > 0) from = pour;
       const active = [...poured].map((id) => fluidNumbers(settings, id, dt)).filter((n) => n.springs);
       springsExist = active.length > 0;
       springsPull = active.some((n) => n.springStiffness > 0 || n.stringStiffness > 0);

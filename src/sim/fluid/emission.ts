@@ -77,6 +77,19 @@ export interface Stream {
   readonly speed: number;
 }
 
+/** The stream a share of the way from one frame to the next. */
+export function between(from: Stream, to: Stream, share: number): Stream {
+  const mix = (a: number, b: number) => a + (b - a) * share;
+  const direction = from.direction.map((d, k) => mix(d, to.direction[k]!)) as unknown as Vec3;
+  const length = Math.hypot(...direction);
+  return {
+    ...to,
+    position: from.position.map((p, k) => mix(p, to.position[k]!)) as unknown as Vec3,
+    direction: length > 0.1 ? direction.map((d) => d / length) as unknown as Vec3 : to.direction,
+    speed: mix(from.speed, to.speed),
+  };
+}
+
 export class Nozzle {
   /** Distance that the stream has travelled since its newest layer. */
   private travelled = 0;

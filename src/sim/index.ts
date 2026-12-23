@@ -21,7 +21,7 @@ import { pointerHit, raycastField } from './fabric/pointerHit';
 import { FABRIC_TOOLS, FabricTools } from './fabric/tools';
 import type { Stream } from './fluid/emission';
 import { compileFluidModules, createFluid, kindOf, type Fluid, type FluidModules } from './fluid/fluid';
-import { findNozzle } from './fluid/nozzle';
+import { PourAim } from './fluid/nozzle';
 import { substepSeconds, type Blow, type Wipe } from './fluid/params';
 import { FLUID_TOOLS, FluidPointers } from './fluid/pointers';
 import { innerStep, recordFrame, TickClock } from './frame';
@@ -63,6 +63,7 @@ class GpuSimulation implements Simulation {
   private readonly clock = new TickClock();
   private readonly tools = new FabricTools();
   private readonly pointers = new FluidPointers();
+  private readonly aim = new PourAim();
   private readonly timer: PassTimer;
   private readonly empty: ReturnType<typeof createEmptyOutputs>;
 
@@ -158,7 +159,7 @@ class GpuSimulation implements Simulation {
       released: this.tools.freeFor(ticks * substeps * this.iterations * inner),
     }, this.tools.uniforms(this.settings));
     this.previousInner = inner;
-    const pour = this.pourStream(input.gravity);
+    const pour = this.pourStream(input.gravity, input.deltaSeconds);
     this.nozzle = pour && { position: pour.position, fluid: pour.fluid };
     fluid.plan({
       substeps: ticks * substeps, dt: substepSeconds(input.timeScale, substeps), gravity: input.gravity,
@@ -249,16 +250,20 @@ class GpuSimulation implements Simulation {
   }
 
   /** The stream of the held pour pointer. */
-  private pourStream(gravity: Vec3): Stream | null {
+  private pourStream(gravity: Vec3, seconds: number): Stream | null {
     const sample = this.pointers.of('pour');
-    if (!sample) return null;
+    if (!sample) {
+      this.aim.reset();
+      return null;
+    }
     const length = Math.hypot(...gravity);
     const down = (length > 0 ? gravity.map((g) => g / length) : [0, -1, 0]) as unknown as Vec3;
     const fluid = this.settings['pour.fluid'];
-    return {
-      ...findNozzle(this.fabric.field, sample, down, this.settings['pour.height']),
-      fluid, kind: kindOf(fluid), radius: this.settings['pour.radius'], speed: this.settings['pour.speed'],
-    };
+    const radius = this.settings['pour.radius'];
+    const place = this.aim.follow(this.fabric.field, sample, {
+      down, gravity: length, height: this.settings['pour.height'], speed: this.settings['pour.speed'], radius,
+    }, seconds);
+    return { ...place, fluid, kind: kindOf(fluid), radius };
   }
 
   /** The air of the blow tool pushes the fluid as it pushes the fabric. */
