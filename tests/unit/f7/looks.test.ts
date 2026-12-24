@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 import { PRESETS } from '../../../src/app/presets';
 import { createRandom, createRandomiser, difference, luminance, MIN_DIFFERENCE } from '../../../src/app/randomise';
+import { buildShape, POINT } from '../../../src/ui/library/thumbnail/shapes';
 
 const PICTURES = fileURLToPath(new URL('../../../src/ui/library/pictures/', import.meta.url));
 
@@ -47,5 +48,15 @@ test('the ink of a random look stands out from what it is poured on, and water i
     const ground = closed ? look['fabric.color']! : look['object.color']!;
     for (const other of [look['fabric.color']!, ground]) expect(difference(look['fluid.ink.color']!, other), `seed ${seed}`).toBeGreaterThan(MIN_DIFFERENCE - 0.01);
     expect(luminance(look['fluid.water.color']!) < 0.75, `seed ${seed}`).toBe(look['fabric.type'] === 'lace' || luminance(ground) > 0.3);
+  }
+});
+it('draws the net over the mouth of the seashell without threads that run into one point', () => {
+  for (const { rows, columns, points } of buildShape('seashell')) {
+    for (let row = 0; row < rows; row++) {
+      const part = (from: number) => Array.from({ length: columns }, (_, column) => points[(row * columns + column) * POINT + from]!);
+      const spread = (from: number) => Math.max(...part(from)) - Math.min(...part(from));
+      // A row whose points are all at one place has one place on the net, too.
+      if (spread(0) + spread(1) + spread(2) < 1e-6) expect(spread(6) + spread(7), `row ${row}`).toBeLessThan(1e-6);
+    }
   }
 });
