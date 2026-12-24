@@ -22,7 +22,7 @@ const STAND_IN = `function DracoDecoderModule(options) {
 describe('Draco data', () => {
   it('counts the points of all meshes together', async () => {
     vi.stubGlobal('fetch', async () => new Response(STAND_IN));
-    const decoder = await dracoDecoder();
+    const decoder: any = await dracoDecoder();
     const decode = (points: number) => new Promise<string>((resolve) => decoder.decodeDracoFile(
       new Uint32Array([points]).buffer, () => resolve('decoded'), { position: 0 } as never, undefined as never, undefined as never,
       (error) => resolve((error as { code?: string }).code ?? String(error)),
