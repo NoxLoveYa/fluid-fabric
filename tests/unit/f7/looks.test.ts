@@ -50,7 +50,8 @@ test('the ink of a random look stands out from what it is poured on, and water i
     expect(luminance(look['fluid.water.color']!) < 0.75, `seed ${seed}`).toBe(look['fabric.type'] === 'lace' || luminance(ground) > 0.3);
   }
 });
-it('draws the net over the mouth of the seashell without threads that run into one point', () => {
+
+test('draws the net over the mouth of the seashell without threads that run into one point', () => {
   for (const { rows, columns, points } of buildShape('seashell')) {
     for (let row = 0; row < rows; row++) {
       const part = (from: number) => Array.from({ length: columns }, (_, column) => points[(row * columns + column) * POINT + from]!);
