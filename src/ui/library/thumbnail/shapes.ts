@@ -164,6 +164,12 @@ const SHAPES: Readonly<Record<ObjectKind, () => Patch[]>> = {
       x: sway * Math.sin(4.1 * (y + 0.86)), z: sway * (Math.cos(4.1 * (y + 0.86)) - 1) * 0.7,
     };
   })],
+  dragon: () => SHAPES.sphere(),
+  koi: () => SHAPES.sphere(),
+  crystals: () => SHAPES.sphere(),
+  seashell: () => SHAPES.sphere(),
+  teapot: () => SHAPES.sphere(),
+  star: () => SHAPES.sphere(),
   // The own model of a user is not known here. A pebble stands for it.
   upload: () => [revolve(Array.from({ length: 24 }, (_, i) => [0.8 * Math.sin((i / 23) * Math.PI), -0.62 * Math.cos((i / 23) * Math.PI)] as const),
     (angle, y) => ({ r: 1 + 0.1 * Math.cos(2 * angle + 2 * y), x: 0.08 * y, z: 0 }))],
@@ -171,7 +177,14 @@ const SHAPES: Readonly<Record<ObjectKind, () => Patch[]>> = {
 
 /** Where the fluid comes down: on the highest part that faces the camera. */
 export const POUR_AT: Readonly<Record<ObjectKind, Vec>> = {
-  knot: [-0.12, 0.8, 0.1], sphere: [0.05, 0.86, 0.1], vase: [0, 0.9, 0.05], balloonDog: [-0.05, 0.06, 0.02], statue: [0.06, 0.92, -0.05], upload: [0, 0.6, 0.1],
+  knot: [-0.12, 0.8, 0.1], sphere: [0.05, 0.86, 0.1], vase: [0, 0.9, 0.05], balloonDog: [-0.05, 0.06, 0.02], statue: [0.06, 0.92, -0.05],
+  dragon: [0.05, 0.86, 0.1],
+  koi: [0.05, 0.86, 0.1],
+  crystals: [0.05, 0.86, 0.1],
+  seashell: [0.05, 0.86, 0.1],
+  teapot: [0.05, 0.86, 0.1],
+  star: [0.05, 0.86, 0.1],
+  upload: [0, 0.6, 0.1],
 };
 
 export const buildShape = (kind: ObjectKind): Patch[] => SHAPES[kind]();

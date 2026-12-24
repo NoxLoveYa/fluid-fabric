@@ -5,7 +5,9 @@ import { buildObject } from '../../../src/geometry';
 import { buildUpload } from '../../../src/geometry/upload/upload';
 import { file, openObj, watertightGlb } from './testFiles';
 
-export const BUILT_IN = ['knot', 'sphere', 'vase', 'balloonDog', 'statue'] as const;
+export const BUILT_IN = [
+  'knot', 'sphere', 'vase', 'balloonDog', 'statue', 'dragon', 'koi', 'crystals', 'seashell', 'teapot', 'star',
+] as const;
 export const OBJECTS = [...BUILT_IN, 'glb', 'obj'] as const;
 export type ObjectName = (typeof OBJECTS)[number];
 

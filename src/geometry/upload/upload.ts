@@ -8,6 +8,7 @@ import { bounds, fit, inspect } from '../mesh/mesh';
 import { cross, length, read, sub } from '../mesh/vec3';
 import { readGlb } from './glb';
 import { readObj } from './obj';
+import { longestAxis } from './placement';
 import { collectTriangles } from './triangles';
 
 /** Faces that meet at a sharper angle than this keep a hard edge. */
@@ -64,13 +65,10 @@ function normalise(corners: Float32Array): ObjectMeshData {
   const merged = mergeVertices(toCreasedNormals(geometry, CREASE_ANGLE), 1e-5);
   const positions = merged.getAttribute('position').array as Float32Array;
 
-  // The sleeve follows the longest side of the box, and stands upright when no side is clearly longer.
-  const longest = Math.max(...extent);
-  const axis = extent[1]! >= longest * 0.95 ? 'y' : extent[0] === longest ? 'x' : 'z';
   return {
     positions,
     normals: merged.getAttribute('normal').array as Float32Array,
     indices: Uint32Array.from(merged.getIndex()!.array),
-    topology: { kind: 'sleeve', axis },
+    topology: { kind: 'sleeve', axis: longestAxis(extent) },
   };
 }

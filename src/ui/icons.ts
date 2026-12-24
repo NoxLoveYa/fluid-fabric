@@ -35,6 +35,12 @@ const ICONS = {
   vase: '<path d="M9 3.5h6M9.8 3.5c0 3.5-4.3 5-4.3 9.7 0 3.8 2.3 5.8 3.5 7.3h6c1.2-1.5 3.5-3.5 3.5-7.3 0-4.7-4.3-6.2-4.3-9.7"/>',
   balloonDog: '<ellipse cx="12.5" cy="12" rx="4.5" ry="2"/><ellipse cx="7.3" cy="16.7" rx="1.5" ry="3"/><ellipse cx="17" cy="16.7" rx="1.5" ry="3"/><ellipse cx="7.3" cy="8.5" rx="1.4" ry="2.5"/><ellipse cx="4.3" cy="6.3" rx="2.2" ry="1.3"/><ellipse cx="8.6" cy="4.2" rx="1" ry="1.7"/><ellipse cx="18.7" cy="8.3" rx="1" ry="2.5"/>',
   statue: '<path d="M7.5 20.5C7.5 15 16.5 14.5 16.5 9.5 16.5 6 12.8 5.8 12.8 3.3M16.5 20.5C16.5 15 7.5 14.5 7.5 9.5 7.5 6 11.2 5.8 11.2 3.3"/><path d="M5 20.5h14"/>',
+  dragon: '<circle cx="12" cy="12" r="8.5"/>',
+  koi: '<circle cx="12" cy="12" r="8.5"/>',
+  crystals: '<circle cx="12" cy="12" r="8.5"/>',
+  seashell: '<circle cx="12" cy="12" r="8.5"/>',
+  teapot: '<circle cx="12" cy="12" r="8.5"/>',
+  star: '<circle cx="12" cy="12" r="8.5"/>',
   upload: '<path d="M12 15.5V4M7.5 8.5 12 4l4.5 4.5M4.5 15v4.5h15V15"/>',
 } as const;
 export type IconName = keyof typeof ICONS;

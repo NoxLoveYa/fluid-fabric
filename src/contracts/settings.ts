@@ -5,7 +5,8 @@ export const FLUID_IDS: readonly FluidId[] = ['ink', 'water', 'glue', 'jelly'];
 export type FabricType = 'nylon' | 'fishnet' | 'lace' | 'knit' | 'latex';
 export const FABRIC_TYPES: readonly FabricType[] = ['nylon', 'fishnet', 'lace', 'knit', 'latex'];
 
-export type ObjectKind = 'knot' | 'sphere' | 'vase' | 'balloonDog' | 'statue' | 'upload';
+export type ObjectKind = 'knot' | 'sphere' | 'vase' | 'balloonDog' | 'statue'
+  | 'dragon' | 'koi' | 'crystals' | 'seashell' | 'teapot' | 'star' | 'upload';
 export type TierId = 'lite' | 'low' | 'medium' | 'high';
 export type HexColor = `#${string}`;
 
@@ -142,7 +143,9 @@ export const SETTINGS_SCHEMA = {
   'fabric.tearStrength': num('fabric', 'Tear strength', 0, 1, 0.01, 0.45, 'sim'),
 
   'object.kind': choice(
-    'object', 'Object', ['knot', 'sphere', 'vase', 'balloonDog', 'statue', 'upload'], 'knot', 'app', 'rebuild',
+    'object', 'Object', [
+      'knot', 'sphere', 'vase', 'balloonDog', 'statue', 'dragon', 'koi', 'crystals', 'seashell', 'teapot', 'star', 'upload',
+    ], 'knot', 'app', 'rebuild',
   ),
   'object.color': color('object', 'Colour', '#e9e2d8', 'render'),
   'object.roughness': num('object', 'Roughness', 0, 1, 0.01, 0.35, 'render'),

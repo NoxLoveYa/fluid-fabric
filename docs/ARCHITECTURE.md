@@ -2,7 +2,7 @@
 
 Fluid Fabric is a browser toy: viscous fluid is poured over stretchy fabric that is wrapped around a sculptural object. This document holds the technical decisions. The exact interfaces are in [CONTRACTS.md](CONTRACTS.md), and the build order is in [WORKPLAN.md](WORKPLAN.md).
 
-**Subject rule (fixed).** The fabric covers abstract objects only: a twisted torus knot, a sphere, a vase, a balloon dog, an abstract statue form, or a model that the user uploads. No human body, legs, mannequin or worn clothing appears anywhere in the app, its presets, its copy or its documents.
+**Subject rule (fixed).** The fabric covers abstract objects only: a twisted torus knot, a sphere, a vase, a balloon dog, an abstract statue form, a dragon, a koi, a crystal cluster, a seashell, a teapot, a star, or a model that the user imports. No human body, legs, mannequin or worn clothing appears anywhere in the app, its presets, its copy or its documents.
 
 All budgets in this document are targets, not measurements. The statements marked "probed" were tested on 2026-12-23 on the development machine (RTX 5080, Windows 11, Chromium 161, three.js r188).
 

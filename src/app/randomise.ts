@@ -150,7 +150,9 @@ const METAL: Tone = { light: [0.8, 0.9], chroma: [0.02, 0.09] };
 const FINISHES: readonly (readonly [Range, number, Range])[] = [
   [[0.18, 0.32], 0, [0.6, 1]], [[0.08, 0.2], 1, [0, 0.3]], [[0.3, 0.42], 1, [0, 0]], [[0.75, 0.95], 0, [0, 0]], [[0.4, 0.55], 0, [0.1, 0.35]],
 ];
-const KINDS = ['knot', 'sphere', 'vase', 'balloonDog', 'statue'] as const satisfies readonly Settings['object.kind'][];
+const KINDS = [
+  'knot', 'sphere', 'vase', 'balloonDog', 'statue', 'dragon', 'koi', 'crystals', 'seashell', 'teapot', 'star',
+] as const satisfies readonly Settings['object.kind'][];
 const PATTERNS = ['stripes', 'dots', 'stars', 'swirl'] as const;
 interface Pigment {
   readonly hue: number;

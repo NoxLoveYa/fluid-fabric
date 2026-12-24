@@ -26,7 +26,8 @@ const SWATCHES: Readonly<Record<string, string>> = {
 };
 
 const OBJECTS: Readonly<Record<string, IconName>> = {
-  knot: 'knot', sphere: 'sphere', vase: 'vase', balloonDog: 'balloonDog', statue: 'statue', upload: 'upload',
+  knot: 'knot', sphere: 'sphere', vase: 'vase', balloonDog: 'balloonDog', statue: 'statue',
+  dragon: 'dragon', koi: 'koi', crystals: 'crystals', seashell: 'seashell', teapot: 'teapot', star: 'star', upload: 'upload',
 };
 
 /** The picture of an option, or null when its name says enough. */

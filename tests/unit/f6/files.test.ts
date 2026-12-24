@@ -19,7 +19,7 @@ it('turns down files that do not fit before it reads them', () => {
   expect(() => checkFile('objectModel', file('a.png', 'image/png'))).toThrow('Use a GLB or OBJ file');
   expect(() => checkFile('fabricDecal', file('a.glb'))).toThrow('Use PNG, JPEG');
   expect(() => checkFile('objectModel', file('a.glb', '', 0))).toThrow('empty');
-  expect(() => checkFile('objectModel', file('a.glb', '', UPLOAD_MAX_BYTES + 1))).toThrow('This file has 51 MB. The limit is 50 MB.');
+  expect(() => checkFile('objectModel', file('a.glb', '', UPLOAD_MAX_BYTES + 1))).toThrow('This file has 151 MB. The limit is 150 MB.');
 });
 
 it('says what to do about a compressed model and about one that needs other files', () => {

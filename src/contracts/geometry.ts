@@ -21,7 +21,15 @@ export type FabricTopology =
 
 export type ObjectSource =
   | { readonly kind: Exclude<ObjectKind, 'upload'> }
-  | { readonly kind: 'upload'; readonly file: File };
+  | { readonly kind: 'upload'; readonly file: File; readonly placement?: ModelPlacement };
+
+/** How the user has put an imported model. */
+export interface ModelPlacement {
+  /** Quarter turns, one after the other, each about an axis of the scene and counter-clockwise seen from its positive end. */
+  readonly turns: readonly ('x' | 'y' | 'z')[];
+  /** The way the sleeve runs, after the turns. 'auto' takes the longest side. */
+  readonly axis: 'auto' | 'x' | 'y' | 'z';
+}
 
 export type ObjectLoadErrorCode = 'unsupported-format' | 'too-large' | 'too-many-triangles' | 'empty' | 'parse-failed';
 export class ObjectLoadError extends Error {
@@ -30,8 +38,13 @@ export class ObjectLoadError extends Error {
     this.name = 'ObjectLoadError';
   }
 }
-export const UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
+/** Every file is one model with everything inside. */
+export const UPLOAD_FORMATS = ['glb', 'gltf', 'obj', 'stl', 'ply', 'fbx'] as const;
+export const UPLOAD_MAX_BYTES = 150 * 1024 * 1024;
+/** A model with more triangles than this is simplified to it. */
 export const UPLOAD_MAX_TRIANGLES = 500_000;
+/** A model with more triangles than this is refused. */
+export const UPLOAD_READ_TRIANGLES = 3_000_000;
 
 /** Exported as `buildObject` from src/geometry/index.ts. Rejects with ObjectLoadError. */
 export type BuildObject = (source: ObjectSource) => Promise<ObjectMeshData>;
