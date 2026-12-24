@@ -10,6 +10,8 @@ const JSON_CHUNK = 0x4e4f534a; // "JSON"
 const DRACO = 'KHR_draco_mesh_compression';
 const MESHOPT = ['EXT_meshopt_compression', 'KHR_meshopt_compression'];
 const TRIANGLES = 4; // the other triangle modes are strips (5) and fans (6); 0 to 3 are points and lines
+/** The loader makes an object for every node and for every part of its mesh. */
+const MAX_PARTS = 100_000;
 
 type Json = Record<string, any>;
 
@@ -41,7 +43,7 @@ export async function readGltf(file: File): Promise<Object3D> {
  */
 function geometryOnly(json: Json, binary: boolean): void {
   (json.buffers ?? []).forEach((buffer: Json, i: number) => {
-    if (buffer.uri !== undefined && !String(buffer.uri).startsWith('data:')) {
+    if (buffer.uri !== undefined && !(typeof buffer.uri === 'string' && buffer.uri.startsWith('data:'))) {
       throw new ObjectLoadError('parse-failed', 'The file needs other files. Export it as one GLB file.');
     }
     // Without an address the loader would ask the server for one. Only the first buffer of a GLB has none by right.
@@ -49,13 +51,20 @@ function geometryOnly(json: Json, binary: boolean): void {
   });
   for (const key of ['materials', 'textures', 'images', 'samplers', 'animations', 'skins', 'cameras']) delete json[key];
   // Each node with instances gets a matrix for each of them.
+  const instanced = new Map<Json, number>();
   let instances = 0;
   for (const node of json.nodes ?? []) {
     delete node.skin;
     delete node.camera;
     delete node.weights;
-    const attributes = Object.values(node.extensions?.EXT_mesh_gpu_instancing?.attributes ?? {});
-    instances += Math.max(0, ...attributes.map((accessor) => declared(json, accessor, UPLOAD_READ_TRIANGLES)));
+    const instancing = node.extensions?.EXT_mesh_gpu_instancing;
+    if (!instancing) continue;
+    // The loader reads every attribute that is named, so only those of a placement stay.
+    const { TRANSLATION, ROTATION, SCALE } = instancing.attributes ?? {};
+    instancing.attributes = JSON.parse(JSON.stringify({ TRANSLATION, ROTATION, SCALE }));
+    const count = Math.max(0, ...Object.values(instancing.attributes).map((accessor) => declared(json, accessor, UPLOAD_READ_TRIANGLES)));
+    instanced.set(node, count);
+    instances += count;
   }
   if (instances > UPLOAD_READ_TRIANGLES) throw tooMany();
 
@@ -81,14 +90,27 @@ function geometryOnly(json: Json, binary: boolean): void {
   const points = [...vertices.values()].reduce((sum, count) => sum + count, 0);
   if (triangles > UPLOAD_READ_TRIANGLES || points > 3 * UPLOAD_READ_TRIANGLES) throw tooMany();
 
+  // Nodes multiply the parts of their mesh, and instances multiply them again: a matrix for each part and instance.
+  let parts = 0;
+  let matrices = 0;
+  for (const node of json.nodes ?? []) {
+    const own: number = json.meshes?.[node.mesh]?.primitives.length ?? 0;
+    parts += own;
+    matrices += own * (instanced.get(node) ?? 0);
+  }
+  if ((json.nodes?.length ?? 0) > MAX_PARTS || parts > MAX_PARTS || matrices > UPLOAD_READ_TRIANGLES) throw tooMany();
+
   let unpacked = 0;
+  // The loader copies every view, also one that shares its bytes with others.
   for (const view of json.bufferViews ?? []) {
+    let size = whole(view.byteLength ?? 0);
     for (const name of MESHOPT) {
       const packed = view.extensions?.[name];
-      if (packed) unpacked += whole(packed.count) * whole(packed.byteStride);
+      if (packed) size = Math.max(size, whole(packed.count) * whole(packed.byteStride));
     }
+    unpacked += size;
   }
-  if (unpacked > 4 * UPLOAD_MAX_BYTES) throw new ObjectLoadError('too-large', 'The compressed data unpacks to too much');
+  if (unpacked > 4 * UPLOAD_MAX_BYTES) throw new ObjectLoadError('too-large', 'The data unpacks to too much');
 }
 
 const tooMany = () => new ObjectLoadError('too-many-triangles', `The model has more than ${UPLOAD_READ_TRIANGLES} triangles`);

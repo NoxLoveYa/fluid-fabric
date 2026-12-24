@@ -3,13 +3,15 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { BoxGeometry, Mesh } from 'three';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { PLYExporter } from 'three/addons/exporters/PLYExporter.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ObjectLoadError, UPLOAD_MAX_TRIANGLES, type ObjectLoadErrorCode, type ObjectMeshData } from '../../../src/contracts/geometry';
 import { bounds, inspect } from '../../../src/geometry/mesh/mesh';
+import { simplify } from '../../../src/geometry/upload/simplify';
 import { buildUpload } from '../../../src/geometry/upload/upload';
-import { corners, fbx, gltf, griddedBox, packedFbx, stl } from './importFiles';
+import { corners, emptyRecordFirst, fbx, gltf, griddedBox, packedFbx, prismPly, stl } from './importFiles';
 import { box, file, glb } from './testFiles';
 
 const requests: string[] = [];
@@ -129,6 +131,28 @@ describe('one model in every format', () => {
   });
 });
 
+interface Packed {
+  readonly data: Float32Array | Int16Array | Uint16Array | Uint8Array;
+  readonly type: 'SCALAR' | 'VEC3' | 'VEC4';
+  /** Elements in the data, which may hold more numbers than they need, for alignment. */
+  readonly count: number;
+  readonly stride?: number;
+  readonly normalized?: boolean;
+}
+
+/** A .gltf file that holds these arrays, with one accessor for each, in the order given. */
+function packed(arrays: readonly Packed[], json: Record<string, unknown>): string {
+  const types = new Map<unknown, number>([[Float32Array, 5126], [Int16Array, 5122], [Uint16Array, 5123], [Uint8Array, 5121]]);
+  return JSON.stringify({
+    asset: { version: '2.0' }, scene: 0,
+    buffers: arrays.map(({ data }) => ({ byteLength: data.byteLength, uri: `data:;base64,${Buffer.from(data.buffer).toString('base64')}` })),
+    bufferViews: arrays.map(({ data, stride }, buffer) => ({ buffer, byteLength: data.byteLength, byteStride: stride })),
+    accessors: arrays.map(({ data, type, count, normalized }, bufferView) => (
+      { bufferView, componentType: types.get(data.constructor), type, count, normalized })),
+    ...json,
+  });
+}
+
 /** The GLB fixture with a change to its JSON. */
 function changed(name: string, change: (json: any) => void): ArrayBuffer {
   const data = readFileSync(new URL(`../../fixtures/import/${name}`, import.meta.url));
@@ -147,6 +171,75 @@ const ply = (faces: string | number, body = '0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n', ve
   `ply\nformat ascii 1.0\nelement vertex ${vertices}\nproperty float x\nproperty float y\nproperty float z\n`
   + `element face ${faces}\nproperty list uchar int vertex_indices\nend_header\n${body}`;
 const cut = (name: string, share: number) => fixture(name).slice(0, Math.floor(fixture(name).size * share));
+
+/** A .gltf file without data: `count` nodes that show one mesh of `parts` parts. */
+const manyParts = (count: number, parts: number, extra: Record<string, unknown> = {}, node: object = { mesh: 0 }) => JSON.stringify({
+  asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: Array.from({ length: count }, (_, i) => i) }],
+  accessors: [{ componentType: 5126, type: 'VEC3', count: 3 }],
+  meshes: [{ primitives: Array.from({ length: parts }, () => ({ attributes: { POSITION: 0 } })) }],
+  nodes: Array.from({ length: count }, () => node),
+  ...extra,
+});
+const instancing = (attribute: string, accessor: number) => ({ mesh: 0, extensions: { EXT_mesh_gpu_instancing: { attributes: { [attribute]: accessor } } } });
+
+/** `count` buffer views that all show the same 4 MB, each with a corner of its own. */
+function sharedViews(count: number): string {
+  const byteLength = 4 * 1024 * 1024;
+  return JSON.stringify({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }],
+    buffers: [{ uri: `data:;base64,${Buffer.alloc(byteLength).toString('base64')}`, byteLength }],
+    bufferViews: Array.from({ length: count }, () => ({ buffer: 0, byteLength })),
+    accessors: Array.from({ length: count }, (_, i) => ({ bufferView: i, componentType: 5126, type: 'VEC3', count: 3 })),
+    meshes: [{ primitives: Array.from({ length: count }, (_, i) => ({ attributes: { POSITION: i } })) }],
+    nodes: [{ mesh: 0 }],
+  });
+}
+
+describe('what a glTF file may also hold', () => {
+  const plain = box(1, 2, 3);
+  const floats = (values: readonly number[]): Packed => ({ data: new Float32Array(values), type: 'VEC3', count: values.length / 3 });
+  const corner: Packed = { data: new Uint16Array(plain.indices), type: 'SCALAR', count: plain.indices.length };
+  const primitive = { primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] };
+  const same = async (text: string, wanted = glb([plain])) => {
+    const [actual, expected] = [await upload('a.gltf', text), await upload('a.glb', wanted)];
+    expect(actual.indices).toHaveLength(expected.indices.length);
+    expectClose(shape(actual), shape(expected));
+    expect(inspect(actual)).toMatchObject({ closed: true });
+  };
+
+  it.each([[false, 100], [true, 32767 / 3]])('reads quantised positions, normalized: %s', async (normalized, steps) => {
+    // Four numbers for each corner: an element starts every four bytes.
+    const data = new Int16Array(8 * 4);
+    plain.positions.forEach((value, i) => (data[Math.floor(i / 3) * 4 + (i % 3)] = Math.round(value * steps)));
+    const scale = Array(3).fill(normalized ? 3 : 1 / steps);
+    await same(packed([{ data, type: 'VEC3', count: 8, stride: 8, normalized }, corner], {
+      extensionsUsed: ['KHR_mesh_quantization'], extensionsRequired: ['KHR_mesh_quantization'],
+      meshes: [primitive], nodes: [{ mesh: 0, scale }], scenes: [{ nodes: [0] }],
+    }));
+  });
+
+  it('places every instance of a mesh', async () => {
+    await same(packed([floats(plain.positions), corner, floats([0, 0, 0, 5, 0, 0])], {
+      extensionsUsed: ['EXT_mesh_gpu_instancing'],
+      meshes: [primitive],
+      nodes: [{ mesh: 0, extensions: { EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: 2 } } } }],
+      scenes: [{ nodes: [0] }],
+    }), glb([plain, { ...plain, translation: [5, 0, 0] }]));
+  });
+
+  it('takes a skinned mesh in its bind pose, whatever its bones do', async () => {
+    const weights = new Float32Array(8 * 4).map((_, i) => (i % 4 === 0 ? 1 : 0));
+    await same(packed([
+      floats(plain.positions), corner,
+      { data: new Uint8Array(8 * 4), type: 'VEC4', count: 8 }, { data: weights, type: 'VEC4', count: 8 },
+    ], {
+      meshes: [{ primitives: [{ attributes: { POSITION: 0, JOINTS_0: 2, WEIGHTS_0: 3 }, indices: 1 }] }],
+      nodes: [{ mesh: 0, skin: 0 }, { translation: [0, 0, 9], scale: [4, 1, 1] }],
+      skins: [{ joints: [1] }],
+      scenes: [{ nodes: [0, 1] }],
+    }));
+  });
+});
 
 describe('files that are wrong or lie', () => {
   const cases: [ObjectLoadErrorCode, string, string, () => BlobPart][] = [
@@ -192,7 +285,49 @@ describe('files that are wrong or lie', () => {
     ['parse-failed', 'an outside address for Meshopt data', 'a.glb', () => changed('model-meshopt.glb', (json) => {
       json.buffers[1].uri = 'http://example.invalid/a.bin';
     })],
+    ['too-many-triangles', 'an OBJ face of 3,000,003 corners over two lines', 'a.obj',
+      () => `${triangle}f${' 1'.repeat(1_500_000)} \\\r\n${' 2'.repeat(1_500_003)}\n`],
+    ['too-many-triangles', 'an OBJ line of over 9,000,000 corners', 'a.obj', () => `${triangle}l${' 1'.repeat(9_000_003)}\n`],
+    ['too-many-triangles', 'an OBJ file of over 100,000 objects', 'a.obj', () => triangle + 'o a\nf 1 2 3\n'.repeat(100_001)],
+    ['too-many-triangles', '1,000 glTF nodes of a mesh of 1,000 parts', 'a.gltf', () => manyParts(1000, 1000)],
+    ['too-many-triangles', 'over 100,000 glTF nodes', 'a.gltf', () => manyParts(100_001, 0)],
+    ['too-many-triangles', '200,000 glTF instances of a mesh of 50 parts', 'a.gltf', () => manyParts(1, 50, {
+      extensionsUsed: ['EXT_mesh_gpu_instancing'],
+      accessors: [{ componentType: 5126, type: 'VEC3', count: 3 }, { componentType: 5126, type: 'VEC3', count: 200_000 }],
+    }, instancing('TRANSLATION', 1))],
+    ['too-large', '200 glTF buffer views over the same 4 MB', 'a.gltf', () => sharedViews(200)],
+    ['parse-failed', 'a glTF buffer address that is a list', 'a.gltf', () => manyParts(1, 1, { buffers: [{ uri: ['data:,'], byteLength: 36 }] })],
+    ['too-large', 'an FBX array that unpacks to 800 MB behind an empty record', 'a.fbx', () => emptyRecordFirst(packedFbx(1e8))],
+    ['too-large', 'a text FBX of over 100 MB', 'a.fbx', () => new Uint8Array(100 * 1024 * 1024 + 1)],
+    ['too-many-triangles', 'a text FBX of over 27,000,000 numbers', 'a.fbx', () => fbx(zUpBox) + ','.repeat(27_000_000)],
+    ['parse-failed', 'a PLY prism with two ends of five corners', 'a.ply', () => prismPly()],
+    ['parse-failed', 'the same prism in binary', 'a.ply', () => prismPly(true)],
   ];
+
+  it('refuses an OBJ file with too many corners before the loader builds anything', async () => {
+    const parse = vi.spyOn(OBJLoader.prototype, 'parse');
+    const face = `${triangle}f${' 1'.repeat(1_500_000)} \\\n${' 2'.repeat(1_500_003)}\n`;
+    expect(await refused(upload('a.obj', face))).toBe('too-many-triangles');
+    expect(parse).not.toHaveBeenCalled();
+    parse.mockRestore();
+  });
+
+  it('says nothing of the engine about a model that is nested too deeply', async () => {
+    const count = 30_000;
+    const nodes = Array.from({ length: count }, (_, i) => (i === count - 1 ? { mesh: 0 } : { children: [i + 1] }));
+    const error = await upload('a.gltf', manyParts(1, 1, { scenes: [{ nodes: [0] }], nodes })).catch((thrown: unknown) => thrown);
+    expect((error as Error).message).toBe('This model is too complex to open. Simplify it or join its parts.');
+  });
+
+  it('reads of the instances of a glTF node only where they are', async () => {
+    const binary = changed('model.glb', (json) => {
+      json.accessors.push({ componentType: 5126, type: 'VEC3', count: 1 }, { componentType: 5126, type: 'VEC3', count: 4e9 });
+      const attributes = { TRANSLATION: json.accessors.length - 2, _EXTRA: json.accessors.length - 1 };
+      json.extensionsUsed = ['EXT_mesh_gpu_instancing'];
+      json.nodes[0].extensions = { EXT_mesh_gpu_instancing: { attributes } };
+    });
+    expect((await upload('a.glb', binary)).indices.length).toBeGreaterThan(0);
+  });
 
   it.each(cases)('rejects with %s: %s', async (code, _, name, make) => {
     expect(await refused(upload(name, make()))).toBe(code);
@@ -219,10 +354,19 @@ describe('large models', () => {
       const at = [(n % 50) * 2, (Math.floor(n / 50) % 50) * 2, Math.floor(n / 2500) * 2];
       for (let i = 0; i < 36; i++) many[n * 36 + i] = tetrahedron[i]! + at[i % 3]!;
     }
-    const triangles = (await upload('a.stl', stl(many))).indices.length / 3;
+    const mesh = await upload('a.stl', stl(many));
+    expect(inspect(mesh)).toMatchObject({ closed: true });
+    const triangles = mesh.indices.length / 3;
     expect(triangles).toBeGreaterThan(0);
     expect(triangles).toBeLessThanOrEqual(UPLOAD_MAX_TRIANGLES);
   }, 30_000);
+
+  it('counts a triangle that is in the file many times once, or the simplifier takes minutes', async () => {
+    const one = corners(zUpBox);
+    const many = new Float32Array(one.length * 2_000);
+    for (let n = 0; n < 2_000; n++) many.set(one, n * one.length);
+    expect((await simplify(many, 1_000)).length).toBe(one.length);
+  });
 
   it('says nothing about simplifying a model that was left as it is', async () => {
     expect(await upload('a.stl', stl(corners(zUpBox)))).not.toHaveProperty('simplifiedFrom');

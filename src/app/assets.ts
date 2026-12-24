@@ -41,7 +41,7 @@ export function checkFile(slot: AssetSlot, file: Pick<File, 'name' | 'type' | 's
 
 const MODEL_PROBLEMS: Readonly<Record<ObjectLoadErrorCode, string>> = {
   'unsupported-format': 'The app cannot read this kind of file. An FBX file has to be version 7.0 or newer. Export the model as a GLB file instead.',
-  'too-large': `This model is too large. The limit is ${UPLOAD_MAX_BYTES / 2 ** 20} MB, and a compressed model must not unpack to much more.`,
+  'too-large': `This model is too large. The limit is ${UPLOAD_MAX_BYTES / 2 ** 20} MB, or 100 MB for a text FBX file, and its data must not unpack to much more.`,
   'too-many-triangles': `This model has too many triangles. Simplify it to ${UPLOAD_MAX_TRIANGLES.toLocaleString('en')} or fewer in a 3D program first.`,
   empty: 'This file holds no surface that the fabric could cover. Points alone are not enough.',
   'parse-failed': 'This model could not be read. It is damaged, or it needs other files beside it. Export it again as one GLB file with everything inside.',
@@ -118,6 +118,7 @@ export class AssetFiles {
 
   async remove(slot: AssetSlot): Promise<void> {
     this.files.delete(slot);
+    if (slot === 'objectModel') this.placed = undefined;
     await this.request('readwrite', (store) => store.delete(slot)).catch(() => {});
   }
 

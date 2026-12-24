@@ -212,9 +212,12 @@ They are in [DATA-LAYOUTS.md](DATA-LAYOUTS.md).
 | `src/simCpu/` | CPU simulation and its worker | dev |
 | `src/stub/` | Stub simulation | frontend |
 | `src/render/scene/` | Environments, object, background, object decal | frontend |
+| `src/render/toon/` | The drawn style: flat tones, outlines and lines | frontend |
 | `src/render/fabric/`, `src/render/fluid/`, `src/render/post/` | Layers, composite and effects | frontend |
 | `src/render/index.ts`, `src/render/composite.ts` | `createStage`, per-pixel sorting of the layers | frontend |
 | `src/ui/` | Panel, toolbar, notices, styles | frontend |
+| `src/ui/library/` | Looks, randomise, link, picture and video, the user's files | frontend |
+| `src/ui/importer/` | Import window with its 3D preview | frontend |
 | `index.html`, `src/main.ts`, `src/app/` | Start-up, pointer input, settings store, persistence, quality, export, test hook | frontend |
 | `proto/` | Prototype | dev |
 | `tests/unit/`, `tests/e2e/`, `tests/perf/` | Checks, one folder or file per part | each part |
@@ -231,7 +234,7 @@ They are in [DATA-LAYOUTS.md](DATA-LAYOUTS.md).
 - Fabric does not collide with itself, and cuts are at least one cell wide.
 - Only the nearest fabric layer is sorted against the fluid. Fluid between two overlapping fabric layers is drawn behind both or in front of both.
 - Fluid that falls below y = -1.8, or leaves the sides of the SDF cube (±1.6), disappears; there is no puddle.
-- Imported models: GLB, glTF with its data inside, OBJ, STL, PLY and FBX 7 or newer, up to 150 MB; Draco and Meshopt compression too. Only shapes are read, at their rest pose; materials and textures are ignored, and no file makes a request. STL and PLY are taken as Z up, FBX by its own up axis. Over 500,000 triangles a model is simplified to that number; over 3,000,000 it is refused. The Draco decoder (Apache-2.0) and the meshoptimizer code (MIT) come from the three package.
+- Imported models: GLB, glTF with its data inside, OBJ, STL, PLY and FBX 7 or newer, up to 150 MB; Draco and Meshopt compression too. Only shapes are read, at their rest pose; materials and textures are ignored, and no file makes a request. STL and PLY are taken as Z up, FBX by its own up axis. Over 500,000 triangles a model is simplified to that number; over 3,000,000 it is refused. Sizes and counts are checked in the bytes of the file before a loader takes memory for them; a text FBX over 100 MB is refused. The Draco decoder (Apache-2.0) and the meshoptimizer code (MIT) come from the three package.
 - Uploads are read in `src/geometry/upload/upload.worker.ts`. Reading and preparing a model are each ended after 30 s, and the model is refused as too complex. Parts inside a closed part are left out; only the 256 largest closed parts are looked into.
 - A rip does not come out exactly the same twice on WebGPU: `derive` in `tear.wgsl` reads bits of neighbours that the same pass writes.
 

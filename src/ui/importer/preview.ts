@@ -49,7 +49,20 @@ export async function createPreview(
   const renderer = new WebGPURenderer({ antialias: true, alpha: true, forceWebGL: true });
   const canvas = renderer.domElement;
   canvas.setAttribute('aria-hidden', 'true');
-  await renderer.init();
+  try {
+    await renderer.init();
+    return setUp(renderer, holder, mesh, settings, isStill);
+  } catch (error) {
+    // A browser has only a few contexts, and nobody else would free this one.
+    void renderer.dispose();
+    throw error;
+  }
+}
+
+function setUp(
+  renderer: WebGPURenderer, holder: HTMLElement, mesh: ObjectMeshData, settings: Readonly<Settings>, isStill: () => boolean,
+): Preview {
+  const canvas = renderer.domElement;
   const isDrawn = settings['style.mode'] === 'toon';
   renderer.toneMapping = isDrawn ? NoToneMapping : TONES[settings['post.toneMapping']];
   renderer.toneMappingExposure = 2 ** settings['post.exposure'];

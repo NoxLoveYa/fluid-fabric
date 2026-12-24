@@ -82,6 +82,9 @@ export class FabricSolver {
   /** xyz of the normal of the object where each vertex last lay on it, and how much farther out it rests for now. */
   private readonly touched: Float64Array;
   private readonly raised: Float64Array;
+  /** Both as they are at the rest place: the first steps of a vertex that is put back there go by them. */
+  private readonly homeTouched: Float64Array;
+  private readonly homeRaised: Float64Array;
   /** Vertices that the guard against NaN has put back. */
   bad = 0;
 
@@ -121,6 +124,8 @@ export class FabricSolver {
     this.loaded = new Uint16Array(count);
     this.touched = new Float64Array(count * 3);
     this.raised = new Float64Array(count);
+    this.homeTouched = new Float64Array(count * 3);
+    this.homeRaised = new Float64Array(count);
     for (let v = 0; v < count; v++) {
       const row = Math.floor(v / columns);
       const share = !closedV && (row === 0 || row === rows - 1) ? 0 : 1;
@@ -182,6 +187,8 @@ export class FabricSolver {
       for (let k = i; k < i + 3; k++) anchor[k] = previous[k] = p[k]!;
       previous[i + 3] = 0;
     }
+    this.homeTouched.set(this.touched);
+    this.homeRaised.set(this.raised);
   }
 
   /** Puts every vertex back to its rest place, without velocity. */
@@ -203,6 +210,8 @@ export class FabricSolver {
     const i = v * 4;
     for (let k = i; k < i + 3; k++) p[k] = previous[k] = anchor[k]!;
     anchor[i + 3] = Math.abs(anchor[i + 3]!);
+    for (let k = v * 3; k < v * 3 + 3; k++) this.touched[k] = this.homeTouched[k]!;
+    this.raised[v] = this.homeRaised[v]!;
   }
 
   private integrate(params: Float32Array, tools: readonly ToolUniform[], iterations: number): void {

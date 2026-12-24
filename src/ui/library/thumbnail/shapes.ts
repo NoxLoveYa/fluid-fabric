@@ -181,10 +181,10 @@ const WHORL: readonly Vec[] = [
   [0.22, -1.49, 0.8], [0.15, -1.75, 1], [0.08, -1.93, 1], [0.02, -1.6, 0.9], [0.05, -1.25, 0.45], [0.1, -0.95, 0.15], [0.17, -0.7, 0], [0.32, -0.46, 0],
 ];
 
-function seashell(): Patch {
-  const rows = 241;
+function seashell(): Patch[] {
+  const rows = 240;
   const ring = (row: number): Vec[] => {
-    const turn = Math.min(0, (row - rows + 2) / 48);
+    const turn = (row - rows + 1) / 48;
     const size = 1.58 ** turn;
     const heading = 0.1 + turn * 2 * Math.PI;
     const knob = 0.09 * (0.5 + 0.5 * Math.cos((turn + 0.09) * 16 * Math.PI)) ** 1.5;
@@ -195,8 +195,21 @@ function seashell(): Patch {
     });
   };
   const middle = (row: number) => [0, 1, 2].map((k) => ring(row).reduce((sum, point) => sum + point[k]!, 0) / WHORL.length) as unknown as Vec;
-  // The last row closes the opening, as the taut fabric does.
-  return patch(rows, WHORL.length, (row, column) => (row === rows - 1 ? middle(row) : ring(row)[column]!), middle, 3.4);
+  const shell = patch(rows, WHORL.length, (row, column) => ring(row)[column]!, middle, 3.4);
+  // The taut fabric closes the opening with a flat lid. It has a net of its own: with the net of the rings, the threads
+  // would all run into its middle.
+  const mouth = ring(rows - 1);
+  const centre = middle(rows - 1);
+  const lid = patch(2, WHORL.length, (row, column) => (row === 0 ? mouth[column]! : centre), () => centre, 3.4);
+  // The mouth lies in a plane through the axis, and faces the way the shell grows.
+  const out = unit([-mouth[0]![2], 0, mouth[0]![0]]);
+  for (let i = 0; i < lid.points.length; i += POINT) {
+    const [x, y, z] = [lid.points[i]!, lid.points[i + 1]!, lid.points[i + 2]!];
+    lid.points.set(out, i + 3);
+    // Flat places on the fabric. The first row ends at 3.4, which the painter takes for the way around.
+    lid.points.set([3.4 + Math.hypot(x, z) - Math.hypot(mouth[0]![0], mouth[0]![2]), y], i + 6);
+  }
+  return [shell, lid];
 }
 
 const TEAPOT = [
@@ -333,7 +346,7 @@ const SHAPES: Readonly<Record<ObjectKind, () => Patch[]>> = {
   dragon: () => DRAGON.map(limb),
   koi: () => KOI.map(limb),
   crystals,
-  seashell: () => [seashell()],
+  seashell,
   teapot,
   star: () => [star()],
   // The own model of a user is not known here. A pebble stands for it.

@@ -105,6 +105,36 @@ Connections:  {
 `;
 }
 
+/** The same FBX file with an empty record first: 13 zero bytes, which move everything behind the header. */
+export function emptyRecordFirst(binary: ArrayBuffer): Uint8Array<ArrayBuffer> {
+  const plain = new Uint8Array(binary);
+  const moved = new Uint8Array(plain.length + 13);
+  moved.set(plain.subarray(0, 27));
+  moved.set(plain.subarray(27), 27 + 13);
+  const view = new DataView(moved.buffer);
+  view.setUint32(40, view.getUint32(40, true) + 13, true); // where the first record ends
+  return moved;
+}
+
+/** A pentagon as a column: five sides of four corners and two ends of five, which makes a closed PLY model. */
+export function prismPly(binary = false): BlobPart {
+  const ring = Array.from({ length: 5 }, (_, i) => [Math.cos((i * 2 * Math.PI) / 5), Math.sin((i * 2 * Math.PI) / 5)] as const);
+  const points = [0, 1].flatMap((z) => ring.map(([x, y]) => [x, y, z]));
+  const faces = [...ring.map((_, i) => [i, (i + 1) % 5, ((i + 1) % 5) + 5, i + 5]), [4, 3, 2, 1, 0], [5, 6, 7, 8, 9]];
+  const header = `ply\nformat ${binary ? 'binary_big_endian' : 'ascii'} 1.0\nelement vertex 10\nproperty float x\nproperty float y\n`
+    + 'property float z\nelement face 7\nproperty uchar flag\nproperty list uchar int vertex_indices\nend_header\n';
+  if (!binary) return `${header}${points.map((p) => p.join(' ')).join('\n')}\n${faces.map((f) => `0 ${f.length} ${f.join(' ')}`).join('\n')}\n`;
+  const body = new DataView(new ArrayBuffer(points.length * 12 + faces.reduce((sum, f) => sum + 2 + f.length * 4, 0)));
+  let at = 0;
+  for (const value of points.flat()) { body.setFloat32(at, value); at += 4; }
+  for (const face of faces) {
+    body.setUint8(at + 1, face.length);
+    at += 2;
+    for (const corner of face) { body.setInt32(at, corner); at += 4; }
+  }
+  return new Blob([header, body.buffer]);
+}
+
 /** A binary FBX file of one record with one packed array, which says that it unpacks to `length` numbers. */
 export function packedFbx(length: number): ArrayBuffer {
   const data = new ArrayBuffer(27 + 14 + 13 + 4 + 200);

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { ACCEPT, checkFile, describeFileProblem, kindOf } from '../../../src/app/assets';
+import { ACCEPT, AssetFiles, checkFile, describeFileProblem, kindOf } from '../../../src/app/assets';
 import { durationPatch } from '../../../src/app/export';
 import { ObjectLoadError, UPLOAD_FORMATS, UPLOAD_MAX_BYTES } from '../../../src/contracts/geometry';
 
@@ -56,4 +56,12 @@ it('leaves a video alone that has a length already, or that it does not understa
   expect(durationPatch(Uint8Array.from([1, 2, 3, 4]), 1)).toBeNull();
   expect(durationPatch(Uint8Array.from([...INFO, 0xff, 1]), 1)).toBeNull();
   expect(durationPatch(Uint8Array.from([...INFO, 0x84, 0, 0, 0, 0]), 1)).toBeNull();
+});
+
+it('forgets the placement of a model that is removed', async () => {
+  const files = new AssetFiles();
+  await files.put('objectModel', new File(['x'], 'a.obj'), { turns: ['x'], axis: 'y' });
+  expect(files.placement).toBeDefined();
+  await files.remove('objectModel');
+  expect(files.placement).toBeUndefined();
 });

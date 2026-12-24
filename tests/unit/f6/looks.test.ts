@@ -29,12 +29,12 @@ const link = async (json: string) => {
 
 it('brings 1,000 random settings through a link unchanged', { timeout: 60_000 }, async () => {
   const random = createRandom(7);
-  for (let i = 0; i < 1000; i++) {
-    const settings = anySettings(random);
+  // Side by side: one after another, the waits for the compressor add up past the limit on a busy or small machine.
+  await Promise.all(Array.from({ length: 1000 }, () => anySettings(random)).map(async (settings) => {
     const hash = await encodeLink(settings);
     expect(hash).toMatch(/^#s=1\.[\w-]*$/);
     expect({ ...defaultSettings(), ...(await decodeLink(hash) as object) }).toEqual(settings);
-  }
+  }));
 });
 
 it('takes a damaged link for damaged, and no link for none', async () => {

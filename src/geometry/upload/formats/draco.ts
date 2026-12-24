@@ -31,6 +31,7 @@ async function load(): Promise<Draco> {
 export async function dracoDecoder(): Promise<DRACOLoader> {
   const draco = await load();
   let triangles = 0;
+  let vertices = 0;
 
   function decode(data: ArrayBuffer, positionId: number): BufferGeometry {
     const source = new Int8Array(data);
@@ -43,7 +44,8 @@ export async function dracoDecoder(): Promise<DRACOLoader> {
       const faces: number = mesh.num_faces();
       const points: number = mesh.num_points();
       triangles += faces;
-      if (triangles > UPLOAD_READ_TRIANGLES || points > 3 * UPLOAD_READ_TRIANGLES) {
+      vertices += points;
+      if (triangles > UPLOAD_READ_TRIANGLES || vertices > 3 * UPLOAD_READ_TRIANGLES) {
         throw new ObjectLoadError('too-many-triangles', `The model has more than ${UPLOAD_READ_TRIANGLES} triangles`);
       }
       const attribute = decoder.GetAttributeByUniqueId(mesh, positionId);

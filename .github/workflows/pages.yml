@@ -1,4 +1,4 @@
-# Builds the app and puts it on GitHub Pages after every push to main.
+# Tests and builds the app, and puts it on GitHub Pages, after every push to main.
 name: Pages
 
 on:
@@ -6,21 +6,17 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# The job that installs packages and runs them cannot publish anything.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -29,12 +25,22 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npx vitest run
       - run: npm run build
-      # The site is a copy of the program, so the licence texts go with it.
-      - run: cp LICENSE dist/LICENSE.txt && cp src/ui/fonts/OFL.txt dist/OFL.txt
-      - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v6
       - id: deploy
         uses: actions/deploy-pages@v5
