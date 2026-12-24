@@ -1,13 +1,18 @@
 import { expect, it } from 'vitest';
-import { checkFile, describeFileProblem, kindOf } from '../../../src/app/assets';
+import { ACCEPT, checkFile, describeFileProblem, kindOf } from '../../../src/app/assets';
 import { durationPatch } from '../../../src/app/export';
-import { ObjectLoadError, UPLOAD_MAX_BYTES } from '../../../src/contracts/geometry';
+import { ObjectLoadError, UPLOAD_FORMATS, UPLOAD_MAX_BYTES } from '../../../src/contracts/geometry';
 
 const file = (name: string, type = '', size = 100) => ({ name, type, size });
 
 it('knows models by their name and pictures by their type', () => {
   expect(kindOf(file('Vase.GLB'))).toBe('model');
   expect(kindOf(file('vase.obj', 'text/plain'))).toBe('model');
+  for (const format of UPLOAD_FORMATS) {
+    expect(kindOf(file(`vase.${format}`)), format).toBe('model');
+    expect(ACCEPT.model.split(',')).toContain(`.${format}`);
+  }
+  expect(kindOf(file('glb'))).toBeNull();
   expect(kindOf(file('photo', 'image/webp'))).toBe('image');
   // An SVG can hold scripts and links, and has no size of its own.
   expect(kindOf(file('drawing.svg', 'image/svg+xml'))).toBeNull();
@@ -16,14 +21,15 @@ it('knows models by their name and pictures by their type', () => {
 it('turns down files that do not fit before it reads them', () => {
   expect(() => checkFile('objectModel', file('a.glb'))).not.toThrow();
   expect(() => checkFile('backgroundImage', file('a.png', 'image/png', UPLOAD_MAX_BYTES))).not.toThrow();
-  expect(() => checkFile('objectModel', file('a.png', 'image/png'))).toThrow('Use a GLB or OBJ file');
+  expect(() => checkFile('objectModel', file('a.png', 'image/png'))).toThrow('Use GLB, GLTF, OBJ, STL, PLY or FBX.');
   expect(() => checkFile('fabricDecal', file('a.glb'))).toThrow('Use PNG, JPEG');
   expect(() => checkFile('objectModel', file('a.glb', '', 0))).toThrow('empty');
   expect(() => checkFile('objectModel', file('a.glb', '', UPLOAD_MAX_BYTES + 1))).toThrow('This file has 151 MB. The limit is 150 MB.');
 });
 
-it('says what to do about a compressed model and about one that needs other files', () => {
-  expect(describeFileProblem(new ObjectLoadError('unsupported-format', 'x'))).toContain('without Draco or Meshopt');
+it('says what to do about a model of an old kind, with too much detail or with other files', () => {
+  expect(describeFileProblem(new ObjectLoadError('unsupported-format', 'x'))).toContain('FBX file has to be version 7.0 or newer');
+  expect(describeFileProblem(new ObjectLoadError('too-many-triangles', 'x'))).toContain('Simplify it to 500,000 or fewer');
   expect(describeFileProblem(new ObjectLoadError('parse-failed', 'x'))).toContain('one GLB file with everything inside');
 });
 

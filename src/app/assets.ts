@@ -1,20 +1,27 @@
 // The user's own files. They are checked and decoded here, kept in this browser, and never sent anywhere.
 
-import { ObjectLoadError, UPLOAD_MAX_BYTES, type ObjectLoadErrorCode } from '../contracts/geometry';
+import {
+  ObjectLoadError, UPLOAD_FORMATS, UPLOAD_MAX_BYTES, UPLOAD_MAX_TRIANGLES, type ModelPlacement, type ObjectLoadErrorCode,
+} from '../contracts/geometry';
 import type { AssetSlot } from '../contracts/persistence';
+import { cleanPlacement } from './placement';
 
 export type ImageSlot = Exclude<AssetSlot, 'objectModel'>;
 export const SLOTS: readonly AssetSlot[] = ['objectModel', 'backgroundImage', 'objectDecal', 'fabricDecal'];
 /** A photo from a phone has up to 12,000 pixels on a side, and more than this shows no difference on the screen. */
 const IMAGE_SIDE = 4096;
 const IMAGE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/gif'];
-export const ACCEPT: Readonly<Record<'model' | 'image', string>> = { model: '.glb,.obj', image: IMAGE_TYPES.join() };
+export const ACCEPT: Readonly<Record<'model' | 'image', string>> = {
+  model: UPLOAD_FORMATS.map((format) => `.${format}`).join(), image: IMAGE_TYPES.join(),
+};
+/** As it is said in a sentence. */
+export const FORMAT_LIST = new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(UPLOAD_FORMATS.map((format) => format.toUpperCase()));
 
 /** A file that cannot be used. The message is for the user. */
 export class FileProblem extends Error {}
 
 export function kindOf({ name, type }: Pick<File, 'name' | 'type'>): 'model' | 'image' | null {
-  if (/\.(glb|obj)$/i.test(name)) return 'model';
+  if (UPLOAD_FORMATS.some((format) => name.toLowerCase().endsWith(`.${format}`))) return 'model';
   return IMAGE_TYPES.includes(type) ? 'image' : null;
 }
 
@@ -23,7 +30,7 @@ export function checkFile(slot: AssetSlot, file: Pick<File, 'name' | 'type' | 's
   const wanted = slot === 'objectModel' ? 'model' : 'image';
   if (kindOf(file) !== wanted) {
     throw new FileProblem(wanted === 'model'
-      ? 'This is not a model the app can read. Use a GLB or OBJ file.'
+      ? `This is not a model the app can read. Use ${FORMAT_LIST}.`
       : 'This is not a picture the app can read. Use PNG, JPEG, WebP, AVIF or GIF.');
   }
   if (file.size === 0) throw new FileProblem('This file is empty.');
@@ -33,12 +40,11 @@ export function checkFile(slot: AssetSlot, file: Pick<File, 'name' | 'type' | 's
 }
 
 const MODEL_PROBLEMS: Readonly<Record<ObjectLoadErrorCode, string>> = {
-  // Another type of file never gets as far as the loader, so this is about what is inside.
-  'unsupported-format': 'This model is compressed, and the app cannot unpack it. Export it again without Draco or Meshopt.',
-  'too-large': `This model is too large. The limit is ${UPLOAD_MAX_BYTES / 2 ** 20} MB.`,
-  'too-many-triangles': 'This model has too many triangles. The limit is 500,000, so simplify it first.',
-  empty: 'This file holds no surface that the fabric could cover.',
-  'parse-failed': 'This model could not be read. Export it again as one GLB file with everything inside, because files that it points to are not loaded.',
+  'unsupported-format': 'The app cannot read this kind of file. An FBX file has to be version 7.0 or newer. Export the model as a GLB file instead.',
+  'too-large': `This model is too large. The limit is ${UPLOAD_MAX_BYTES / 2 ** 20} MB, and a compressed model must not unpack to much more.`,
+  'too-many-triangles': `This model has too many triangles. Simplify it to ${UPLOAD_MAX_TRIANGLES.toLocaleString('en')} or fewer in a 3D program first.`,
+  empty: 'This file holds no surface that the fabric could cover. Points alone are not enough.',
+  'parse-failed': 'This model could not be read. It is damaged, or it needs other files beside it. Export it again as one GLB file with everything inside.',
 };
 export function describeFileProblem(error: unknown): string {
   if (error instanceof ObjectLoadError) return MODEL_PROBLEMS[error.code];
@@ -70,10 +76,15 @@ const OPEN_MS = 2000;
 /** One file for each place, in memory, and in IndexedDB for the next visit where the browser allows it. */
 export class AssetFiles {
   private readonly files = new Map<AssetSlot, File>();
+  private placed: ModelPlacement | undefined;
   private database: Promise<IDBDatabase> | null = null;
 
   get(slot: AssetSlot): File | undefined {
     return this.files.get(slot);
+  }
+  /** How the user put the model. A model that an older version kept has none. */
+  get placement(): ModelPlacement | undefined {
+    return this.placed;
   }
 
   /** Brings back the files of the last visit. Without storage there are none. */
@@ -81,17 +92,24 @@ export class AssetFiles {
     try {
       const found = await Promise.all(SLOTS.map((slot) => this.request<unknown>('readonly', (store) => store.get(slot))));
       // A file that was chosen in the meantime is newer.
-      found.forEach((file, i) => file instanceof File && !this.files.has(SLOTS[i]!) && this.files.set(SLOTS[i]!, file));
+      found.forEach((kept, i) => {
+        const slot = SLOTS[i]!;
+        const { file, placement } = kept instanceof File ? { file: kept, placement: undefined } : (kept ?? {}) as Record<string, unknown>;
+        if (!(file instanceof File) || this.files.has(slot)) return;
+        this.files.set(slot, file);
+        if (slot === 'objectModel') this.placed = cleanPlacement(placement);
+      });
     } catch {
       // Private windows and strict settings block the storage. The app works without it.
     }
   }
 
   /** False when the file will be gone after a reload. */
-  async put(slot: AssetSlot, file: File): Promise<boolean> {
+  async put(slot: AssetSlot, file: File, placement?: ModelPlacement): Promise<boolean> {
     this.files.set(slot, file);
+    if (slot === 'objectModel') this.placed = placement;
     try {
-      await this.request('readwrite', (store) => store.put(file, slot));
+      await this.request('readwrite', (store) => store.put(placement ? { file, placement } : file, slot));
       return true;
     } catch {
       return false;

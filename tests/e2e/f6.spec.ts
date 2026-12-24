@@ -111,6 +111,12 @@ async function choose(page: Page, key: SettingKey, option: string, file: Upload)
   await row(page, key).locator(`[data-value="${option}"]`).click();
   await (await chooser).setFiles(file);
 }
+/** The import window opens instead of the picker of the browser. */
+const importModel = (page: Page) => page.getByRole('dialog', { name: 'Import a model' });
+async function chooseModel(page: Page, file: Upload): Promise<void> {
+  await row(page, 'object.kind').locator('[data-value="upload"]').click();
+  await importModel(page).getByLabel('Choose a model').setInputFiles(file);
+}
 /** Mean colour of a part of the canvas, given in fractions of its size. */
 const colourAt = (page: Page, x: number, y: number, size = 0.03) => page.evaluate(async ([fx, fy, part]) => {
   const image = new Image();
@@ -257,7 +263,8 @@ test('an own model, background and decal appear, and come back after a reload', 
   expect(far(corner, before.corner)).toBeGreaterThan(60);
 
   await openSection(page, 'object');
-  await choose(page, 'object.kind', 'upload', asUpload('column.glb', watertightGlb()));
+  await chooseModel(page, asUpload('column.glb', watertightGlb()));
+  await importModel(page).getByRole('button', { name: 'Import', exact: true }).click();
   await expect(row(page, 'object.kind').locator('+ .file-line')).toContainText('column.glb');
   await advance(page, 2);
   const plain = await page.evaluate(() => window.__fluidFabric!.capture());
@@ -288,16 +295,17 @@ test('a file that cannot be used is turned down with a reason, and the scene sta
   await openSection(page, 'object');
   const outside = glb([box(1, 1, 1)], { images: [{ uri: 'texture.png' }], buffers: [{ byteLength: 8, uri: 'other.bin' }] });
   const files: readonly (readonly [Upload, RegExp])[] = [
-    [asUpload('notes.txt', 'hello', 'text/plain'), /Use a GLB or OBJ file/],
+    [asUpload('notes.txt', 'hello', 'text/plain'), /Use GLB, GLTF, OBJ, STL, PLY or FBX/],
     [asUpload('empty.obj', ''), /empty/],
     [asUpload('broken.glb', 'not a model'), /one GLB file with everything inside/],
     [asUpload('outside.glb', outside), /one GLB file with everything inside/],
-    [asUpload('packed.glb', glb([box(1, 1, 1)], { extensionsRequired: ['KHR_draco_mesh_compression'] })), /without Draco or Meshopt/],
     [asUpload('points.obj', 'v 0 0 0\nv 1 0 0\nv 0 1 0\n'), /no surface/],
   ];
   for (const [file, message] of files) {
-    await choose(page, 'object.kind', 'upload', file);
-    await expect(notice(page), file.name).toContainText(message);
+    await chooseModel(page, file);
+    await expect(importModel(page), file.name).toContainText(message);
+    await page.keyboard.press('Escape');
+    await expect(importModel(page)).toHaveCount(0);
     expect(await valueOf(page, 'object.kind'), file.name).toBe('knot');
   }
   await pour(page);
@@ -331,6 +339,7 @@ test('a dropped picture goes where it is dropped, and a dropped model becomes th
   await drag('dragenter', '#scene', column);
   await expect(page.locator('.drop-zone:visible')).toHaveCount(1);
   await drag('drop', '[data-slot="objectModel"]', column);
+  await importModel(page).getByRole('button', { name: 'Import', exact: true }).click();
   await expect.poll(() => valueOf(page, 'object.kind')).toBe('upload');
   await noErrors();
 });

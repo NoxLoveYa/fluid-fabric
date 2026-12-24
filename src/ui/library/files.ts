@@ -1,17 +1,19 @@
 // The user's own files: choosing one in the settings, replacing it, and dropping one on the window.
 
-import { ACCEPT, checkFile, describeFileProblem, kindOf, type AssetFiles } from '../../app/assets';
+import { ACCEPT, checkFile, describeFileProblem, kindOf, type AssetFiles, type ImageSlot } from '../../app/assets';
 import { FILE_SETTINGS } from '../../app/persistence';
 import type { SettingsStore } from '../../app/settingsStore';
+import type { ModelPlacement } from '../../contracts/geometry';
 import type { AssetSlot } from '../../contracts/persistence';
 import type { SettingsPatch } from '../../contracts/settings';
 import { el } from '../dom';
 import { icon } from '../icons';
-import { notify } from '../screens';
+import { createImporter, type ImportedModel } from '../importer';
+import { notify, say } from '../screens';
 import { libraryIcon } from './icons';
 
 const PLACES: Readonly<Record<AssetSlot, { readonly title: string; readonly text: string }>> = {
-  objectModel: { title: 'Object', text: 'The fabric wraps around your model' },
+  objectModel: { title: 'Import a model', text: 'You can turn it before the fabric goes on' },
   backgroundImage: { title: 'Background', text: 'Fills the room behind the object' },
   objectDecal: { title: 'On the object', text: 'A print under the fabric' },
   fabricDecal: { title: 'On the fabric', text: 'A print that stretches and tears' },
@@ -23,37 +25,49 @@ interface Parts {
   readonly files: AssetFiles;
   /** The settings panel, which gets a line for each file. */
   readonly panel: HTMLElement;
-  /** Puts the file into the scene. Rejects when it cannot be used. */
-  readonly show: (slot: AssetSlot, file: File) => Promise<void>;
+  /** Both put the file into the scene, and reject when it cannot be used. */
+  readonly showPicture: (slot: ImageSlot, file: File) => Promise<void>;
+  readonly showModel: (model: ImportedModel) => Promise<void>;
 }
 
-export function createFiles({ store, files, panel, show }: Parts) {
+export function createFiles({ store, files, panel, showPicture, showModel }: Parts) {
   // ---------- choosing ----------
 
-  const input = el('input', { type: 'file', hidden: true, 'aria-label': 'Choose a file' });
-  let wanted: AssetSlot = 'objectModel';
+  const input = el('input', { type: 'file', hidden: true, accept: ACCEPT.image, 'aria-label': 'Choose a picture' });
+  let wanted: ImageSlot = 'backgroundImage';
   input.addEventListener('change', () => {
     const file = input.files?.[0];
-    if (file) void use(wanted, file);
+    if (file) void usePicture(wanted, file);
     // Or the same file would not count as a change the next time.
     input.value = '';
   });
   function choose(slot: AssetSlot): void {
+    if (slot === 'objectModel') return importer.open();
     wanted = slot;
-    input.accept = ACCEPT[slot === 'objectModel' ? 'model' : 'image'];
     input.click();
   }
+  const importer = createImporter({
+    store,
+    async use(model) {
+      await showModel(model);
+      say(`${model.file.name} is in the scene`);
+      await keep('objectModel', model.file, model.placement);
+    },
+  });
 
-  async function use(slot: AssetSlot, file: File): Promise<void> {
-    const setting = FILE_SETTINGS.find((one) => one.slot === slot)!;
+  async function usePicture(slot: ImageSlot, file: File): Promise<void> {
     try {
       checkFile(slot, file);
-      await show(slot, file);
+      await showPicture(slot, file);
     } catch (error) {
       notify(describeFileProblem(error), { stays: true, action: { label: 'Choose another', run: () => choose(slot) } });
       return;
     }
-    const kept = await files.put(slot, file);
+    await keep(slot, file);
+  }
+  async function keep(slot: AssetSlot, file: File, placement?: ModelPlacement): Promise<void> {
+    const setting = FILE_SETTINGS.find((one) => one.slot === slot)!;
+    const kept = await files.put(slot, file, placement);
     store.patch({ [setting.key]: setting.needs } as SettingsPatch);
     showLines();
     if (!kept) notify('Your file is in the scene, but this browser could not keep it. After a reload it is gone.');
@@ -71,20 +85,30 @@ export function createFiles({ store, files, panel, show }: Parts) {
 
   // ---------- a line under the choice ----------
 
+  const importButton = el('button', { type: 'button', class: 'text-button import-model' }, libraryIcon('file'), 'Import a model');
+  importButton.addEventListener('click', () => importer.open());
+
   const lines = FILE_SETTINGS.map(({ key, needs, instead, slot }) => {
     const name = el('span', { class: 'file-name' });
     const replace = el('button', { type: 'button', class: 'text-button', 'aria-label': `Replace the file, ${PLACES[slot].title}` }, 'Replace');
     const remove = el('button', { type: 'button', class: 'row-reset', 'aria-label': `Remove the file, ${PLACES[slot].title}` }, icon('close'));
     const line = el('div', { class: 'file-line', hidden: true }, name, replace, remove);
+    if (slot === 'objectModel') {
+      const change = el('button', { type: 'button', class: 'text-button', 'aria-label': 'Edit the position and the fabric direction' }, 'Edit');
+      change.addEventListener('click', () => importer.open(files.get(slot), files.placement));
+      replace.before(change);
+    }
     replace.addEventListener('click', () => choose(slot));
     remove.addEventListener('click', () => {
       void files.remove(slot);
       store.patch({ [key]: instead } as SettingsPatch);
     });
-    panel.querySelector(`[data-setting="${key}"]`)!.after(line);
+    panel.querySelector(`[data-setting="${key}"]`)!.after(line, ...(slot === 'objectModel' ? [importButton] : []));
     return () => {
       const file = files.get(slot);
       line.hidden = !file || store.values[key] !== needs;
+      // The line has "Replace" for the same purpose.
+      if (slot === 'objectModel') importButton.hidden = !line.hidden;
       if (file) name.textContent = name.title = file.name;
     };
   });
@@ -99,13 +123,16 @@ export function createFiles({ store, files, panel, show }: Parts) {
   const zoneAt = (event: DragEvent) => (event.target as Element).closest<HTMLElement>('.drop-zone');
   const mark = (zone: HTMLElement | null) => zones.forEach((one) => one.classList.toggle('over', one === zone));
   const holdsFile = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
-  /** A stopped app takes no file. The drop is still caught, or the browser would open the file instead of the app. */
-  const stopped = () => document.querySelector('.screen') !== null;
+  /**
+   * A stopped app takes no file, and the import window takes its own. The drop is still caught, or the browser would open the
+   * file instead of the app.
+   */
+  const covered = () => document.querySelector('[aria-modal="true"]') !== null;
 
   addEventListener('dragenter', (event) => {
     if (!holdsFile(event)) return;
     event.preventDefault();
-    if (stopped() || !overlay.hidden) return;
+    if (covered() || !overlay.hidden) return;
     // Browsers tell the type of a picture before it is dropped, and nothing about a model.
     const isImage = event.dataTransfer!.items[0]?.type.startsWith('image/') ?? false;
     zones.forEach((zone) => (zone.hidden = (zone.dataset.slot !== 'objectModel') !== isImage));
@@ -124,12 +151,14 @@ export function createFiles({ store, files, panel, show }: Parts) {
     event.preventDefault();
     overlay.hidden = true;
     const file = event.dataTransfer!.files[0];
-    if (!file || stopped()) return;
+    if (!file || covered()) return;
     const slot = zoneAt(event)?.dataset.slot as AssetSlot | undefined;
     const kind = kindOf(file);
     // The file decides: a model is always the object, and a picture that came without its type fills the background.
-    void use(kind === 'model' ? 'objectModel' : kind === 'image' && slot === 'objectModel' ? 'backgroundImage' : slot ?? 'objectModel', file);
+    if (kind === 'image') void usePicture(slot && slot !== 'objectModel' ? slot : 'backgroundImage', file);
+    // The window also says what is wrong with a file of another kind.
+    else importer.open(file);
   });
 
-  return { elements: [input, overlay], showLines };
+  return { elements: [input, overlay], showLines, importer };
 }

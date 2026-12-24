@@ -238,6 +238,20 @@
 
 /* ---------- files in the settings ---------- */
 
+.import-model {
+  display: flex;
+  width: calc(100% - 8px);
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin: 1px 0 9px;
+}
+.import-model .icon {
+  width: 18px;
+  height: 18px;
+}
+
 .file-line {
   display: flex;
   align-items: center;
@@ -413,6 +427,9 @@
   }
   .file-line .text-button {
     padding: 9px 12px;
+  }
+  .import-model {
+    height: 44px;
   }
   .drop-zones {
     flex-direction: column;
