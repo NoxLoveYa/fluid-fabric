@@ -122,9 +122,9 @@ describe.each(OBJECTS)('rest state of %s', (name) => {
       );
       expect(nearest).toBeGreaterThanOrEqual(0.005);
       expect(middle).toBeGreaterThan(0);
-      // Only a sleeve may stand off, where it spans a gap: between the legs of the dog, across the mouth of the open
-      // bowl and beside the ring of the uploaded column.
-      expect(spanning / (cu * rows)).toBeLessThanOrEqual(({ balloonDog: 0.15, obj: 0.25, glb: 0.1 } as Record<string, number>)[name] ?? 0);
+      // Only a sleeve may stand off, where it spans a gap: between the legs of the dog and of the star, under the
+      // lip of the shell, across the mouth of the open bowl and beside the ring of the uploaded column.
+      expect(spanning / (cu * rows)).toBeLessThanOrEqual(({ balloonDog: 0.15, seashell: 0.02, star: 0.07, obj: 0.25, glb: 0.1 } as Record<string, number>)[name] ?? 0);
       // Wherever it stands off, it stays within reach of the object and does not fly away.
       const { low, high } = bounds(mesh.positions);
       for (let i = 0; i < positions.length; i++) {

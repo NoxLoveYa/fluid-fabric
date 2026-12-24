@@ -124,7 +124,7 @@ describe('occlusion of large triangles', () => {
   });
 
   it('leaves the built-in objects as they are', async () => {
-    for (const kind of ['knot', 'sphere', 'vase', 'balloonDog', 'statue'] as const) {
+    for (const kind of ['knot', 'sphere', 'vase', 'balloonDog', 'statue', 'star'] as const) {
       const object = await buildObject({ kind });
       expect(refine(object), kind).toBe(object);
     }
