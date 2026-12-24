@@ -27,8 +27,6 @@ jobs:
       - run: npm run typecheck
       - run: npx vitest run
       - run: npm run build
-      # The site is a copy of the program, so the licence texts go with it.
-      - run: cp LICENSE dist/LICENSE.txt && cp src/ui/fonts/OFL.txt dist/OFL.txt
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist

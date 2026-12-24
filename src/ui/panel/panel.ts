@@ -40,7 +40,7 @@ export function createPanel({ store, drop, adapter, onCovered }: Parts) {
     updates.push(() => summary.replaceChildren(...summaryOf(group, store.values)));
     section.addEventListener('toggle', () => section.open && section.scrollIntoView({ block: 'nearest' }));
     return section;
-  }));
+  }), aboutLine());
 
   function createBlock({ title, keys, when }: Block, context: string): HTMLElement {
     // The two decals have the same labels, so the block names them and not the section.
@@ -128,6 +128,16 @@ export function createPanel({ store, drop, adapter, onCovered }: Parts) {
       setOpen(hasRoom());
     },
   };
+}
+
+/** Where the source and the licences are. The licences lie next to the page, also when it lies in a sub-folder. */
+function aboutLine(): HTMLElement {
+  // In a new tab, so that the scene stays.
+  const link = (href: string, name: string) => el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, name);
+  return el('p', { class: 'note about' },
+    link('https://github.com/NoxLoveYa/fluid-fabric', 'Source code'), ' · Licences: ',
+    link('./LICENSE.txt', 'GPL-3.0'), ', ', link('./licences.md', 'three.js'), ', ', link('./third-party.txt', 'others'), ', ',
+    link('./OFL.txt', 'font'));
 }
 
 function pullToClose(handle: HTMLElement, sheet: HTMLElement, close: () => void): void {

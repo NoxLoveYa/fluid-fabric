@@ -139,6 +139,13 @@
   color: var(--muted);
   font-size: 12px;
 }
+.about {
+  margin: 0;
+  padding: 10px 14px 4px;
+}
+.about a {
+  color: inherit;
+}
 
 /* ---------- rows ---------- */
 
