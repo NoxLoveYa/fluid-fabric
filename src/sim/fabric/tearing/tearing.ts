@@ -334,12 +334,14 @@ export async function createTearing(
       encoder.copyBufferToBuffer(counts, 0, target, 0, COUNT_BYTES);
       const [at, serial] = [epoch, history.serial];
       return async () => {
+        let mapped: ArrayBuffer;
         try {
           await target.mapAsync(GPUMapMode.READ);
+          mapped = target.getMappedRange(); // fails too when the buffer goes just after the map
         } catch {
           return; // destroyed with its object, or the device is lost
         }
-        const values = new Uint32Array(target.getMappedRange().slice(0));
+        const values = new Uint32Array(mapped.slice(0));
         target.unmap();
         staging.push(target);
         if (!disposed && at === epoch) take(values, serial);

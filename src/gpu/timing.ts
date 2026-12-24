@@ -65,12 +65,14 @@ export class PassTimer {
     encoder.resolveQuerySet(this.queries, 0, labels.length * 2, this.resolved, 0);
     encoder.copyBufferToBuffer(this.resolved, 0, staging, 0, labels.length * 16);
     return async () => {
+      let mapped: ArrayBuffer;
       try {
         await staging.mapAsync(GPUMapMode.READ);
+        mapped = staging.getMappedRange(); // fails too when the buffer goes just after the map
       } catch {
         return null; // destroyed, or the device is lost
       }
-      const stamps = new BigUint64Array(staging.getMappedRange()).slice(0, labels.length * 2);
+      const stamps = new BigUint64Array(mapped).slice(0, labels.length * 2);
       staging.unmap();
       this.free.push(staging);
       return sumPasses(labels, stamps);
