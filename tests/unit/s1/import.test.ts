@@ -131,6 +131,28 @@ describe('one model in every format', () => {
   });
 });
 
+interface Packed {
+  readonly data: Float32Array | Int16Array | Uint16Array | Uint8Array;
+  readonly type: 'SCALAR' | 'VEC3' | 'VEC4';
+  /** Elements in the data, which may hold more numbers than they need, for alignment. */
+  readonly count: number;
+  readonly stride?: number;
+  readonly normalized?: boolean;
+}
+
+/** A .gltf file that holds these arrays, with one accessor for each, in the order given. */
+function packed(arrays: readonly Packed[], json: Record<string, unknown>): string {
+  const types = new Map<unknown, number>([[Float32Array, 5126], [Int16Array, 5122], [Uint16Array, 5123], [Uint8Array, 5121]]);
+  return JSON.stringify({
+    asset: { version: '2.0' }, scene: 0,
+    buffers: arrays.map(({ data }) => ({ byteLength: data.byteLength, uri: `data:;base64,${Buffer.from(data.buffer).toString('base64')}` })),
+    bufferViews: arrays.map(({ data, stride }, buffer) => ({ buffer, byteLength: data.byteLength, byteStride: stride })),
+    accessors: arrays.map(({ data, type, count, normalized }, bufferView) => (
+      { bufferView, componentType: types.get(data.constructor), type, count, normalized })),
+    ...json,
+  });
+}
+
 /** The GLB fixture with a change to its JSON. */
 function changed(name: string, change: (json: any) => void): ArrayBuffer {
   const data = readFileSync(new URL(`../../fixtures/import/${name}`, import.meta.url));
@@ -172,6 +194,52 @@ function sharedViews(count: number): string {
     nodes: [{ mesh: 0 }],
   });
 }
+
+describe('what a glTF file may also hold', () => {
+  const plain = box(1, 2, 3);
+  const floats = (values: readonly number[]): Packed => ({ data: new Float32Array(values), type: 'VEC3', count: values.length / 3 });
+  const corner: Packed = { data: new Uint16Array(plain.indices), type: 'SCALAR', count: plain.indices.length };
+  const primitive = { primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] };
+  const same = async (text: string, wanted = glb([plain])) => {
+    const [actual, expected] = [await upload('a.gltf', text), await upload('a.glb', wanted)];
+    expect(actual.indices).toHaveLength(expected.indices.length);
+    expectClose(shape(actual), shape(expected));
+    expect(inspect(actual)).toMatchObject({ closed: true });
+  };
+
+  it.each([[false, 100], [true, 32767 / 3]])('reads quantised positions, normalized: %s', async (normalized, steps) => {
+    // Four numbers for each corner: an element starts every four bytes.
+    const data = new Int16Array(8 * 4);
+    plain.positions.forEach((value, i) => (data[Math.floor(i / 3) * 4 + (i % 3)] = Math.round(value * steps)));
+    const scale = Array(3).fill(normalized ? 3 : 1 / steps);
+    await same(packed([{ data, type: 'VEC3', count: 8, stride: 8, normalized }, corner], {
+      extensionsUsed: ['KHR_mesh_quantization'], extensionsRequired: ['KHR_mesh_quantization'],
+      meshes: [primitive], nodes: [{ mesh: 0, scale }], scenes: [{ nodes: [0] }],
+    }));
+  });
+
+  it('places every instance of a mesh', async () => {
+    await same(packed([floats(plain.positions), corner, floats([0, 0, 0, 5, 0, 0])], {
+      extensionsUsed: ['EXT_mesh_gpu_instancing'],
+      meshes: [primitive],
+      nodes: [{ mesh: 0, extensions: { EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: 2 } } } }],
+      scenes: [{ nodes: [0] }],
+    }), glb([plain, { ...plain, translation: [5, 0, 0] }]));
+  });
+
+  it('takes a skinned mesh in its bind pose, whatever its bones do', async () => {
+    const weights = new Float32Array(8 * 4).map((_, i) => (i % 4 === 0 ? 1 : 0));
+    await same(packed([
+      floats(plain.positions), corner,
+      { data: new Uint8Array(8 * 4), type: 'VEC4', count: 8 }, { data: weights, type: 'VEC4', count: 8 },
+    ], {
+      meshes: [{ primitives: [{ attributes: { POSITION: 0, JOINTS_0: 2, WEIGHTS_0: 3 }, indices: 1 }] }],
+      nodes: [{ mesh: 0, skin: 0 }, { translation: [0, 0, 9], scale: [4, 1, 1] }],
+      skins: [{ joints: [1] }],
+      scenes: [{ nodes: [0, 1] }],
+    }));
+  });
+});
 
 describe('files that are wrong or lie', () => {
   const cases: [ObjectLoadErrorCode, string, string, () => BlobPart][] = [
@@ -286,7 +354,9 @@ describe('large models', () => {
       const at = [(n % 50) * 2, (Math.floor(n / 50) % 50) * 2, Math.floor(n / 2500) * 2];
       for (let i = 0; i < 36; i++) many[n * 36 + i] = tetrahedron[i]! + at[i % 3]!;
     }
-    const triangles = (await upload('a.stl', stl(many))).indices.length / 3;
+    const mesh = await upload('a.stl', stl(many));
+    expect(inspect(mesh)).toMatchObject({ closed: true });
+    const triangles = mesh.indices.length / 3;
     expect(triangles).toBeGreaterThan(0);
     expect(triangles).toBeLessThanOrEqual(UPLOAD_MAX_TRIANGLES);
   }, 30_000);
