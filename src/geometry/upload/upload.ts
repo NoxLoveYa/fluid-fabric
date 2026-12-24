@@ -37,14 +37,17 @@ export async function buildUpload(file: File): Promise<ObjectMeshData> {
   }
   const reader = await READERS[format]();
 
-  let root: Object3D;
   try {
-    root = await reader(file);
+    return await normalise(collectTriangles(await reader(file)));
   } catch (error) {
     if (error instanceof ObjectLoadError) throw error;
+    // Very deep nesting and very large arrays end in a RangeError of the engine. A file that is cut off can also end in
+    // one, which speaks of bounds instead.
+    if (error instanceof RangeError && /call stack|allocation|array length|buffer length|string length/i.test(error.message)) {
+      throw new Error('This model is too complex to open. Simplify it or join its parts.');
+    }
     throw new ObjectLoadError('parse-failed', `The file could not be read: ${error instanceof Error ? error.message : error}`);
   }
-  return normalise(collectTriangles(root));
 }
 
 /** Takes three corners for each triangle, without an index. */

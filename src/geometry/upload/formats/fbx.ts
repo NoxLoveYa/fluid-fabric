@@ -2,36 +2,51 @@
 
 import { LoadingManager, Texture, type Loader, type Object3D } from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { ObjectLoadError, UPLOAD_MAX_BYTES } from '../../../contracts/geometry';
+import { ObjectLoadError, UPLOAD_MAX_BYTES, UPLOAD_READ_TRIANGLES } from '../../../contracts/geometry';
 
 const BINARY = 'Kaydara FBX Binary  \0';
+/** A text file of a model within the triangle limit is well below both. */
+const TEXT_MAX_BYTES = 100 * 1024 * 1024;
+const TEXT_MAX_NUMBERS = 9 * UPLOAD_READ_TRIANGLES;
 /** Bytes of one value of a property that has one size, and of one element of an array. */
 const VALUE: Readonly<Record<string, number>> = { C: 1, Y: 2, I: 4, F: 4, D: 8, L: 8 };
 const ELEMENT: Readonly<Record<string, number>> = { b: 1, c: 1, i: 4, f: 4, d: 8, l: 8 };
 
 /**
- * The loader allocates what a packed array of a binary file says it unpacks to, so those sizes are added up first. It
- * reads the records in the order in which they lie in the file, and so does this.
+ * The loader turns the numbers of a text file into plain arrays, whatever counts the file declares. Every number but the
+ * first of a list comes after a comma, so the commas are counted.
  */
-function checkPackedArrays(data: ArrayBuffer): void {
+function checkText(data: ArrayBuffer): void {
+  if (data.byteLength > TEXT_MAX_BYTES) throw new ObjectLoadError('too-large', 'The text FBX file is too large');
+  const bytes = new Uint8Array(data);
+  let commas = 0;
+  for (let at = bytes.indexOf(44); at >= 0; at = bytes.indexOf(44, at + 1)) commas++;
+  if (commas > TEXT_MAX_NUMBERS) throw new ObjectLoadError('too-many-triangles', 'The text FBX file holds too many numbers');
+}
+
+/**
+ * The loader allocates what a packed array of a binary file says it unpacks to, so those sizes are added up first. It
+ * reads the records in the order in which they lie in the file, and ends where it ends, and so does this.
+ */
+function checkSizes(data: ArrayBuffer): void {
   const view = new DataView(data);
   const text = (at: number, length: number) => String.fromCharCode(...new Uint8Array(data, at, length));
-  if (data.byteLength < 27 || text(0, BINARY.length) !== BINARY) return;
+  if (data.byteLength < BINARY.length || text(0, BINARY.length) !== BINARY) return checkText(data);
+  if (data.byteLength < 27) return; // The loader stops with its own error.
+  // The footer is not made of records.
+  const footer = (at: number) => (data.byteLength % 16 === 0 ? (at + 176) & ~0xf : at + 176) >= data.byteLength;
   const wide = view.getUint32(23, true) >= 7500;
   const word = wide ? 8 : 4;
   const number = (at: number) => wide ? Number(view.getBigUint64(at, true)) : view.getUint32(at, true);
   const ends: number[] = [];
   let unpacked = 0;
-  for (let at = 27; at + word * 3 < data.byteLength;) {
+  for (let at = 27; ;) {
     while (ends.length > 0 && at >= ends.at(-1)!) ends.pop();
+    if (ends.length === 0 && footer(at)) return;
     const end = number(at);
     const properties = number(at + word);
     at += word * 3 + 1 + view.getUint8(at + word * 3);
-    if (end === 0) {
-      // Behind the last record at the top comes the footer.
-      if (ends.length === 0) return;
-      continue;
-    }
+    if (end === 0) continue; // an empty record, which the loader passes over
     ends.push(end);
     for (let i = 0; i < properties; i++) {
       const type = text(at, 1);
@@ -51,7 +66,7 @@ function checkPackedArrays(data: ArrayBuffer): void {
 
 export async function readFbx(file: File): Promise<Object3D> {
   const data = await file.arrayBuffer();
-  checkPackedArrays(data);
+  checkSizes(data);
   // Textures need a document and can point to other files. This stands in for the loader of every one of them.
   const manager = new LoadingManager();
   manager.addHandler(/./, { path: '', setPath() {}, load: () => new Texture() } as unknown as Loader);
