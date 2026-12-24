@@ -1,4 +1,4 @@
-﻿// The point limit of Draco data counts over all meshes. No small real file has that many points, so a stand-in decoder
+// The point limit of Draco data counts over all meshes. No small real file has that many points, so a stand-in decoder
 // says how many each mesh has.
 
 import { describe, expect, it, vi } from 'vitest';
@@ -25,7 +25,7 @@ describe('Draco data', () => {
     const decoder: any = await dracoDecoder();
     const decode = (points: number) => new Promise<string>((resolve) => decoder.decodeDracoFile(
       new Uint32Array([points]).buffer, () => resolve('decoded'), { position: 0 } as never, undefined as never, undefined as never,
-      (error) => resolve((error as { code?: string }).code ?? String(error)),
+      (error: unknown) => resolve((error as { code?: string }).code ?? String(error)),
     ));
     expect(await decode(100)).toBe('decoded');
     expect(await decode(8_999_901)).toBe('too-many-triangles');

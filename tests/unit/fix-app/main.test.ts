@@ -123,8 +123,9 @@ vi.mock('../../../src/render', () => ({
 }));
 vi.mock('../../../src/ui', () => ({ TOOLS: [], createInterface: () => ({ frame() {} }) }));
 vi.mock('../../../src/ui/hint', () => ({ isFirstVisit: () => false }));
+let library: Parameters<typeof import('../../../src/ui/library').createLibrary>[0];
 vi.mock('../../../src/ui/library', () => ({
-  createLibrary: () => ({ showFiles() {}, async openLink() {}, shortcuts: {}, recording: false, importing: false, stop() {} }),
+  createLibrary: (parts: typeof library) => (library = parts, { showFiles() {}, async openLink() {}, shortcuts: {}, recording: false, importing: false, stop() {} }),
 }));
 vi.mock('../../../src/ui/screens', () => ({
   describeProblem: () => '',
@@ -343,4 +344,28 @@ it('leaves the view alone while the window has no size', async () => {
   vi.stubGlobal('innerWidth', 0);
   listeners.get('resize')!();
   expect([app.cameraResizes, app.resolutions]).toEqual([views, sizes]);
+});
+
+it('an import that the lost graphics device cuts off is left out after the restart', async () => {
+  await start();
+  const before = current();
+  // The simulation refuses once its device is gone.
+  const loading = gate();
+  const reached = gate();
+  app.accept = async () => {
+    reached.open();
+    await loading.wait;
+    throw new Error('device lost');
+  };
+  const imported = library.showModel({ file: new File(['x'], 'mine.obj'), placement: undefined as never, object: { kind: 'imported' } as never });
+  const refused = expect(imported).rejects.toThrow('device lost');
+  await reached.wait;
+  before.fail({});
+  loading.open();
+  await refused;
+  app.accept = async () => {};
+  await app.restart(false);
+  await settled();
+  expect(app.binds.at(-1)![1]).toEqual({ kind: 'knot' });
+  expect(current().object).toEqual({ kind: 'knot' });
 });

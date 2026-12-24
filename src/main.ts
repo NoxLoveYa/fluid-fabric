@@ -219,9 +219,9 @@ async function start(): Promise<void> {
       // `object` is set before this, because the stage is bound to it as soon as the simulation has it.
       await simulation.loadObject(object);
     } catch (error) {
-      // In a stopped app the restart builds what was chosen.
+      // In a stopped app the restart builds what was chosen. An import is not chosen before it is shown, so it goes.
+      if (built || !stopped) ({ object, shown } = before);
       if (!stopped) {
-        ({ object, shown } = before);
         if (settings['object.kind'] === source.kind) store.patch({ 'object.kind': shown.kind });
         if (isOutOfMemory(error)) handleError({ code: 'out-of-memory', message: messageOf(error), fatal: true });
       }
