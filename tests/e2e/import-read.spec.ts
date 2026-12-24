@@ -55,7 +55,10 @@ test('every format loads through the worker of the built app, from a sub-folder,
   };
   await page.goto(`${server.url}?test=1&backend=webgl2`);
   await start();
-  await page.getByLabel('Choose a file').setInputFiles({ name: 'model.glb', mimeType: 'model/gltf-binary', buffer: fixture('model.glb') });
+  await page.locator('.toolbar .settings').click();
+  await page.locator('[data-group="object"] summary').click();
+  await page.getByRole('button', { name: 'Import a model' }).click();
+  await page.getByLabel('Choose a model').setInputFiles({ name: 'model.glb', mimeType: 'model/gltf-binary', buffer: fixture('model.glb') });
   await expect.poll(() => workerUrl).toContain('/sub/folder/assets/');
 
   // The meshes, from the same worker file that the app starts.

@@ -49,6 +49,10 @@ describe('placeModel', () => {
     },
   );
 
+  it('keeps what the reader said about the file', () => {
+    expect(placeModel({ ...model(), simplifiedFrom: 600_000 }, { turns: ['x'], axis: 'auto' }).simplifiedFrom).toBe(600_000);
+  });
+
   it('takes the chosen axis, and leaves the input as it was', () => {
     const mesh = model();
     const before = model();

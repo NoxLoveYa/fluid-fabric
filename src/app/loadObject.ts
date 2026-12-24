@@ -5,7 +5,7 @@ import type { FabricType } from '../contracts/settings';
 import type { WeaveTile } from '../contracts/weave';
 
 /** Rejects when the object cannot be built. The geometry code is loaded on first use. */
-export const loadObject: BuildObject = async (source) => (await import('../geometry')).buildObject(source);
+export const loadObject: BuildObject = async (source, signal) => (await import('../geometry')).buildObject(source, signal);
 
 /** A model that is already read, put as the user wants it. Fast enough for a preview. */
 export const placeObject = async (mesh: ObjectMeshData, placement: ModelPlacement): Promise<ObjectMeshData> =>

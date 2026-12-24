@@ -370,6 +370,8 @@ export interface ObjectMeshData {
   readonly normals: Float32Array;
   readonly indices: Uint32Array;
   readonly topology: FabricTopology;
+  /** Triangles in the file of an imported model that was simplified. */
+  readonly simplifiedFrom?: number;
 }
 
 /** How the fabric is generated around the object. */
@@ -409,8 +411,11 @@ export const UPLOAD_MAX_TRIANGLES = 500_000;
 /** A model with more triangles than this is refused. */
 export const UPLOAD_READ_TRIANGLES = 3_000_000;
 
-/** Exported as `buildObject` from src/geometry/index.ts. Rejects with ObjectLoadError. */
-export type BuildObject = (source: ObjectSource) => Promise<ObjectMeshData>;
+/**
+ * Exported as `buildObject` from src/geometry/index.ts. Rejects with ObjectLoadError.
+ * An abort of `signal` ends the reading of an upload and rejects with the reason of the signal.
+ */
+export type BuildObject = (source: ObjectSource, signal?: AbortSignal) => Promise<ObjectMeshData>;
 ```
 
 ## Weave

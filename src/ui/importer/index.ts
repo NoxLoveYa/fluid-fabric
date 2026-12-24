@@ -47,6 +47,8 @@ const DIRECTION_NOTES = { y: 'from bottom to top', x: 'from side to side', z: 'f
 let hasLookedAround = false;
 
 const count = (value: number) => value.toLocaleString('en');
+const triangles = ({ indices, simplifiedFrom }: ObjectMeshData) =>
+  `${count(indices.length / 3)} triangles${simplifiedFrom ? `, simplified from ${count(simplifiedFrom)}` : ''}`;
 const size = (bytes: number) => (bytes < 2 ** 20 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 2 ** 20).toFixed(1)} MB`);
 
 export function createImporter({ store, use }: Parts): Importer {
@@ -79,6 +81,8 @@ function createWindow({ store, use, close }: Parts & { readonly close: () => voi
   let preview: Preview | null = null;
   /** Goes up with everything that makes an answer that is still on its way worthless. */
   let round = 0;
+  /** Ends the worker of a reading whose answer nobody waits for any more. */
+  let reading: AbortController | null = null;
   let isBusy = false;
   let slowTimer = 0;
 
@@ -102,6 +106,7 @@ function createWindow({ store, use, close }: Parts & { readonly close: () => voi
   const cancel = button('Cancel', 'button plain', close);
   const stop = button('Stop', 'button plain', () => {
     round++;
+    reading?.abort();
     if (model) showReady();
     else showEmpty();
     say('Stopped');
@@ -202,10 +207,12 @@ function createWindow({ store, use, close }: Parts & { readonly close: () => voi
 
   async function read(file: File, placement: ModelPlacement = AS_IT_CAME): Promise<void> {
     const mine = ++round;
+    reading?.abort();
+    const { signal } = (reading = new AbortController());
     try {
       checkFile('objectModel', file);
       showReading(file);
-      const mesh = await loadObject({ kind: 'upload', file });
+      const mesh = await loadObject({ kind: 'upload', file }, signal);
       const placed = await placeObject(mesh, placement);
       if (mine !== round) return;
       model = { file, mesh, placement, placed };
@@ -214,7 +221,7 @@ function createWindow({ store, use, close }: Parts & { readonly close: () => voi
       return;
     }
     showReady();
-    say(`${file.name} is ready. ${count(model.mesh.indices.length / 3)} triangles`);
+    say(`${file.name} is ready. ${triangles(model.mesh)}`);
   }
 
   // ---------- ready ----------
@@ -265,7 +272,7 @@ function createWindow({ store, use, close }: Parts & { readonly close: () => voi
 
     show('ready', accept, stage,
       el('div', { class: 'importer-file' },
-        el('div', {}, el('strong', { class: 'name', title: file.name }, file.name), el('span', {}, `${count(mesh.indices.length / 3)} triangles, ${size(file.size)}`)),
+        el('div', {}, el('strong', { class: 'name', title: file.name }, file.name), el('span', {}, `${triangles(mesh)}, ${size(file.size)}`)),
         chooseButton('Replace', 'text-button')),
       el('section', {}, el('div', { class: 'importer-head' }, el('h3', {}, 'Position'), reset),
         el('div', { class: 'turns', role: 'group', 'aria-label': 'Quarter turns' }, ...turns)),
@@ -335,6 +342,7 @@ function createWindow({ store, use, close }: Parts & { readonly close: () => voi
     read,
     close(): void {
       round++;
+      reading?.abort();
       clearTimeout(slowTimer);
       gone.abort();
       element.inert = true;

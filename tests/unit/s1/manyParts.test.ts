@@ -50,8 +50,9 @@ describe('a model with many parts', () => {
 
 describe('a worker that never answers', () => {
   const terminate = vi.fn();
+  const postMessage = vi.fn();
   class Silent {
-    postMessage(): void {}
+    postMessage = postMessage;
     terminate = terminate;
   }
 
@@ -59,6 +60,18 @@ describe('a worker that never answers', () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     terminate.mockClear();
+    postMessage.mockClear();
+  });
+
+  it.each([['before it starts', true], ['while it reads', false]])('is ended at once when the reading is stopped %s', async (_, early) => {
+    vi.stubGlobal('Worker', Silent);
+    const controller = new AbortController();
+    if (early) controller.abort();
+    const reading = readUpload(file('a.obj', ''), controller.signal);
+    expect([postMessage.mock.calls.length, terminate.mock.calls.length]).toEqual([early ? 0 : 1, 0]);
+    controller.abort();
+    await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+    expect(terminate).toHaveBeenCalledTimes(1);
   });
 
   it.each([

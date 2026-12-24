@@ -1,8 +1,10 @@
 // The import window: a model of the user from the file to the scene. The models are made here.
 
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { collectErrors } from '../helpers/errors';
 import { startProductionServer, type AppServer } from '../helpers/server';
+import { griddedBox, stl } from '../unit/s1/importFiles';
 import { box, glb } from '../unit/s1/testFiles';
 
 let server: AppServer;
@@ -37,7 +39,8 @@ const watchObjects = (page: Page) => page.evaluate(() => {
   const { simulation } = window.__fluidFabric!;
   const load = simulation.loadObject.bind(simulation);
   simulation.loadObject = (object) => {
-    const size = [0, 1, 2].map((k) => Math.max(...object.positions.filter((_, i) => i % 3 === k)));
+    // Not spread into Math.max: a large model has more coordinates than a call takes arguments.
+    const size = [0, 1, 2].map((k) => object.positions.reduce((most, value, i) => (i % 3 === k && value > most ? value : most), -Infinity));
     const { topology } = object;
     (window as never as { objects: unknown[] }).objects.push([
       size.indexOf(Math.max(...size)), topology.kind === 'sleeve' ? topology.axis : topology.kind,
@@ -52,6 +55,10 @@ const objects = (page: Page) => page.evaluate(() => (window as never as { object
 const PLANK = { name: 'plank.glb', mimeType: '', buffer: Buffer.from(glb([box(3, 1, 0.5)])) };
 const POLE = { name: 'pole.glb', mimeType: '', buffer: Buffer.from(glb([box(0.5, 0.5, 3)])) };
 const BROKEN = { name: 'broken.glb', mimeType: '', buffer: Buffer.from('not a model') };
+/** 602,112 triangles: over the limit, so reading it takes a few seconds. */
+const large = () => ({ name: 'large.stl', mimeType: '', buffer: Buffer.from(stl(griddedBox([1, 2, 3], 224))) });
+/** The same model in every format. */
+const FIXTURES = ['model.glb', 'model.obj', 'model.stl', 'model.ply', 'model.fbx', 'model-draco.glb', 'model-meshopt.glb'];
 
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Import a model' });
 const input = (page: Page) => page.getByLabel('Choose a model');
@@ -69,6 +76,10 @@ async function openWindow(page: Page): Promise<void> {
   await expect(dialog(page)).toBeVisible();
 }
 const isReady = (page: Page) => expect(dialog(page).locator('.importer-stage.drawn canvas')).toBeVisible();
+/** Nothing is wider than the screen, and nothing is too small for a finger. Names the buttons that are. */
+const outside = (page: Page) => dialog(page).evaluate((element) => [...element.querySelectorAll('button')].filter((one) => one.checkVisibility())
+  .map((one) => ({ name: one.textContent, box: one.getBoundingClientRect() }))
+  .filter(({ box: { width, height, left, right } }) => width < 24 || height < 24 || left < 0 || right > innerWidth).map(({ name }) => name));
 async function bring(page: Page): Promise<void> {
   await button(page, 'Import').click();
   await expect(dialog(page)).toHaveCount(0);
@@ -221,6 +232,89 @@ test('reading can be stopped, and a late answer changes nothing', async ({ page 
   await noErrors();
 });
 
+test('Stop, another file and Close end the worker that reads', async ({ page }) => {
+  const noErrors = await open(page);
+  await openWindow(page);
+  // A reply would show that the worker was left to finish.
+  await page.evaluate(() => {
+    const { postMessage } = Worker.prototype;
+    Object.assign(window, { replies: 0 });
+    Worker.prototype.postMessage = function (this: Worker, ...args: Parameters<Worker['postMessage']>) {
+      this.addEventListener('message', () => (window as never as { replies: number }).replies++);
+      postMessage.apply(this, args);
+    } as Worker['postMessage'];
+  });
+  const readers = () => page.workers().filter((worker) => worker.url().includes('upload.worker')).length;
+  const hold = (held: boolean) => page.evaluate((next) => Object.assign(window, { hold: next }), held);
+
+  await input(page).setInputFiles(large());
+  await expect.poll(readers).toBe(1);
+  await button(page, 'Stop').click();
+  await expect.poll(readers).toBe(0);
+  expect(await page.evaluate(() => (window as never as { replies: number }).replies)).toBe(0);
+  await expect(button(page, 'Choose a file')).toBeFocused();
+
+  // A held worker never gets its file, so only being ended at once takes it away in time.
+  await hold(true);
+  await input(page).setInputFiles(PLANK);
+  await expect.poll(readers).toBe(1);
+  await hold(false);
+  await input(page).setInputFiles(POLE);
+  await isReady(page);
+  await expect(dialog(page)).toContainText('pole.glb');
+  await expect.poll(readers).toBe(0);
+
+  await hold(true);
+  await input(page).setInputFiles(PLANK);
+  await expect.poll(readers).toBe(1);
+  await button(page, 'Close').click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect.poll(readers).toBe(0);
+  await noErrors();
+});
+
+test('every format goes through the window into the real scene', async ({ page }) => {
+  test.setTimeout(180_000);
+  const noErrors = await open(page, '&backend=webgpu');
+  await openWindow(page);
+  const triangles: string[] = [];
+  for (const [i, name] of FIXTURES.entries()) {
+    if (i > 0) await line(page).getByRole('button', { name: /^Replace/ }).click();
+    await input(page).setInputFiles({ name, mimeType: '', buffer: readFileSync(new URL(`../fixtures/import/${name}`, import.meta.url)) });
+    await expect(dialog(page).locator('.importer-file .name')).toHaveText(name);
+    await isReady(page);
+    triangles.push((await dialog(page).locator('.importer-file span').innerText()).split(' triangles')[0]!);
+    await bring(page);
+    await page.evaluate(() => window.__fluidFabric!.advance(5));
+    await expect(line(page)).toContainText(name);
+    expect(await kind(page), name).toBe('upload');
+  }
+  const [first] = await objects(page) as unknown[];
+  expect(await objects(page)).toEqual(FIXTURES.map(() => first));
+  expect(triangles).toEqual(FIXTURES.map(() => triangles[0]));
+  await noErrors();
+});
+
+test('a model over the limit says what it was simplified from, fits a narrow screen and goes into the scene', async ({ page }) => {
+  test.setTimeout(180_000);
+  const noErrors = await open(page, '&backend=webgpu');
+  await openWindow(page);
+  await input(page).setInputFiles(large());
+  const file = dialog(page).locator('.importer-file');
+  await expect(file).toContainText(/[\d,]+ triangles, simplified from 602,112, 28\.7 MB/, { timeout: 60_000 });
+  await expect(page.locator('#spoken')).toContainText(/large\.stl is ready\. [\d,]+ triangles, simplified from 602,112/);
+  await isReady(page);
+  await page.setViewportSize({ width: 360, height: 640 });
+  expect(await outside(page)).toEqual([]);
+  expect(await file.locator('span').evaluate((element) => element.getBoundingClientRect().right <= innerWidth
+    && element.scrollWidth <= element.clientWidth)).toBe(true);
+  await button(page, 'Import').click();
+  await expect(dialog(page)).toHaveCount(0, { timeout: 90_000 });
+  await page.evaluate(() => window.__fluidFabric!.advance(5));
+  expect(await kind(page)).toBe('upload');
+  await noErrors();
+});
+
 test('a file that cannot be read says so in the window, and so does a fabric that does not fit', async ({ page }) => {
   await open(page);
   await openWindow(page);
@@ -357,11 +451,7 @@ for (const backend of ['webgpu', 'webgl2']) {
     await openWindow(page);
     await input(page).setInputFiles(PLANK);
     await isReady(page);
-    // Nothing is wider than the screen, and nothing is too small for a finger.
-    const small = await dialog(page).evaluate((element) => [...element.querySelectorAll('button')].filter((one) => one.checkVisibility())
-      .map((one) => ({ name: one.textContent, box: one.getBoundingClientRect() }))
-      .filter(({ box: { width, height, left, right } }) => width < 24 || height < 24 || left < 0 || right > innerWidth).map(({ name }) => name));
-    expect(small).toEqual([]);
+    expect(await outside(page)).toEqual([]);
     await button(page, 'Roll').click();
     await bring(page);
     await page.evaluate(() => window.__fluidFabric!.advance(5));

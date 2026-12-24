@@ -205,6 +205,7 @@ describe('large models', () => {
     const mesh = await upload('a.stl', stl(large));
     expect(mesh.indices.length / 3).toBeLessThanOrEqual(UPLOAD_MAX_TRIANGLES);
     expect(inspect(mesh)).toMatchObject({ closed: true });
+    expect(mesh.simplifiedFrom).toBe(580_800);
     const [x, y, z] = extent(mesh);
     expectClose([y! / x!, z! / x!], [3, 2], 4);
     // Flat sides with hard edges: every normal points along an axis.
@@ -222,6 +223,10 @@ describe('large models', () => {
     expect(triangles).toBeGreaterThan(0);
     expect(triangles).toBeLessThanOrEqual(UPLOAD_MAX_TRIANGLES);
   }, 30_000);
+
+  it('says nothing about simplifying a model that was left as it is', async () => {
+    expect(await upload('a.stl', stl(corners(zUpBox)))).not.toHaveProperty('simplifiedFrom');
+  });
 
   it('reads a million triangles', async () => {
     const mesh = await upload('a.stl', stl(griddedBox([1, 1, 1], 289))); // 1,002,252 triangles
