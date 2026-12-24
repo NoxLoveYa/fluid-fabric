@@ -12,7 +12,9 @@ import { findNozzle, PourAim, type Place, type Pour } from '../../../src/sim/flu
 
 const { particleSpacing: SPACING, sdfResolution } = TIER_SPECS.high;
 const POUR: Pour = { down: [0, -1, 0], gravity: 9.8, height: 0.45, speed: 1.2, radius: 0.02 };
-const OBJECTS = ['knot', 'sphere', 'vase', 'balloonDog', 'statue', 'crystals', 'seashell', 'teapot', 'star'] as const;
+const OBJECTS = [
+  'knot', 'sphere', 'vase', 'balloonDog', 'statue', 'dragon', 'koi', 'crystals', 'seashell', 'teapot', 'star',
+] as const;
 /** The default camera of the stage: its place, what it looks at, and its opening. */
 const EYE: Vec3 = [0.7, 0.9, 2.9];
 const FOV = (40 * Math.PI) / 180;
