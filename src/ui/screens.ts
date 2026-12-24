@@ -10,7 +10,23 @@ const loading = document.querySelector<HTMLElement>('#loading')!;
 const notice = document.querySelector<HTMLElement>('#notice')!;
 /** Always in the page. Many screen readers say nothing about text that appears together with its element. */
 const spoken = document.querySelector<HTMLElement>('#spoken')!;
-const covered = () => document.querySelectorAll<HTMLElement>('#scene, #interface');
+
+export function say(message: string): void {
+  spoken.textContent = message;
+}
+
+/** Takes the page behind a window out of reach, until the answer is called. */
+export function coverPage(): () => void {
+  hideNotice();
+  const covered = document.querySelectorAll<HTMLElement>('#scene, #interface');
+  for (const part of covered) part.inert = true;
+  return () => {
+    // A stopped app can have taken the place of the window.
+    if (document.querySelector('.screen')) return;
+    // The interface stays out of reach when the user had hidden it.
+    for (const part of covered) part.inert = part.classList.contains('hidden');
+  };
+}
 
 export function hideLoading(): void {
   loading.classList.add('gone');
@@ -46,7 +62,7 @@ export function notify(message: string, { stays, seconds = MESSAGE_SECONDS, acti
     notice.append(close);
   }
   notice.hidden = false;
-  spoken.textContent = message;
+  say(message);
   if (!stays) hideTimer = window.setTimeout(hideNotice, seconds * 1000);
 }
 
@@ -55,7 +71,7 @@ function hideNotice(): void {
   notice.hidden = true;
   // Whoever looks for a message must not find one that is over: the loading message would come back after every quick task.
   notice.replaceChildren();
-  spoken.textContent = '';
+  say('');
 }
 
 // ---------- full screens ----------
@@ -66,7 +82,7 @@ interface ScreenAction {
 }
 
 function showScreen(title: string, text: string, detail: string | null, actions: readonly ScreenAction[]): void {
-  hideNotice();
+  const uncover = coverPage();
   const [titleId, textId] = [uniqueId('screen'), uniqueId('screen')];
   const buttons = actions.map(({ label, run }, i) => {
     const button = el('button', { type: 'button', class: i === 0 ? 'button' : 'button plain' }, label);
@@ -98,11 +114,9 @@ function showScreen(title: string, text: string, detail: string | null, actions:
     screen.remove();
     // A new screen can have taken its place.
     if (document.querySelector('.screen')) return;
-    // The interface stays out of reach when the user had hidden it.
-    for (const part of covered()) part.inert = part.classList.contains('hidden');
+    uncover();
     document.querySelector<HTMLElement>('#scene')!.focus();
   }
-  for (const part of covered()) part.inert = true;
   document.body.append(screen);
   buttons[0]!.focus();
 }

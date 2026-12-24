@@ -14,8 +14,7 @@ import { SceneInput } from './app/sceneInput';
 import { SettingsStore } from './app/settingsStore';
 import { addShortcuts } from './app/shortcuts';
 import { collectErrors, installTestHook, type Shell } from './app/testHook';
-import type { ObjectSource } from './contracts/geometry';
-import type { AssetSlot } from './contracts/persistence';
+import type { ObjectMeshData, ObjectSource } from './contracts/geometry';
 import { TICK_RATE, TIER_SPECS } from './contracts/quality';
 import { FLUID_IDS, SETTINGS_SCHEMA, type SettingKey } from './contracts/settings';
 import type { PointerHit, SimError, Simulation } from './contracts/simulation';
@@ -124,7 +123,7 @@ async function start(): Promise<void> {
     stopped = true;
     input.cancelAll();
     pointers.take(stage.camera);
-    library.stopRecording();
+    library.stop();
     showStopped(code, message, restart);
   }
 
@@ -198,7 +197,7 @@ async function start(): Promise<void> {
     const slow = setTimeout(() => {
       // Another message stays. A note about a missing file, or an "Undo", matters more than this one.
       const notice = document.querySelector<HTMLElement>('#notice');
-      if (!stopped && (notice?.hidden || notice?.textContent === LOADING_MESSAGE)) notify(LOADING_MESSAGE);
+      if (!stopped && !library.importing && (notice?.hidden || notice?.textContent === LOADING_MESSAGE)) notify(LOADING_MESSAGE);
     }, QUIET_LOADING_MS);
     tasks++;
     const done = loading.then(task).finally(() => {
@@ -211,10 +210,11 @@ async function start(): Promise<void> {
     return done;
   }
 
-  async function showObject(source: ObjectSource): Promise<void> {
+  /** `built` is the object of this source, when it is there already. */
+  async function showObject(source: ObjectSource, built?: ObjectMeshData): Promise<void> {
     const before = { object, shown };
     try {
-      object = await loadObject(source);
+      object = built ?? (await loadObject(source));
       shown = source;
       // `object` is set before this, because the stage is bound to it as soon as the simulation has it.
       await simulation.loadObject(object);
@@ -234,8 +234,6 @@ async function start(): Promise<void> {
     pictures.get(slot)?.close();
     pictures.set(slot, picture);
   }
-  const showFile = (slot: AssetSlot, file: File) =>
-    enqueue(() => (slot === 'objectModel' ? showObject({ kind: 'upload', file }) : showPicture(slot, file)));
 
   store.subscribe((changed) => {
     if (changed.has('fabric.type')) {
@@ -246,10 +244,12 @@ async function start(): Promise<void> {
       load(async () => {
         // Read here and not above, so that of several quick changes only the last one is built.
         const kind = settings['object.kind'];
-        const file = files.get('objectModel');
+        const [file, placement] = [files.get('objectModel'), files.placement];
         if (kind !== 'upload') {
           if (kind !== shown.kind) await showObject({ kind });
-        } else if (file && !(shown.kind === 'upload' && shown.file === file)) await showObject({ kind, file });
+        } else if (file && !(shown.kind === 'upload' && shown.file === file && shown.placement === placement)) {
+          await showObject({ kind, file, ...(placement && { placement }) });
+        }
       });
     }
     // A picture from the last visit is opened when it is first needed.
@@ -314,7 +314,9 @@ async function start(): Promise<void> {
     onCovered: (covered) => camera.uncover(covered),
   });
   const library = createLibrary({
-    slot: ui.library, store, files, showFile, seed,
+    slot: ui.library, store, files, seed,
+    showPicture: (slot, file) => enqueue(() => showPicture(slot, file)),
+    showModel: ({ file, placement, object: placed }) => enqueue(() => showObject({ kind: 'upload', file, placement }, placed)),
     canvas: () => canvas,
     draw() {
       // Without the ring, but with the focus where it is.
@@ -336,7 +338,10 @@ async function start(): Promise<void> {
     h: ui.toggleHidden,
   });
 
+  /** The picture on the canvas is not the one for its size. */
+  let stale = true;
   function resize(): void {
+    stale = true;
     const { sharpness, fluidScale, budget } = quality.level;
     simulation.setBudget(budget);
     // A hidden frame has no size, and a view of no size cannot be repaired. The next resize does the work.
@@ -412,6 +417,7 @@ async function start(): Promise<void> {
     if (stopped) return;
     point();
     stage.render();
+    stale = false;
   }
 
   await files.restore();
@@ -449,6 +455,8 @@ async function start(): Promise<void> {
     requestAnimationFrame(loop);
     const seconds = Math.max(0, now - last) / 1000;
     last = now;
+    // Behind the import window the scene stands still, so that the preview has the graphics card for itself.
+    if (library.importing && !stale) return;
     try {
       measureGpu(now);
       scaleQuality(seconds);

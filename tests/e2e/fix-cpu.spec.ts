@@ -23,8 +23,12 @@ async function open(page: Page) {
   return async () => expect([...errors, ...(await page.evaluate(() => window.__fluidFabric!.errors))]).toEqual([]);
 }
 
-const choose = (page: Page, name: string, bytes: ArrayBuffer) =>
-  page.getByLabel('Choose a file').setInputFiles({ name, mimeType: 'model/gltf-binary', buffer: Buffer.from(bytes) });
+async function choose(page: Page, name: string, bytes: ArrayBuffer): Promise<void> {
+  if (!(await page.locator('.panel.open').count())) await page.locator('.toolbar .settings').click();
+  await page.locator('[data-group="object"] summary').click();
+  await page.getByRole('button', { name: 'Import a model' }).click();
+  await page.getByLabel('Choose a model').setInputFiles({ name, mimeType: 'model/gltf-binary', buffer: Buffer.from(bytes) });
+}
 
 test('a model of over a thousand parts is read in a worker and wrapped', async ({ page }) => {
   const expectNoErrors = await open(page);
@@ -34,7 +38,8 @@ test('a model of over a thousand parts is read in a worker and wrapped', async (
     ...box(0.3, 0.3, 0.3), translation: [n % 12, Math.floor(n / 12) % 10, Math.floor(n / 120)],
   }));
   await choose(page, 'boxes.glb', glb(boxes));
-  // Before the fix this took minutes; the limit leaves room for a slow machine.
+  // Before the fix this took minutes; the limits leave room for a slow machine.
+  await page.getByRole('button', { name: 'Import', exact: true }).click({ timeout: 25_000 });
   await expect.poll(() => page.evaluate(() => window.__fluidFabric!.getSettings()['object.kind']), { timeout: 25_000 })
     .toBe('upload');
   await page.evaluate(() => window.__fluidFabric!.advance(5));
@@ -45,6 +50,6 @@ test('a model of over a thousand parts is read in a worker and wrapped', async (
 test('a damaged model is refused with its reason', async ({ page }) => {
   await open(page);
   await choose(page, 'broken.glb', new TextEncoder().encode('not a model at all, only text').buffer);
-  await expect(page.locator('#notice')).toContainText('This model could not be read');
+  await expect(page.getByRole('dialog')).toContainText('This model could not be read');
   expect(await page.evaluate(() => window.__fluidFabric!.getSettings()['object.kind'])).toBe('knot');
 });

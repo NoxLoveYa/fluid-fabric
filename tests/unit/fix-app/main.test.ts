@@ -124,7 +124,7 @@ vi.mock('../../../src/render', () => ({
 vi.mock('../../../src/ui', () => ({ TOOLS: [], createInterface: () => ({ frame() {} }) }));
 vi.mock('../../../src/ui/hint', () => ({ isFirstVisit: () => false }));
 vi.mock('../../../src/ui/library', () => ({
-  createLibrary: () => ({ showFiles() {}, async openLink() {}, shortcuts: {}, recording: false, stopRecording() {} }),
+  createLibrary: () => ({ showFiles() {}, async openLink() {}, shortcuts: {}, recording: false, importing: false, stop() {} }),
 }));
 vi.mock('../../../src/ui/screens', () => ({
   describeProblem: () => '',

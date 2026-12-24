@@ -1,15 +1,15 @@
 // The library: looks, randomise, link, picture and video. A small bar beside the name, and a panel under it.
 
 import './library.css';
-import type { AssetFiles } from '../../app/assets';
+import type { AssetFiles, ImageSlot } from '../../app/assets';
 import { download, photograph, Recording, VIDEO_MAX_SECONDS } from '../../app/export';
 import type { Covered } from '../../app/orbitCamera';
 import { FILE_SETTINGS, lookPatch, SavedLooks, withoutFiles } from '../../app/persistence';
 import { createRandom, createRandomiser } from '../../app/randomise';
 import type { SettingsStore } from '../../app/settingsStore';
 import { decodeLink, encodeLink } from '../../app/share';
-import type { AssetSlot } from '../../contracts/persistence';
 import { el } from '../dom';
+import type { ImportedModel } from '../importer';
 import { notify } from '../screens';
 import { createFiles } from './files';
 import { libraryIcon } from './icons';
@@ -21,7 +21,9 @@ interface Parts {
   readonly slot: HTMLElement;
   readonly store: SettingsStore;
   readonly files: AssetFiles;
-  readonly showFile: (slot: AssetSlot, file: File) => Promise<void>;
+  /** Both reject when the file cannot be used, and the scene is as before. */
+  readonly showPicture: (slot: ImageSlot, file: File) => Promise<void>;
+  readonly showModel: (model: ImportedModel) => Promise<void>;
   readonly canvas: () => HTMLCanvasElement;
   /** Renders the scene as it is, without the cursor. */
   readonly draw: () => void;
@@ -33,7 +35,10 @@ export interface Library {
   /** The keys of part F6. */
   readonly shortcuts: Readonly<Record<string, () => void>>;
   readonly recording: boolean;
-  stopRecording(): void;
+  /** The import window is open, and it covers the scene. */
+  readonly importing: boolean;
+  /** Ends a recording and closes the import window. */
+  stop(): void;
   /** Shows the look in the address of the page, if there is one. Without `changed`, it is the address of the start. */
   openLink(changed?: boolean): Promise<void>;
   /** Shows which files are there, after they were read from the last visit. */
@@ -43,7 +48,7 @@ export interface Library {
 const PHONE = matchMedia('(max-width: 699px)');
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
-export function createLibrary({ slot, store, files, showFile, canvas, draw, onCovered, seed }: Parts): Library {
+export function createLibrary({ slot, store, files, showPicture, showModel, canvas, draw, onCovered, seed }: Parts): Library {
   const root = document.querySelector<HTMLElement>('#interface')!;
   const nextLook = createRandomiser(createRandom(seed));
   const randomise = () => replaceLook(store, nextLook(), { message: 'A new random look' });
@@ -92,7 +97,7 @@ export function createLibrary({ slot, store, files, showFile, canvas, draw, onCo
   // The height of the sheet goes with the height of the screen.
   addEventListener('resize', () => looks.element.hidden || cover(true));
 
-  const own = createFiles({ store, files, panel: root.querySelector<HTMLElement>('.panel')!, show: showFile });
+  const own = createFiles({ store, files, panel: root.querySelector<HTMLElement>('.panel')!, showPicture, showModel });
   document.body.append(...own.elements);
 
   // ---------- link ----------
@@ -180,7 +185,13 @@ export function createLibrary({ slot, store, files, showFile, canvas, draw, onCo
     get recording() {
       return recording !== null;
     },
-    stopRecording: () => recording?.stop(),
+    get importing() {
+      return own.importer.isOpen;
+    },
+    stop() {
+      recording?.stop();
+      own.importer.close();
+    },
     openLink,
     showFiles: own.showLines,
   };

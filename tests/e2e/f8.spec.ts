@@ -367,9 +367,9 @@ test('picture of an own model with hard edges', async ({ page }) => {
   const { noErrors } = await openApp(page);
   await patch(page, { 'style.mode': 'toon', 'object.color': '#ffd23c' });
   await openSection(page, 'object');
-  const chooser = page.waitForEvent('filechooser');
   await row(page, 'object.kind').locator('[data-value="upload"]').click();
-  await (await chooser).setFiles({ name: 'steps.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(glb([box(1, 1, 1)])) });
+  await page.getByLabel('Choose a model').setInputFiles({ name: 'steps.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(glb([box(1, 1, 1)])) });
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
   await expect(row(page, 'object.kind').locator('+ .file-line')).toContainText('steps.glb');
   await page.evaluate(() => window.__fluidFabric!.advance(120));
   await look(page, [2.2, 1.7, 2.4], [0, 0, 0]);

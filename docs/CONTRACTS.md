@@ -273,7 +273,9 @@ Randomise never picks `object.kind = 'upload'`, `background.mode = 'image'` or a
 
 - The link is `#s=1.<payload>`. The payload is the JSON of only those settings that differ from `defaultSettings()`, compressed with `CompressionStream('deflate-raw')` and encoded as base64url without padding. The leading `1` is the format version.
 - Uploaded files are never in the link. A link that refers to `upload` or `image` opens with the knot, the gradient or no decal, and a notice says that the file was not included.
-- Local saves use `localStorage` key `fluid-fabric.saves.v1`, which holds `SavedLook[]`. Uploaded files live in IndexedDB database `fluid-fabric`, store `assets`, keyed by `AssetSlot`.
+- Local saves use `localStorage` key `fluid-fabric.saves.v1`, which holds `SavedLook[]`. Uploaded files live in IndexedDB database `fluid-fabric`, store `assets`, keyed by `AssetSlot`. A picture is stored as its `File`. A model is stored as `{ file, placement }` with its `ModelPlacement`. A model from an older version is a bare `File`, and it has no placement. A stored placement that is not valid is dropped and the file is kept.
+- Only one own model is kept. A new import replaces it, without "Undo".
+- A model passes the import window (`src/ui/importer/`) before it reaches the scene. The window reads it with `loadObject`, shows `placeObject` for each choice, and hands over the placed `ObjectMeshData`, so an import does not read the file again. While the window is open the frame loop rests and app shortcuts do nothing.
 - Before replacing a list it cannot read in full, the app copies it once to `fluid-fabric.saves.v1.damaged`.
 - Random, a preset, a saved look and a pasted link offer Undo, one step back.
 

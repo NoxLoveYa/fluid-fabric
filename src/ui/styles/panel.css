@@ -294,6 +294,10 @@
   gap: 4px;
   grid-template-columns: repeat(var(--count), 1fr);
 }
+[data-setting='object.kind'] .tiles {
+  row-gap: 6px;
+  grid-template-columns: repeat(4, 1fr);
+}
 [data-setting='light.environment'] .tiles {
   grid-template-columns: repeat(3, 1fr);
 }
