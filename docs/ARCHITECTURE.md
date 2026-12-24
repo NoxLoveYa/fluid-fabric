@@ -231,7 +231,7 @@ They are in [DATA-LAYOUTS.md](DATA-LAYOUTS.md).
 - Fabric does not collide with itself, and cuts are at least one cell wide.
 - Only the nearest fabric layer is sorted against the fluid. Fluid between two overlapping fabric layers is drawn behind both or in front of both.
 - Fluid that falls below y = -1.8, or leaves the sides of the SDF cube (±1.6), disappears; there is no puddle.
-- Compressed GLB files (Draco or Meshopt) and materials from uploads are not supported. The app uses the object material settings instead.
+- Imported models: GLB, glTF with its data inside, OBJ, STL, PLY and FBX 7 or newer, up to 150 MB; Draco and Meshopt compression too. Only shapes are read, at their rest pose; materials and textures are ignored, and no file makes a request. STL and PLY are taken as Z up, FBX by its own up axis. Over 500,000 triangles a model is simplified to that number; over 3,000,000 it is refused. The Draco decoder (Apache-2.0) and the meshoptimizer code (MIT) come from the three package.
 - Uploads are read in `src/geometry/upload/upload.worker.ts`. Reading and preparing a model are each ended after 30 s, and the model is refused as too complex. Parts inside a closed part are left out; only the 256 largest closed parts are looked into.
 - A rip does not come out exactly the same twice on WebGPU: `derive` in `tear.wgsl` reads bits of neighbours that the same pass writes.
 

@@ -1,13 +1,13 @@
-// A GLB or OBJ file becomes a normalised object. Materials and textures of the file are ignored.
+// A model file of the user becomes a normalised object. Materials and textures of the file are ignored.
 
 import type { Object3D } from 'three';
 import { BufferAttribute, BufferGeometry } from 'three';
 import { mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ObjectLoadError, UPLOAD_MAX_BYTES, type ObjectMeshData } from '../../contracts/geometry';
+import {
+  ObjectLoadError, UPLOAD_FORMATS, UPLOAD_MAX_BYTES, UPLOAD_MAX_TRIANGLES, type ObjectMeshData,
+} from '../../contracts/geometry';
 import { bounds, fit, inspect } from '../mesh/mesh';
 import { cross, length, read, sub } from '../mesh/vec3';
-import { readGlb } from './glb';
-import { readObj } from './obj';
 import { longestAxis } from './placement';
 import { collectTriangles } from './triangles';
 
@@ -15,16 +15,31 @@ import { collectTriangles } from './triangles';
 const CREASE_ANGLE = (50 * Math.PI) / 180;
 const SIZE = 0.98;
 
+type Reader = (file: File) => Promise<Object3D>;
+const gltf = async (): Promise<Reader> => (await import('./formats/gltf')).readGltf;
+/** Each loader is loaded only when a file of its format is opened. */
+const READERS: Readonly<Record<(typeof UPLOAD_FORMATS)[number], () => Promise<Reader>>> = {
+  glb: gltf,
+  gltf,
+  obj: async () => (await import('./formats/obj')).readObj,
+  stl: async () => (await import('./formats/stl')).readStl,
+  ply: async () => (await import('./formats/ply')).readPly,
+  fbx: async () => (await import('./formats/fbx')).readFbx,
+};
+
 export async function buildUpload(file: File): Promise<ObjectMeshData> {
   if (file.size > UPLOAD_MAX_BYTES) {
     throw new ObjectLoadError('too-large', `The file is larger than ${UPLOAD_MAX_BYTES / 1024 / 1024} MB`);
   }
-  const format = /\.(glb|obj)$/i.exec(file.name)?.[1]?.toLowerCase();
-  if (format === undefined) throw new ObjectLoadError('unsupported-format', 'Only GLB and OBJ files can be opened');
+  const format = UPLOAD_FORMATS.find((name) => file.name.toLowerCase().endsWith(`.${name}`));
+  if (format === undefined) {
+    throw new ObjectLoadError('unsupported-format', `Only ${UPLOAD_FORMATS.join(', ').toUpperCase()} files can be opened`);
+  }
+  const reader = await READERS[format]();
 
   let root: Object3D;
   try {
-    root = format === 'glb' ? await readGlb(await file.arrayBuffer()) : await readObj(await file.text());
+    root = await reader(file);
   } catch (error) {
     if (error instanceof ObjectLoadError) throw error;
     throw new ObjectLoadError('parse-failed', `The file could not be read: ${error instanceof Error ? error.message : error}`);
@@ -33,12 +48,15 @@ export async function buildUpload(file: File): Promise<ObjectMeshData> {
 }
 
 /** Takes three corners for each triangle, without an index. */
-function normalise(corners: Float32Array): ObjectMeshData {
+async function normalise(corners: Float32Array): Promise<ObjectMeshData> {
   if (!corners.every(Number.isFinite)) throw new ObjectLoadError('parse-failed', 'The model has invalid coordinates');
   const empty = () => new ObjectLoadError('empty', 'The model has no surface');
   const { low, high } = bounds(corners);
   const extent = high.map((value, k) => value - low[k]!);
   if (corners.length === 0 || !(Math.max(...extent) > 0)) throw empty();
+  if (corners.length / 9 > UPLOAD_MAX_TRIANGLES) {
+    corners = await (await import('./simplify')).simplify(corners, UPLOAD_MAX_TRIANGLES);
+  }
   fit(corners, SIZE);
 
   let kept = 0;

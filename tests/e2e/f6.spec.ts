@@ -292,7 +292,6 @@ test('a file that cannot be used is turned down with a reason, and the scene sta
     [asUpload('empty.obj', ''), /empty/],
     [asUpload('broken.glb', 'not a model'), /one GLB file with everything inside/],
     [asUpload('outside.glb', outside), /one GLB file with everything inside/],
-    [asUpload('packed.glb', glb([box(1, 1, 1)], { extensionsRequired: ['KHR_draco_mesh_compression'] })), /without Draco or Meshopt/],
     [asUpload('points.obj', 'v 0 0 0\nv 1 0 0\nv 0 1 0\n'), /no surface/],
   ];
   for (const [file, message] of files) {
