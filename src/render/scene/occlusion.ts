@@ -16,7 +16,8 @@ export const FARTHEST = 0.12;
 /** Triangles are merged into patches of about this size, and those into clusters that stand in for them from afar. */
 const PATCH_SIZE = 0.05;
 const CLUSTER_SIZE = 0.3;
-/** The bake leaves no edge longer than this: about one patch, and more than any built-in object has. */
+/** The bake leaves no edge longer than this: about one patch. Of the built-in objects, only the
+ * scales of the dragon and the koi have longer ones. */
 const LONGEST_EDGE = PATCH_SIZE;
 /** No more cuts than this, so that a huge or strange model cannot hold up its loading. */
 export const MOST_CUTS = 100_000;
