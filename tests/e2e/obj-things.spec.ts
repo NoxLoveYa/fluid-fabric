@@ -124,13 +124,14 @@ for (const backend of ['webgpu', 'webgl2'] as const) {
       console.log(backend, kind, JSON.stringify({ still, insideAtRest, pulled, back: farthest(rest, released), insideAfter, dry, wet }));
       expect.soft(rest.every(Number.isFinite), `${kind}: finite`).toBe(true);
       expect.soft(still, `${kind}: movement in a second of rest`).toBeLessThan(0.002);
-      // Between its points the coarse net of WebGL2 cuts a corner here and there, on the balloon dog by 0.003.
-      const between = backend === 'webgl2' ? 0.005 : 0;
+      // The coarse net of WebGL2 is raised over sharp edges. Between its points it still cuts a corner of the crystals,
+      // by 0.004, and after a pull it may lie a little differently anywhere.
+      const [atRest, afterPull] = backend === 'webgl2' ? [kind === 'crystals' ? 0.005 : 0.001, 0.005] : [0, 0];
       expect.soft(insideAtRest[0], `${kind}: points in the object at rest`).toBe(0);
-      expect.soft(insideAtRest[1], `${kind}: fabric in the object at rest`).toBeLessThanOrEqual(between);
+      expect.soft(insideAtRest[1], `${kind}: fabric in the object at rest`).toBeLessThanOrEqual(atRest);
       expect.soft(pulled, `${kind}: pulled by`).toBeGreaterThan(0.1);
       expect.soft(insideAfter[0], `${kind}: points in the object after a pull`).toBe(0);
-      expect.soft(insideAfter[1], `${kind}: fabric in the object after a pull`).toBeLessThanOrEqual(between);
+      expect.soft(insideAfter[1], `${kind}: fabric in the object after a pull`).toBeLessThanOrEqual(afterPull);
       expect.soft(dry, `${kind}: dry`).toEqual({ stain: 0, film: 0, object: 0 });
       expect.soft(wet.film + wet.object, `${kind}: wet`).toBeGreaterThan(100);
     }
