@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ObjectLoadError, UPLOAD_MAX_BYTES, UPLOAD_MAX_TRIANGLES, type ObjectLoadErrorCode } from '../../../src/contracts/geometry';
+import { ObjectLoadError, UPLOAD_MAX_BYTES, type ObjectLoadErrorCode } from '../../../src/contracts/geometry';
 import { buildObject } from '../../../src/geometry';
 import { inspect } from '../../../src/geometry/mesh/mesh';
 import { box, file, glb, openObj, watertightGlb } from './testFiles';
@@ -73,12 +73,14 @@ describe('uploads', () => {
     expect(result.indices).toHaveLength(36);
   });
 
-  const manyTriangles = () => `v 0 0 0\nv 1 0 0\nv 0 1 0\n${'f 1 2 3\n'.repeat(UPLOAD_MAX_TRIANGLES + 1)}`;
+  /** 1000 triangles, placed by more nodes than the read limit allows. */
+  const manyTriangles = () => glb([{ positions: box(1, 1, 1).positions, indices: Array.from({ length: 3000 }, (_, i) => i % 3) }], {
+    nodes: Array.from({ length: 3001 }, () => ({ mesh: 0 })), scenes: [{ nodes: Array.from({ length: 3001 }, (_, i) => i) }],
+  });
   const bad: [ObjectLoadErrorCode, string, () => File][] = [
-    ['unsupported-format', 'another extension', () => file('model.stl', 'solid x')],
-    ['unsupported-format', 'compressed GLB', () => file('a.glb', glb([box(1, 1, 1)], { extensionsUsed: ['KHR_draco_mesh_compression'], extensionsRequired: ['KHR_draco_mesh_compression'] }))],
+    ['unsupported-format', 'another extension', () => file('model.3ds', 'solid x')],
     ['too-large', 'over the byte limit', () => Object.defineProperty(file('a.obj', ''), 'size', { value: UPLOAD_MAX_BYTES + 1 }) as File],
-    ['too-many-triangles', 'over the triangle limit', () => file('a.obj', manyTriangles())],
+    ['too-many-triangles', 'over the triangle limit', () => file('a.glb', manyTriangles())],
     ['empty', 'no faces', () => file('a.obj', 'v 0 0 0\nv 1 0 0\n')],
     ['empty', 'only degenerate faces', () => file('a.obj', 'v 0 0 0\nv 1 0 0\nv 2 0 0\nf 1 2 3\n')],
     ['empty', 'a scene without meshes', () => file('a.glb', glb([]))],

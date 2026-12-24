@@ -1,7 +1,7 @@
 // The triangles of a loaded scene, in world space.
 
 import { InstancedMesh, Matrix4, Vector3, type Mesh, type Object3D } from 'three';
-import { ObjectLoadError, UPLOAD_MAX_TRIANGLES } from '../../contracts/geometry';
+import { ObjectLoadError, UPLOAD_READ_TRIANGLES } from '../../contracts/geometry';
 
 /** Three corners of three coordinates for each triangle. Refuses a scene with too many triangles before copying them. */
 export function collectTriangles(root: Object3D): Float32Array {
@@ -15,8 +15,8 @@ export function collectTriangles(root: Object3D): Float32Array {
     const corners = mesh.geometry.getIndex()?.count ?? mesh.geometry.getAttribute('position').count;
     triangles += Math.floor(corners / 3) * (mesh instanceof InstancedMesh ? mesh.count : 1);
   });
-  if (triangles > UPLOAD_MAX_TRIANGLES) {
-    throw new ObjectLoadError('too-many-triangles', `The model has ${triangles} triangles; the limit is ${UPLOAD_MAX_TRIANGLES}`);
+  if (triangles > UPLOAD_READ_TRIANGLES) {
+    throw new ObjectLoadError('too-many-triangles', `The model has ${triangles} triangles; the limit is ${UPLOAD_READ_TRIANGLES}`);
   }
 
   const result = new Float32Array(triangles * 9);
