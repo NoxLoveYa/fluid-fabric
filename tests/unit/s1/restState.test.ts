@@ -6,7 +6,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import { describe, expect, it } from 'vitest';
 import { buildDistanceField, HALF_EXTENT, sampleField, voxelSize, type DistanceField } from '../../../src/geometry/distanceField';
 import { buildFabricGrid, CONSTRAINT_OFFSETS, gridTriangles } from '../../../src/geometry/fabricGrid';
-import { bounds, inspect } from '../../../src/geometry/mesh/mesh';
+import { bounds, inspect, vertexNormals } from '../../../src/geometry/mesh/mesh';
 import { outerSurface } from '../../../src/geometry/mesh/outer';
 import { meshOf, OBJECTS } from './meshes';
 import { surfacePoints } from './surface';
@@ -135,22 +135,70 @@ describe.each(OBJECTS)('rest state of %s', (name) => {
   });
 });
 
+type Box = readonly [centre: readonly [number, number, number], size: readonly [number, number, number]];
+
+/** Sharp-edged boxes as one mesh, with each side split along one diagonal or the other. */
+function boxes(parts: readonly Box[], otherDiagonal = false) {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (const [centre, size] of parts) {
+    const first = positions.length / 3;
+    for (let i = 0; i < 8; i++) positions.push(...centre.map((at, k) => at + (i & (1 << k) ? 0.5 : -0.5) * size[k]!));
+    for (const [a, b, c, d] of [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]] as const) {
+      for (const i of otherDiagonal ? [a, b, d, b, c, d] : [a, b, c, a, c, d]) indices.push(first + i);
+    }
+  }
+  return { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
+}
+
 describe('overlapping parts', () => {
   it('keep no surface inside the object', () => {
     // Two boxes of side 1 that share the space between x = -0.2 and 0.2.
-    const positions: number[] = [];
-    const indices: number[] = [];
-    for (const offset of [-0.3, 0.3]) {
-      const first = positions.length / 3;
-      for (let i = 0; i < 8; i++) positions.push((i & 1 ? 0.5 : -0.5) + offset, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5);
-      for (const [a, b, c, d] of [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]] as const) {
-        for (const i of [a, b, c, a, c, d]) indices.push(first + i);
-      }
-    }
-    const field = buildDistanceField({ positions: new Float32Array(positions), indices: new Uint32Array(indices) }, 64);
+    const field = buildDistanceField(boxes([[[-0.3, 0, 0], [1, 1, 1]], [[0.3, 0, 0], [1, 1, 1]]]), 64);
     // Without the hidden faces, the middle is half a box from the surface and not 0.2.
     expect(sampleField(field, 0, 0, 0)).toBeLessThan(-0.4);
   });
+});
+
+describe('a slab with a post through it', () => {
+  // The post stands on the middle of one of the two large triangles of the top, when the top is split that way.
+  const parts: readonly Box[] = [[[0, 0, 0], [1.32, 0.16, 0.66]], [[0.22, 0.33, 0.11], [0.16, 0.8, 0.16]]];
+  const [cu, cv] = TIERS.high.sleeve;
+  const wrap = (otherDiagonal: boolean) => {
+    const slab = boxes(parts, otherDiagonal);
+    const mesh = { ...slab, normals: vertexNormals(slab), topology: { kind: 'sleeve', axis: 'y' } } as const;
+    return buildFabricGrid(mesh, buildDistanceField(mesh, TIERS.high.resolution), [cu, cv]);
+  };
+
+  it('is wrapped the same however its sides are split into triangles', () => {
+    const grids = [wrap(false), wrap(true)];
+    let apart = 0;
+    for (let i = 0; i < grids[0]!.positions.length; i++) apart = Math.max(apart, Math.abs(grids[0]!.positions[i]! - grids[1]!.positions[i]!));
+    expect(apart).toBeLessThan(0.005);
+
+    const inside = (point: Vector3) => parts.some(([centre, size]) =>
+      centre.every((at, k) => Math.abs(point.getComponent(k) - at) < size[k]! / 2));
+    for (const grid of grids) {
+      const triangles = gridTriangles(grid);
+      const normals: Vector3[] = [];
+      let cut = 0;
+      for (let t = 0; t < triangles.length; t += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => new Vector3().fromArray(grid.positions, triangles[t + k]! * 3)) as [Vector3, Vector3, Vector3];
+        if (inside(a) || inside(a.clone().add(b).add(c).divideScalar(3))) cut++;
+        normals.push(b.sub(a).cross(c.sub(a)).normalize());
+      }
+      // A cell is folded when it turns its back on the next one around or along.
+      let folded = 0;
+      for (let j = 0; j < cv; j++) {
+        for (let i = 0; i < cu; i++) {
+          const normal = normals[(j * cu + i) * 2]!;
+          const next = [normals[(j * cu + ((i + 1) % cu)) * 2]!, normals[(Math.min(cv - 1, j + 1) * cu + i) * 2]!];
+          if (next.some((other) => normal.dot(other) < -0.3)) folded++;
+        }
+      }
+      expect([cut, folded]).toEqual([0, 0]);
+    }
+  }, 60_000);
 });
 
 describe('sign', () => {
