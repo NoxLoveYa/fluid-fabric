@@ -9,6 +9,7 @@ import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ObjectLoadError, UPLOAD_MAX_TRIANGLES, type ObjectLoadErrorCode, type ObjectMeshData } from '../../../src/contracts/geometry';
 import { bounds, inspect } from '../../../src/geometry/mesh/mesh';
+import { simplify } from '../../../src/geometry/upload/simplify';
 import { buildUpload } from '../../../src/geometry/upload/upload';
 import { corners, emptyRecordFirst, fbx, gltf, griddedBox, packedFbx, prismPly, stl } from './importFiles';
 import { box, file, glb } from './testFiles';
@@ -289,6 +290,13 @@ describe('large models', () => {
     expect(triangles).toBeGreaterThan(0);
     expect(triangles).toBeLessThanOrEqual(UPLOAD_MAX_TRIANGLES);
   }, 30_000);
+
+  it('counts a triangle that is in the file many times once, or the simplifier takes minutes', async () => {
+    const one = corners(zUpBox);
+    const many = new Float32Array(one.length * 2_000);
+    for (let n = 0; n < 2_000; n++) many.set(one, n * one.length);
+    expect((await simplify(many, 1_000)).length).toBe(one.length);
+  });
 
   it('says nothing about simplifying a model that was left as it is', async () => {
     expect(await upload('a.stl', stl(corners(zUpBox)))).not.toHaveProperty('simplifiedFrom');
