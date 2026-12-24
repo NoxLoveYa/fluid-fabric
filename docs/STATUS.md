@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-23. Work is in progress.
+Updated 2026-12-24. Every planned part, one audit and one round of fixes are on `main`.
 
 ## Done, on `main`
 
@@ -47,23 +47,36 @@ Updated 2026-12-23. Work is in progress.
 - S8d: one distance field texture for fabric, fluid and film; a new tier gets the settings that changed while it was built; replaced simulations are freed, also in the renderer; ten simulated minutes on WebGPU and three on WebGL2 without a fault (`S8D_SOAK=1`, `S8D_MINUTES`); a rip on Low shows its hole. With every particle alive the simulation takes 1.74 ms of a frame on Medium (limit 2.0) and 0.84 on Low (1.0), with the GPU 95% busy. High takes 2.9 (limit 4.5, 95th percentile about 4.2) with the GPU at most about 25% busy with other work. Known: Low forms no drips to the strand below; one of ten hard pulls on Low drags the net off part of the knot; the heap grew 1.2 MB in ten minutes.
 - S8h: the parts of a simulation are built side by side; first drawn frame with a cold cache, High 4.0 to 2.7 s and Medium 3.7 to 2.6 s; a tier change is 0.3 to 0.4 s faster (`npm run perf -- s8h`). Known: the first cold frame still waits about 1.1 s for the pipelines of the renderer; an object change takes about 1.7 s, mostly the distance field; WebGL2 is unchanged.
 
-## Running
+- F7b: one audit in four areas (simulation, CPU, renderer, app), about 60 findings, and one round of fixes. One finding was refused, because its case cannot happen. The fixes had no second audit.
 
-| Part | Worktree | Branch |
-|---|---|---|
-| F7b: the full browser set on both backends, then one audit and one round of fixes | | |
+## Last checks
 
-The full end-to-end set last passed on `main` before S6b and S7a were merged (222 passed, 2 skipped); F7b runs it again.
+On the merged code (`7b4c372`):
+
+- Type check, build and 455 unit tests pass.
+- Full browser set on both backends: 307 passed, 0 failed, 4 skipped (two long sessions and two comparisons that need `F8_BEFORE`).
+- Long session, two simulated minutes on each backend: no resource left behind, no fault.
+- Speed, with another program using about 95% of the GPU: 12 of 13 checks passed, and the last one, a full scene on High, passed when repeated: 2.9 to 3.0 ms of a frame (limit 4.5), 95th percentile up to 3.5 (limit 5.5). In the first run its 95th percentile was 7.1 to 7.5; the code from before the fixes had 7.8 to 8.6 under the same load.
+- The WebGL2 version opens 0.1 to 0.4 s slower than before the fixes (three pairs of runs; cold 2.7 to 3.2 s, limit 5). The cause is not looked into.
+
+## Known after the fixes
+
+- On the CPU, holes in latex are about twice as large as on the GPU, and in nylon 1.3 times.
+- The pick of a triangle on drivers that round differently (not NVIDIA) is fixed, but not tested on such a driver.
+- Running out of graphics memory is tested with a fake only.
+- A chosen picture with transparency is filtered in sRGB, so its fine detail may look slightly darker.
+- On AZERTY and German layouts, `+` and `-` zoom only while the keyboard has focused the scene.
+- Not tested: phones, pen, trackpad pinch, Firefox, Safari, screen readers, any GPU but the RTX 5080.
 
 ## Notes for later parts
 
-For the final audit: `restart()` in `src/main.ts` may pair the wrong object with the simulation if the object changes while the app is stopped (not reproduced). Binding the stage twice to the same outputs destroys the buffers of the simulation.
+Binding the stage twice to the same outputs destroys the buffers of the simulation. When nothing of a fluid is left, `outputs.fluid.count` is 0: do not divide by it.
 
-For F7b: browser tests on automatic quality may get fewer CPU particles on a loaded machine, because the worker does not see `tier=` or `test=1`.
+Browser tests on automatic quality may get fewer CPU particles on a loaded machine, because the worker does not see `tier=` or `test=1`.
 
-For F7: faint dots show on the object near drips at 2x zoom. An export draws one extra frame, so set `post.grain` to 0 when comparing pictures. The CSS cursor ring stays for tilt and orbit, which have no hit.
+Faint dots show on the object near drips at 2x zoom. An export draws one extra frame, so set `post.grain` to 0 when comparing pictures. The CSS cursor ring stays for tilt and orbit, which have no hit.
 
-Also for F7: look at the toon presets again with real fluid, tears and stains. One F4 test on WebGL2 fails now and then (2 of 15 runs), because two runs of the same scene differ by a few pixels.
+Look at the toon presets again with real fluid, tears and stains. One F4 test on WebGL2 fails now and then (2 of 15 runs), because two runs of the same scene differ by a few pixels.
 
 ## Known weaknesses of the prototype, for S3, S4 and F3
 
