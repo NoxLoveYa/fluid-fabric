@@ -27,7 +27,7 @@ const BUILT_IN = {
   star: () => buildStar(),
 };
 
-export const buildObject: BuildObject = async (source) => {
-  if (source.kind === 'upload') return placeModel(await readUpload(source.file), source.placement);
+export const buildObject: BuildObject = async (source, signal) => {
+  if (source.kind === 'upload') return placeModel(await readUpload(source.file, signal), source.placement);
   return BUILT_IN[source.kind]();
 };

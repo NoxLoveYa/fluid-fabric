@@ -54,7 +54,8 @@ async function normalise(corners: Float32Array): Promise<ObjectMeshData> {
   const { low, high } = bounds(corners);
   const extent = high.map((value, k) => value - low[k]!);
   if (corners.length === 0 || !(Math.max(...extent) > 0)) throw empty();
-  if (corners.length / 9 > UPLOAD_MAX_TRIANGLES) {
+  const inFile = corners.length / 9;
+  if (inFile > UPLOAD_MAX_TRIANGLES) {
     corners = await (await import('./simplify')).simplify(corners, UPLOAD_MAX_TRIANGLES);
   }
   fit(corners, SIZE);
@@ -88,5 +89,6 @@ async function normalise(corners: Float32Array): Promise<ObjectMeshData> {
     normals: merged.getAttribute('normal').array as Float32Array,
     indices: Uint32Array.from(merged.getIndex()!.array),
     topology: { kind: 'sleeve', axis: longestAxis(extent) },
+    ...(inFile > UPLOAD_MAX_TRIANGLES && { simplifiedFrom: inFile }),
   };
 }

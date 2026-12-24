@@ -24,5 +24,5 @@ export function placeModel(mesh: ObjectMeshData, placement?: ModelPlacement): Ob
   const positions = turned(mesh.positions);
   const { low, high } = bounds(positions);
   const axis = placement.axis === 'auto' ? longestAxis(high.map((value, k) => value - low[k]!)) : placement.axis;
-  return { positions, normals: turned(mesh.normals), indices: mesh.indices, topology: { kind: 'sleeve', axis } };
+  return { ...mesh, positions, normals: turned(mesh.normals), topology: { kind: 'sleeve', axis } };
 }
