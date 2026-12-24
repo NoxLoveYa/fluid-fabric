@@ -35,6 +35,8 @@ const PINCH_STEP = 0.001;
 const GRIP = 6;
 /** How much farther out than the others a vertex at a thin end rests. */
 const LIFT = 0.012;
+/** The most that a vertex rests farther out for a thread that crosses an edge. */
+const MOST_RAISED = 0.025;
 // shortcut: one pass per tick over the 128 rows of a lite tube leaves its long threads so stiff that they bridge the
 // inner side of every bend (0.12 off the knot at rest, more in a pull). On a closed tube the solver therefore takes
 // some threads longer and corrects some only in part, per constraint family. Tune again if the lite grid or its
@@ -77,6 +79,9 @@ export class FabricSolver {
   readonly weight: Float32Array;
   /** Inner steps for which a vertex still counts as loaded by the fluid. */
   private readonly loaded: Uint16Array;
+  /** xyz of the normal of the object where each vertex last lay on it, and how much farther out it rests for now. */
+  private readonly touched: Float64Array;
+  private readonly raised: Float64Array;
   /** Vertices that the guard against NaN has put back. */
   bad = 0;
 
@@ -114,6 +119,8 @@ export class FabricSolver {
     this.push = new Float64Array(count * 3);
     this.weight = new Float32Array(count);
     this.loaded = new Uint16Array(count);
+    this.touched = new Float64Array(count * 3);
+    this.raised = new Float64Array(count);
     for (let v = 0; v < count; v++) {
       const row = Math.floor(v / columns);
       const share = !closedV && (row === 0 || row === rows - 1) ? 0 : 1;
@@ -155,6 +162,9 @@ export class FabricSolver {
     this.solve(params);
     // A tool moves the threads over the object, and the way home after it brings them back: only idle fabric grips.
     this.collide(params, tools.length === 0);
+    // Read where the fabric rests after contact, for the next step: before it, the pull has drawn the vertices in.
+    // Not on the closed tube: the knot has no sharp edge, and even a small rise there shifts where it tears.
+    if (!this.closedV) this.raiseOverEdges(params[10]!);
   }
 
   /** Keeps the velocity when the inner step changes its length. */
@@ -483,6 +493,40 @@ export class FabricSolver {
     }
   }
 
+  /**
+   * A thread that crosses a sharp edge runs under it although both its vertices are clear, and this grid is too coarse to
+   * hide that (the GPU's is not). Where the normals at its ends say so, collide lets both rest farther out.
+   */
+  private raiseOverEdges(clear: number): void {
+    const { position: p, state, touched, raised, columns, count } = this;
+    // Half of the distance from the object covers a small sag, as on a round surface.
+    const covered = clear / 2;
+    raised.fill(0);
+    for (let v = 0; v < count; v++) {
+      const word = state[v]!;
+      const east = v % columns === columns - 1 ? v + 1 - columns : v + 1;
+      const up = v + columns < count ? columns : 0;
+      // The sides of the drawn triangles: around, along and the diagonal, in the order of the bits of broken threads.
+      for (let side = 0; side < 3; side++) {
+        if ((word & (1 << side)) !== 0 || (side > 0 && up === 0)) continue;
+        const u = side === 0 ? east : (side === 1 ? v : east) + up;
+        const i = v * 4, j = u * 4, a = v * 3, b = u * 3;
+        const ex = p[j]! - p[i]!, ey = p[j + 1]! - p[i + 1]!, ez = p[j + 2]! - p[i + 2]!;
+        const falls = ex * touched[a]! + ey * touched[a + 1]! + ez * touched[a + 2]!;
+        if (!(falls < -covered)) continue;
+        const rises = ex * touched[b]! + ey * touched[b + 1]! + ez * touched[b + 2]!;
+        // The sag is less than both, so most sides end here.
+        if (!(rises > covered)) continue;
+        // How far under its ends the thread runs where the tangent planes of the two ends meet it.
+        const sag = (-falls * rises) / (rises - falls);
+        // The ramp keeps a vertex from jumping.
+        const rise = Math.min(sag, 3 * (sag - covered), MOST_RAISED);
+        if (rise > raised[v]!) raised[v] = rise;
+        if (rise > raised[u]!) raised[u] = rise;
+      }
+    }
+  }
+
   /** Keeps the fabric at its distance from the object, with a little friction along it (collide of solver.wgsl). */
   private collide(params: Float32Array, grips: boolean): void {
     const { position: p, previous: q, anchor: home, state, sample, count } = this;
@@ -494,7 +538,7 @@ export class FabricSolver {
       if (strength === 0) continue;
       const word = state[v]!;
       const free = (word & FREE) !== 0;
-      const offset = this.ends[v] === 0 ? clear : clear + LIFT;
+      const offset = clear + Math.max(this.ends[v] === 0 ? 0 : LIFT, this.raised[v]!);
       // A free piece that has lain on the object for a while slips through it.
       if (free && word >>> 25 === 127) continue;
       const since = free ? 0 : released;
@@ -513,6 +557,9 @@ export class FabricSolver {
       this.read(x, y, z, 0, 3);
       const long = Math.max(Math.sqrt(sample[0]! ** 2 + sample[1]! ** 2 + sample[2]! ** 2), 1e-6);
       const nx = sample[0]! / long, ny = sample[1]! / long, nz = sample[2]! / long;
+      this.touched[v * 3] = nx;
+      this.touched[v * 3 + 1] = ny;
+      this.touched[v * 3 + 2] = nz;
       let lost = astray && (distance < 0 || (hx - x) * nx + (hy - y) * ny + (hz - z) * nz < 0);
       if (!lost && distance < offset) {
         let ex = x + nx * (offset - distance), ey = y + ny * (offset - distance), ez = z + nz * (offset - distance);

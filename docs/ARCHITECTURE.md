@@ -163,7 +163,7 @@ The fluid has 4,096 particles at a spacing of 0.03, one substep, one density ite
 
 Ripping follows the order and state bits of the GPU, without loose threads. On this grid a nylon ladder keeps a rung every other row (GPU: every third) and starts with a hole one row long. On open sleeves the anchors carry the own weight of the cloth; tilt, fluid weight and free pieces still act. `S7_SOAK=1` runs the long random-pull test; run it after changing the solver or tearing.
 
-A net under tension slides off thin ends on this grid. `src/simCpu/fabric/thinEnds.ts` marks the vertices over them: they resist sliding away from home while no fabric tool is held, and they and their neighbours rest 0.012 farther out.
+A net under tension slides off thin ends on this grid. `src/simCpu/fabric/thinEnds.ts` marks the vertices over them: they resist sliding away from home while no fabric tool is held, and they and their neighbours rest 0.012 farther out. This grid also lets a taut thread run under a sharp edge between two clear vertices. On open sleeves such a pair rests up to 0.025 farther out (`raiseOverEdges` in `solver.ts`).
 
 The `reach` and `ring` of a rip are scaled for the coarse grid (`WIDER` in `src/simCpu/fabric/tearing.ts`). `FLAWS` and `HAULS` there differ from `tear.wgsl`. Holes are somewhat larger than on WebGPU High (about 1.3 times for nylon, 1.6 to 2.2 times for the other fabrics) and have smoother edges. A torn net is taken home for as long as no tool is at work, not only until 2.5 s after a release: with one solver pass the anchors do not hold the rest of it.
 
