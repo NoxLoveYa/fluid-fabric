@@ -82,12 +82,13 @@ export async function createPicker(
       encoder.copyBufferToBuffer(hits, 0, staging, 0, rays.length * HIT_FLOATS * 4);
 
       return async () => {
+        let mapped: ArrayBuffer;
         try {
           await staging.mapAsync(GPUMapMode.READ);
+          mapped = staging.getMappedRange(); // fails too when the buffer goes just after the map
         } catch {
           return rays.map(() => null); // destroyed with its object, or the device is lost
         }
-        const mapped = staging.getMappedRange();
         const values = new Float32Array(mapped);
         const words = new Uint32Array(mapped);
         const result = rays.map((ray, i) => readHit(ray, values, words, i * HIT_FLOATS, around));

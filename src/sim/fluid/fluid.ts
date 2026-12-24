@@ -383,12 +383,14 @@ export async function createFluid(context: FluidContext, field: FieldTexture, se
       encoder.copyBufferToBuffer(b.counts, 0, staging, 0, 16);
       const [sentAt, emitted] = [epoch, emissions];
       return async () => {
+        let mapped: ArrayBuffer;
         try {
           await staging.mapAsync(GPUMapMode.READ);
+          mapped = staging.getMappedRange(); // fails too when the buffer goes just after the map
         } catch {
           return; // destroyed with its object, or the device is lost
         }
-        const [removed, alive, , strings] = new Uint32Array(staging.getMappedRange());
+        const [removed, alive, , strings] = new Uint32Array(mapped);
         staging.unmap();
         free.push(staging);
         if (sentAt !== epoch) return;
