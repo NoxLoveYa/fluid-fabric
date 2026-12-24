@@ -271,6 +271,8 @@ Randomise never picks `object.kind = 'upload'`, `background.mode = 'image'` or a
 - The link is `#s=1.<payload>`. The payload is the JSON of only those settings that differ from `defaultSettings()`, compressed with `CompressionStream('deflate-raw')` and encoded as base64url without padding. The leading `1` is the format version.
 - Uploaded files are never in the link. A link that refers to `upload` or `image` opens with the knot, the gradient or no decal, and a notice says that the file was not included.
 - Local saves use `localStorage` key `fluid-fabric.saves.v1`, which holds `SavedLook[]`. Uploaded files live in IndexedDB database `fluid-fabric`, store `assets`, keyed by `AssetSlot`.
+- Before replacing a list it cannot read in full, the app copies it once to `fluid-fabric.saves.v1.damaged`.
+- Random, a preset, a saved look and a pasted link offer Undo, one step back.
 
 ```ts
 // file: src/contracts/persistence.ts
@@ -462,6 +464,10 @@ The tile coordinate of a point is `gridUv * weaveCells(...)`. "Strain" is always
 
 The simulation interface, the buffer and texture rules, what each setting reaches, the tool behaviour and the stub simulation are in [CONTRACTS-SIMULATION.md](CONTRACTS-SIMULATION.md).
 
+- `createSimulation` and `loadObject` reject with an `Error` whose `code` is `'out-of-memory'` when graphics memory runs out; the app shows the out-of-memory screen.
+- A choice that resolves to the running tier keeps the simulation. A failed choice goes back to the earlier setting; a failed automatic change is not retried.
+- With focus on the scene, holding Enter uses the tool in the middle, and `+` and `-` zoom.
+
 ## Test hook
 
 The app installs this object when the URL has `test=1`. All headless checks use it. With `test=1` the clock is manual from the start, and the seed is 1 unless `seed=<n>` is given.
@@ -520,6 +526,8 @@ declare global {
 | `tier=low`, `medium` or `high` | Overrides `quality.tier` without saving it. |
 | `seed=<n>` | Sets the random seed. |
 | `simError=<code>`, `simMs=<n>` | Stub only, as described above. |
+
+Asset paths are relative, so the build runs from any folder. The published build has no `proto/`; `tests/helpers/server.ts` adds it for tests.
 
 ## Who exports what
 

@@ -55,7 +55,7 @@ Section 3, the coupling, is in [SIMULATION.md](SIMULATION.md#3-coupling).
 
 Fabric is semi-transparent, and fluid can be in front of it or behind it. The frame therefore renders three layers and sorts them per pixel:
 
-1. **Object**: opaque, HDR colour and depth, with a shadow map from the key light. The fabric casts a shadow through its weave.
+1. **Object**: opaque, HDR colour and depth, with a shadow map from the key light. The fabric casts a shadow through its weave. The occlusion bake works on a copy of the object with no edge longer than 0.05 (at most 100,000 cuts). A chosen picture with transparency is filtered premultiplied and shows colour A behind it as a background; an opaque one is decoded by the sampler.
 2. **Fabric**: premultiplied colour, alpha and depth; back faces first, then front faces.
 3. **Fluid**: depth, thickness, absorption and normal.
 
@@ -114,7 +114,8 @@ The first frame needs every pipeline of the simulation, so creation runs side by
 
 - `createSimulation` starts the rest-state worker, the weave-tile worker (`src/sim/coupling/tiles.worker.ts`) and all shader modules together; each part asks for its pipelines with one `Promise.all`. Coupling and then maps follow fabric and fluid; tearing runs beside them.
 - A failure is thrown only after all parts have ended, so that what they made is destroyed.
-- `createFabric` and `createFluid` make all their buffers before their first `await`; the out-of-memory scope closes right after they are called.
+- Each part of the simulation makes its buffers and textures before its first `await`, inside its own `out-of-memory` scope; running out rejects with an `Error` whose `code` is `out-of-memory`. The weave-tile texture and the pass timer are outside these scopes. A `GpuPool` scope belongs to its parent and goes with it. A shader warning is logged; only an error stops the opening.
+- If the browser gives no WebGPU adapter or device, the app uses WebGL2. Running out of graphics memory shows its own screen. Any other failed start shows a screen with "Try again" and "Start at low quality".
 - A new simulation (opening, tier change, restart) does not wait for the GPU to settle it; the queue holds the first frame back. An object change still waits and keeps the old object meanwhile.
 - Limit: first drawn frame within 5 s, cold. Measured with the GPU mostly busy with another program: High 2.7 s cold and 1.2 s warm, Medium 2.6 and 1.0, WebGL2 2.3 and 1.2. Check: `npm run perf -- s8h`.
 
@@ -164,7 +165,7 @@ Ripping follows the order and state bits of the GPU, without loose threads. On t
 
 A net under tension slides off thin ends on this grid. `src/simCpu/fabric/thinEnds.ts` marks the vertices over them: they resist sliding away from home while no fabric tool is held, and they and their neighbours rest 0.012 farther out.
 
-The `reach` and `ring` of a rip are scaled for the coarse grid (`WIDER` in `src/simCpu/fabric/tearing.ts`). Holes are about as large as on WebGPU for latex and nylon, larger for fishnet, knit and lace, and have smoother edges. A torn net is taken home for as long as no tool is at work, not only until 2.5 s after a release: with one solver pass the anchors do not hold the rest of it.
+The `reach` and `ring` of a rip are scaled for the coarse grid (`WIDER` in `src/simCpu/fabric/tearing.ts`). `FLAWS` and `HAULS` there differ from `tear.wgsl`. Holes are somewhat larger than on WebGPU High (about 1.3 times for nylon, 1.6 to 2.2 times for the other fabrics) and have smoother edges. A torn net is taken home for as long as no tool is at work, not only until 2.5 s after a release: with one solver pass the anchors do not hold the rest of it.
 
 The worker keeps its own work inside real time (`src/simCpu/particleCap.ts`): when its ticks take over 80% of the time they stand for, it lowers its cap on live particles (oldest first, not below 1,200), and raises it slowly once they take under 65%. Off when the quality tier is fixed in the settings. The worker does not see `tier=` or `test=1` in the address.
 
@@ -231,6 +232,8 @@ They are in [DATA-LAYOUTS.md](DATA-LAYOUTS.md).
 - Only the nearest fabric layer is sorted against the fluid. Fluid between two overlapping fabric layers is drawn behind both or in front of both.
 - Fluid that falls below y = -1.8, or leaves the sides of the SDF cube (±1.6), disappears; there is no puddle.
 - Compressed GLB files (Draco or Meshopt) and materials from uploads are not supported. The app uses the object material settings instead.
+- Uploads are read in `src/geometry/upload/upload.worker.ts`. Reading and preparing a model are each ended after 30 s, and the model is refused as too complex. Parts inside a closed part are left out; only the 256 largest closed parts are looked into.
+- A rip does not come out exactly the same twice on WebGPU: `derive` in `tear.wgsl` reads bits of neighbours that the same pass writes.
 
 ## Sources
 
