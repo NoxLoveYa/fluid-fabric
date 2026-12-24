@@ -7,8 +7,12 @@ import { rim, type TriangleMesh, weld } from './mesh';
 
 /** An upload can have thousands of parts. Only this many of the largest closed ones are looked into. */
 const MOST_SOLIDS = 256;
+/** How far apart the places on a triangle are that must all be inside before it counts as hidden. */
+const LOOK_SPACING = 0.04;
+/** Bounds the time an upload can take. Past it a triangle stays, which changes nothing on the outside of the object. */
+const MOST_LOOKS = 500_000;
 
-/** The mesh without the triangles that lie inside another closed part of it. */
+/** The mesh without the triangles that lie wholly inside another closed part of it. */
 export function outerSurface(mesh: TriangleMesh): TriangleMesh {
   const welded = weld(mesh.positions);
   const isClosed = (indices: Uint32Array) =>
@@ -42,17 +46,34 @@ export function outerSurface(mesh: TriangleMesh): TriangleMesh {
 
   // A direction along no axis or diagonal, so that the ray does not run along edges of regular models.
   const ray = new Ray(new Vector3(), new Vector3(0.5363, 0.6125, 0.5807).normalize());
-  const corner = new Vector3();
+  // A point is inside a closed surface when a ray from it crosses the surface an odd number of times.
+  const insideAnother = (part: number) => solids.some((solid) =>
+    solid.part !== part && solid.box.containsPoint(ray.origin) && solid.tree.raycast(ray, DoubleSide).length % 2 === 1);
+  const [a, b, c, middle] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
+  let looks = MOST_LOOKS;
+  // A large triangle, such as half a side of a box, can be hidden at its middle and in the open elsewhere.
+  const isHidden = (part: number) => {
+    ray.origin.copy(middle);
+    if (!insideAnother(part)) return false;
+    const steps = Math.ceil(Math.sqrt(Math.max(a.distanceToSquared(b), b.distanceToSquared(c), c.distanceToSquared(a))) / LOOK_SPACING);
+    for (let i = 0; i <= steps; i++) {
+      for (let j = 0; i + j <= steps; j++) {
+        if (looks-- <= 0) return false;
+        // Just inside the triangle: its edges may lie on the surface of the other part.
+        ray.origin.copy(a).multiplyScalar(1 - (i + j) / steps).addScaledVector(b, i / steps).addScaledVector(c, j / steps).lerp(middle, 0.01);
+        if (!insideAnother(part)) return false;
+      }
+    }
+    return true;
+  };
   const kept: number[] = [];
   parts.forEach((indices, part) => {
     for (let t = 0; t < indices.length; t += 3) {
-      ray.origin.set(0, 0, 0);
-      for (let k = 0; k < 3; k++) ray.origin.add(corner.fromArray(mesh.positions, indices[t + k]! * 3));
-      ray.origin.divideScalar(3);
-      // A point is inside a closed surface when a ray from it crosses the surface an odd number of times.
-      const hidden = solids.some((solid) =>
-        solid.part !== part && solid.box.containsPoint(ray.origin) && solid.tree.raycast(ray, DoubleSide).length % 2 === 1);
-      if (!hidden) kept.push(indices[t]!, indices[t + 1]!, indices[t + 2]!);
+      a.fromArray(mesh.positions, indices[t]! * 3);
+      b.fromArray(mesh.positions, indices[t + 1]! * 3);
+      c.fromArray(mesh.positions, indices[t + 2]! * 3);
+      middle.copy(a).add(b).add(c).divideScalar(3);
+      if (!isHidden(part)) kept.push(indices[t]!, indices[t + 1]!, indices[t + 2]!);
     }
   });
   return { positions: mesh.positions, indices: Uint32Array.from(kept) };
