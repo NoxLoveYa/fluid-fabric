@@ -8,7 +8,8 @@ export default defineConfig({
   root,
   // Relative, so that the built app also runs in a sub-folder of a site.
   base: './',
-  build: { target: 'esnext' },
+  // The licences of the bundled libraries have to go with every copy of the app.
+  build: { target: 'esnext', license: { fileName: 'licences.md' } },
   // The *.spec.ts files belong to Playwright.
   // Simulated scenes take several times longer on a busy machine.
   test: { include: ['tests/unit/**/*.test.ts'], testTimeout: 30_000 },

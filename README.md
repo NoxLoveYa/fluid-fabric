@@ -32,3 +32,9 @@ npm run perf -- s8                # timing checks, only with nothing else using 
 - [Architecture](docs/ARCHITECTURE.md): the decisions.
 - [Contracts](docs/CONTRACTS.md): the interfaces between the parts.
 - [Work plan](docs/WORKPLAN.md): parts, file ownership and checks.
+
+## Licence
+
+GPL-3.0, see [LICENSE](LICENSE). You may use, change and share it; if you publish a changed version, publish its source under the same licence.
+
+It uses [three.js](https://github.com/mrdoob/three.js) and [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) (both MIT). The typeface is [Mona Sans](https://github.com/github/mona-sans) (SIL Open Font License, [text](src/ui/fonts/OFL.txt)).
