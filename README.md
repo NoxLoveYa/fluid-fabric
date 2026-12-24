@@ -37,4 +37,4 @@ npm run perf -- s8                # timing checks, only with nothing else using 
 
 GPL-3.0, see [LICENSE](LICENSE). You may use, change and share it; if you publish a changed version, publish its source under the same licence.
 
-It uses [three.js](https://github.com/mrdoob/three.js) and [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) (both MIT). The typeface is [Mona Sans](https://github.com/github/mona-sans) (SIL Open Font License, [text](src/ui/fonts/OFL.txt)).
+It uses [three.js](https://github.com/mrdoob/three.js) and [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) (both MIT), and for compressed models Draco (Apache-2.0) and meshoptimizer (MIT), see [third-party.txt](public/third-party.txt). The typeface is [Mona Sans](https://github.com/github/mona-sans) (SIL Open Font License, [text](src/ui/fonts/OFL.txt)).
