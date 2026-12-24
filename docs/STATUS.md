@@ -57,13 +57,18 @@ Updated 2026-12-24. Every planned part, one audit and one round of fixes are on 
 
 ## Last checks
 
-On the merged code (`7b4c372`):
+On `98b9a69`, the audit fixes:
 
-- Type check, build and 455 unit tests pass.
-- Full browser set on both backends: 307 passed, 0 failed, 4 skipped (two long sessions and two comparisons that need `F8_BEFORE`).
+- Type check, build and 614 unit tests pass.
+- Full browser set on both backends, in four shards at once: 306 passed, 1 failed, 22 not run after it, 4 skipped (two long sessions and two comparisons that need `F8_BEFORE`). The failure was `s3.spec.ts` G5 "a falling rope, ink": ripple 0.055, limit 0.05. That file run alone: 25 of 25 pass, the 22 among them.
+- Known: that ripple differs from run to run on one commit, 0.026 to 0.049 in six runs alone; the cause is not looked into. Under four runs at once `98b9a69` passed 6 of 6 (0.031 to 0.041), and `c2b305b` failed 18 of 18 (0.082 to 0.101).
+- The Pages workflow has not run on GitHub.
+
+Measured on `7b4c372` and not repeated:
+
 - Long session, two simulated minutes on each backend: no resource left behind, no fault.
-- Speed, with another program using about 95% of the GPU: 12 of 13 checks passed, and the last one, a full scene on High, passed when repeated: 2.9 to 3.0 ms of a frame (limit 4.5), 95th percentile up to 3.5 (limit 5.5). In the first run its 95th percentile was 7.1 to 7.5; the code from before the fixes had 7.8 to 8.6 under the same load.
-- The WebGL2 version opens 0.1 to 0.4 s slower than before the fixes (three pairs of runs; cold 2.7 to 3.2 s, limit 5). The cause is not looked into.
+- Speed, with another program using about 95% of the GPU: 12 of 13 checks passed, and the last one, a full scene on High, passed when repeated: 2.9 to 3.0 ms of a frame (limit 4.5), 95th percentile up to 3.5 (limit 5.5). In the first run its 95th percentile was 7.1 to 7.5; the code from before the first audit's fixes had 7.8 to 8.6 under the same load.
+- The WebGL2 version opens 0.1 to 0.4 s slower than before those fixes (three pairs of runs; cold 2.7 to 3.2 s, limit 5). The cause is not looked into.
 
 ## Known after the fixes
 
