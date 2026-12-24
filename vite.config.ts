@@ -8,7 +8,8 @@ export default defineConfig({
   root,
   // Relative, so that the built app also runs in a sub-folder of a site.
   base: './',
-  // The licences of the bundled libraries have to go with every copy of the app.
+  // The licences of the bundled libraries have to go with every copy of the app. Vite leaves out what only workers use,
+  // which public/third-party.txt lists.
   build: { target: 'esnext', license: { fileName: 'licences.md' } },
   // Module workers, so that the upload worker can load the loader of a format only when it is needed.
   worker: { format: 'es' },
