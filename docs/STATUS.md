@@ -51,8 +51,9 @@ Updated 2026-12-24. Every planned part, one audit and one round of fixes are on 
 - Objects: six more built-in shapes, with triangles and build time: dragon 59,104 (130 to 230 ms), koi 49,720 (about 170 ms), crystals 2,868 (13 ms), seashell 59,024 (37 ms), teapot 55,296 (25 ms) and star 56,320 (20 ms). Known: opaque fabrics hide most of the dragon and the koi, and thick ones hide the teapot; ink runs through the fishnet onto the crystals.
 - Importer: a window for a model file in GLB, glTF, OBJ, STL, PLY or FBX, up to 150 MB, with Draco and Meshopt compression. Above 500,000 triangles the model is simplified; above 3,000,000 it is refused. The window has a 3D preview, quarter turns and the direction of the fabric. Stop ends the worker, and the scene stands still while the window is open. A 1,000,000-triangle STL is shown after 6 to 8 s. Known: untested with very detailed models near the limit; a model can hit the 30 s limit; its own colours are not used; only one is kept.
 - Wrapping: a triangle of the object now counts as hidden only when all of it is. Before, the net tangled at the corners of a box.
-- WebGL2 net: where a thread crosses a sharp edge, the net rests farther out. Cost 2.3 to 4.7% of a CPU frame. Deepest place under the surface: an imported cube 0.018 to 0.002, dragon 0.022 to 0.018, koi 0.021 to 0.016. Known: the dragon's front claws, some horn and mane tips, and the koi's back fin still show through.
-- Publishing: under GPL-3.0. `.github/workflows/pages.yml` builds the page at every push to main and copies LICENSE and the font licence into it.
+- WebGL2 net: where a thread crosses a sharp edge, the net rests farther out. Cost 2.3 to 4.7% of a CPU frame. Deepest place under the surface: an imported cube 0.018 to 0.002, dragon 0.022 to 0.018, koi 0.021 to 0.016. Known: the dragon's front claws, some horn and mane tips, and the koi's back fin still show through; between its points the net cuts a corner of the crystals by 0.004.
+- Publishing: under GPL-3.0. `.github/workflows/pages.yml` runs the type check, the unit tests and the build at every push to main, and a second job, the only one that may publish, puts the page online. Every build holds the licence texts (`LICENSE.txt`, `OFL.txt`, `licences.md`, `third-party.txt`), and the settings end with links to them and to the source.
+- Audit before publishing: 21 findings, one round of fixes, no second audit. A model file's sizes and counts are now checked before a loader takes memory for them.
 
 ## Last checks
 
@@ -69,6 +70,7 @@ On the merged code (`7b4c372`):
 - On the CPU, holes in latex are about twice as large as on the GPU, and in nylon 1.3 times.
 - The pick of a triangle on drivers that round differently (not NVIDIA) is fixed, but not tested on such a driver.
 - Running out of graphics memory is tested with a fake only.
+- On two CPU cores under Linux the unit tests take about 11 minutes; the slowest, a CPU map test, took 50 s of its 90 s.
 - A chosen picture with transparency is filtered in sRGB, so its fine detail may look slightly darker.
 - On AZERTY and German layouts, `+` and `-` zoom only while the keyboard has focused the scene.
 - Not tested: phones, pen, trackpad pinch, Firefox, Safari, screen readers, any GPU but the RTX 5080.
