@@ -26,11 +26,11 @@ export function revolve(
   return loft(rings, place(profile[0]!, 0), place(profile[profile.length - 1]!, 0));
 }
 
-/** A finished built-in object: a sleeve along `axis`, centred, with its farthest point at `size`. */
-export function sleeveObject(mesh: TriangleMesh, axis: 'x' | 'y' | 'z', size: number): ObjectMeshData {
+/** A finished built-in object: a sleeve along `axis`, centred, with its farthest point at `size`. Smooth, unless it has its own normals. */
+export function sleeveObject(mesh: TriangleMesh, axis: 'x' | 'y' | 'z', size: number, normals = vertexNormals(mesh)): ObjectMeshData {
   fit(mesh.positions, size);
   return {
-    positions: mesh.positions, indices: mesh.indices, normals: vertexNormals(mesh),
+    positions: mesh.positions, indices: mesh.indices, normals,
     topology: { kind: 'sleeve', axis },
   };
 }
