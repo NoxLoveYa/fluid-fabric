@@ -9,7 +9,7 @@ A toy in the browser: pour ink, water, glue or jelly over stretchy, tearable fab
 ## What you can do
 
 - Pour four fluids: ink, water, glue and jelly.
-- Put the fabric on one of five kinds: nylon, fishnet, lace, knit and latex.
+- Choose one of five fabrics: nylon, fishnet, lace, knit and latex.
 - Choose one of eleven objects: knot, sphere, vase, balloon dog, statue, dragon, koi, crystals, seashell, teapot and star. Or import your own model in GLB, glTF, OBJ, STL, PLY or FBX, up to 150 MB. The file stays in the browser.
 - Use the tools to pull, poke, cut, blow, wipe and tilt (which way is down).
 - Switch between realistic and toon styles. Pick a preset, randomise the look, or save your own.
@@ -17,8 +17,7 @@ A toy in the browser: pour ink, water, glue or jelly over stretchy, tearable fab
 
 ## Notes
 
-- It runs best in a browser with WebGPU.
-- Without WebGPU a simpler version runs, with a smaller simulation on the CPU.
+- It runs best in a browser with WebGPU. Without it a simpler version runs.
 - Tested in Chromium on Windows. Not yet tested on phones, Firefox or Safari.
 
 ## What is needed
