@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-24. Every planned part, one audit and one round of fixes are on `main`.
+Updated 2026-12-24. Every planned part, one audit and one round of fixes are on `main`. After them: six more objects, the model importer, the wrapping rule, the WebGL2 net over sharp edges, and the public page under GPL-3.0 (see the last lines of the list below).
 
 ## Done, on `main`
 
@@ -8,7 +8,7 @@ Updated 2026-12-24. Every planned part, one audit and one round of fixes are on 
 - P1: fabric, fluid and contact. Values are in `proto/results.json`. The G7 limit on fluid removed at the sides was lowered from 5% to 3% after the last run on `main`, which measured 1.7% and 1.8%.
 - P2: springs, four fluids and ropes. All seven gates pass, so the fluid method stays. Details are in `proto/RESULTS.md`. High takes 1.9 ms with ink and 2.5 ms with glue. Two High and two Medium ink runs shared the GPU with another process; one of them reached 4.23 ms, above the 4.0 ms limit.
 - C0: contracts, stub simulation and shell. `npm run dev`, then open `/?sim=stub`.
-- S1: five objects, GLB and OBJ upload, fabric grid, distance field in a worker and five weave tiles. Known: on an open uploaded shell, such as a bowl, the fabric has jagged steps at the rim and touches the shell.
+- S1: five objects and GLB and OBJ upload at the time (now eleven objects and six formats), fabric grid, distance field in a worker and five weave tiles. Known: on an open uploaded shell, such as a bowl, the fabric has jagged steps at the rim and touches the shell.
 - S2: GPU base and the real fabric on every object. Without `sim=stub` the app runs it on WebGPU. The fabric takes 0.14 ms per tick on High (limit 0.45). A pull makes a broad tent, and hooked fabric is home 2 s after a release. Open: in an open bowl the fabric still enters the thin wall during a drag, up to 0.021 on Medium (1 of 16 drags) and 0.036 on Low (all 16), limit 0.005.
 - S3: the real fluid, all four kinds and mixed, against the object. It still falls through the fabric. The fluid takes 0.46 to 0.91 ms per tick on High (limit 1.1). `tests/e2e/app.spec.ts` pours in the whole app.
 - S3b: the stream falls along an arc onto the pointed place, and the rope is round and thins. 89 to 99% of the visible places get a fall of at least 0.3; steep undersides get the short pour along the ray. Fluid 0.45 to 0.76 ms per tick on High. Jelly is compressed by 3.3 to 3.5%. Known: a drag over the knot misses by more than 0.1 in 4 to 8% of the frames while the arc changes, and the arc search takes up to 0.44 ms when cold.
@@ -48,6 +48,11 @@ Updated 2026-12-24. Every planned part, one audit and one round of fixes are on 
 - S8h: the parts of a simulation are built side by side; first drawn frame with a cold cache, High 4.0 to 2.7 s and Medium 3.7 to 2.6 s; a tier change is 0.3 to 0.4 s faster (`npm run perf -- s8h`). Known: the first cold frame still waits about 1.1 s for the pipelines of the renderer; an object change takes about 1.7 s, mostly the distance field; WebGL2 is unchanged.
 
 - F7b: one audit in four areas (simulation, CPU, renderer, app), about 60 findings, and one round of fixes. One finding was refused, because its case cannot happen. The fixes had no second audit.
+- Objects: six more built-in shapes, with triangles and build time: dragon 59,104 (130 to 230 ms), koi 49,720 (about 170 ms), crystals 2,868 (13 ms), seashell 59,024 (37 ms), teapot 55,296 (25 ms) and star 56,320 (20 ms). Known: opaque fabrics hide most of the dragon and the koi, and thick ones hide the teapot; ink runs through the fishnet onto the crystals.
+- Importer: a window for a model file in GLB, glTF, OBJ, STL, PLY or FBX, up to 150 MB, with Draco and Meshopt compression. Above 500,000 triangles the model is simplified; above 3,000,000 it is refused. The window has a 3D preview, quarter turns and the direction of the fabric. Stop ends the worker, and the scene stands still while the window is open. A 1,000,000-triangle STL is shown after 6 to 8 s. Known: untested with very detailed models near the limit; a model can hit the 30 s limit; its own colours are not used; only one is kept.
+- Wrapping: a triangle of the object now counts as hidden only when all of it is. Before, the net tangled at the corners of a box.
+- WebGL2 net: where a thread crosses a sharp edge, the net rests farther out. Cost 2.3 to 4.7% of a CPU frame. Deepest place under the surface: cube 0.018 to 0.002, dragon 0.022 to 0.018, koi 0.021 to 0.016. Known: the dragon's front claws, some horn and mane tips, and the koi's back fin still show through.
+- Publishing: under GPL-3.0. `.github/workflows/pages.yml` builds the page at every push to main and copies LICENSE and the font licence into it.
 
 ## Last checks
 
